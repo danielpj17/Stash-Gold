@@ -171,6 +171,37 @@ export default function CategorizeItemPage() {
     [id, always, addToShortlist, descriptionPatch, amountPatch, finalInvalid, router, triggerRefresh],
   );
 
+  /**
+   * "Don't categorize": keep it out of the budget, keep the balance moving —
+   * it becomes a transfer to (or from) "Other". Stays on this screen with an
+   * Undo, since the item leaves To categorize.
+   */
+  const [keptOut, setKeptOut] = useState(false);
+  const dontCategorize = useCallback(
+    async (undo: boolean) => {
+      setBusy(true);
+      setError("");
+      try {
+        const res = await fetch(`/api/categorize/${encodeURIComponent(id)}/dont-categorize`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(undo ? { undo: true } : {}),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data?.error ?? "Failed to save");
+        triggerRefresh();
+        setKeptOut(!undo);
+        // Reload either way: it's now a transfer (no category to pick) or a question again.
+        await load();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to save");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [id, triggerRefresh, load],
+  );
+
   /** "Change" after Already filed: the ordinary edit route. */
   const change = useCallback(
     async (category: string) => {
@@ -595,6 +626,47 @@ export default function CategorizeItemPage() {
                   </>
                 )}
               </div>
+            )}
+
+            {keptOut ? (
+              <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-3 space-y-2 text-sm">
+                <p className="text-gray-200 flex items-center gap-2">
+                  <Check className="w-4 h-4 text-[#50C878]" />
+                  Kept out of the budget. The account&apos;s balance still counts it.
+                </p>
+                <div className="flex flex-wrap gap-3">
+                  <Link href="/categorize" className="text-[#50C878] hover:brightness-110">
+                    Back to To categorize
+                  </Link>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void dontCategorize(true)}
+                    className="text-gray-300 hover:text-white underline disabled:opacity-50"
+                  >
+                    Undo
+                  </button>
+                </div>
+              </div>
+            ) : (
+              item.kind !== "transfer" &&
+              detail?.claimed !== true && (
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void dontCategorize(false)}
+                    className="w-full rounded-xl border border-charcoal-dark bg-[#252525] px-4 py-3 text-gray-300 hover:text-white hover:bg-[#2d2d2d] transition disabled:opacity-50"
+                  >
+                    Don&apos;t categorize
+                  </button>
+                  <p className="text-xs text-gray-500 px-1">
+                    For something that isn&apos;t really yours — a meal you covered and got paid back for. It stays out of
+                    the budget, but {item.account ? labelFor(item.account) : "the account"}&apos;s balance still moves, and
+                    Stash won&apos;t ask about it again when the bank posts it.
+                  </p>
+                </div>
+              )
             )}
 
             {detail && detail.amountHistory.length > 0 && (

@@ -346,6 +346,12 @@ and rationale: `docs/email-sync-plan.md`. Setup: `docs/email-sync-setup.md`.
   `decideExpense` ignores it (`logged_by_hand`). For something logged by hand
   in pieces — a donation split across entries — which no single row matches,
   so `alreadyRecorded` can't see it.
+- **Don't categorize** (To categorize, `/api/categorize/[id]/dont-categorize`)
+  turns an expense into a transfer account → `"Other"` (money in: `"Other"` →
+  account): out of the budget, balance still moves — the mirror of a Venmo
+  payback. Unlike deleting, the row stays for `alreadyRecorded`, so a later
+  alert or bank-feed line doesn't re-add it. Refused for a row claimed in
+  Reconcile (an `Expenses` claim can't sit on a transfer). Has an undo.
 - **Dismiss** (Needs a look) turns an `unparsed` or `unauthenticated` email
   `ignored` (`dismissed_by_person`); nothing is deleted. Google's own mail to
   the Stash inbox (`@*.google.com`) is on the ignore list.
@@ -446,7 +452,15 @@ rationale: `docs/plaid-setup.md`.
 - **Access tokens** are AES-256-GCM under `PLAID_TOKEN_KEY`
   (`lib/plaid/tokenCrypto.ts`) and never leave the server. No route selects
   `access_token_enc` into a response, and nothing logs a Plaid body.
-- **Triggers**: Plaid's webhook (public, hint-only, 30s throttle), **Sync now**,
+- **A posted line that matches a still-pending alert row marks it posted**
+  (`decidePostedSummary` → followup `posted_same_amount`), for Plaid and WF
+  rundown lines alike: a pending row is what a later same-merchant alert can
+  merge into as a tip. Never for a claimed row.
+- **Bank balances** (`/api/plaid/balances`): what Plaid last saw, fetched on
+  each Settings visit and never stored; a comparison aid next to the
+  statement-built balance, not a source for it.
+- **Triggers**: Plaid's webhook (public, hint-only, 30s throttle), **Sync now**
+  (which also calls `/transactions/refresh` so Plaid checks the bank now),
   and the Gmail poller's heartbeat (one connection not synced in 6 h). There is
   still no cron. A lease (`sync_started_at`, 5 min) keeps two runs from
   processing the same line.

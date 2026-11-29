@@ -137,6 +137,53 @@ because an access token only works with the client ID that created it.
 Replacing keys with another Plaid account's, or removing them, is refused
 while banks are still connected with them.
 
+## Timing and pending charges
+
+- **Purchase → posted:** a charge is *pending* at the bank first, then
+  posts 1–5 business days later. Weekends and holidays add to that.
+- **Bank → Plaid:** Plaid checks each bank 1–4 times a day, depending on
+  the bank. **Sync now** also asks Plaid to check the bank right away
+  (`/transactions/refresh`, included in the Trial plan); what it finds
+  arrives a few minutes later.
+- **Plaid → Stash:** seconds. Plaid's webhook triggers a sync, and the Gmail
+  poller's check-in catches any connection quiet for 6 hours.
+
+Stash **never records a pending line from Plaid.** Pending lines change
+amount (tips, gas holds) or vanish (cancelled holds), and Plaid replaces
+each one with a new posted line. The email alert covers the pending window
+instead: it shows as "pending" in To categorize. When the posted line
+arrives:
+
+- **Same amount:** the alert's row is marked posted. It's no longer
+  pending, so a later purchase at the same place can't be merged into it
+  as a "tip".
+- **Different amount, same merchant name:** the row's amount is updated,
+  with a history line.
+- **Different amount and the merchant named differently:** this can
+  double. Check the shadow report for it.
+- **Never posts** (a cancelled hold): the alert's row stays. Reconcile's
+  **From alerts** chip lists alert rows with no statement line yet.
+
+## Keeping something out of the budget
+
+Use **Don't categorize** on the To categorize screen for a purchase that
+isn't really yours, such as a meal you covered and were paid back for. It
+becomes a transfer from that account to "Other". That's the mirror of a
+Venmo payback, a transfer from "Other" into Venmo, so the two cancel out:
+neither touches the budget, and both balances move. It has an Undo.
+
+Don't **delete** instead. The row is what tells the next alert or bank-feed
+line "already recorded". Delete an alert's row while it's still pending,
+and the posted line adds it right back a day or two later. Deleting also
+takes it out of the balance until the next statement upload.
+
+## Checking balances
+
+*Settings → Bank connections* shows what each bank says, fetched from Plaid
+on each visit and never stored. Compare the bank's **current** balance with
+Stash's on the dashboard. "Available" also subtracts pending holds, which
+Stash doesn't count.
+
 ## Day to day
 
 - New lines arrive on their own. Plaid tells Stash through the webhook, and

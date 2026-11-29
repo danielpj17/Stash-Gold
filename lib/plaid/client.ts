@@ -135,6 +135,28 @@ export async function getAccounts(
   return { accounts: res.accounts ?? [], institutionId: res.item?.institution_id ?? null };
 }
 
+export type PlaidBalance = {
+  account_id: string;
+  balances: {
+    /** Bank: the ledger balance. Card: what's owed. */
+    current: number | null;
+    available: number | null;
+    limit: number | null;
+    iso_currency_code: string | null;
+    last_updated_datetime?: string | null;
+  };
+};
+
+/**
+ * The balances Plaid last fetched for a connection (/accounts/get — free, and
+ * as fresh as Plaid's last update, usually within the day). Not the paid
+ * real-time Balance product.
+ */
+export async function getBalances(creds: PlaidCreds, accessToken: string): Promise<PlaidBalance[]> {
+  const res = await plaidPost<{ accounts: PlaidBalance[] }>(creds, "/accounts/get", { access_token: accessToken });
+  return res.accounts ?? [];
+}
+
 export async function getInstitutionName(creds: PlaidCreds, institutionId: string): Promise<string | null> {
   try {
     const res = await plaidPost<{ institution: { name?: string } }>(creds, "/institutions/get_by_id", {
@@ -152,6 +174,16 @@ export async function getItemError(creds: PlaidCreds, accessToken: string): Prom
     access_token: accessToken,
   });
   return res.item?.error?.error_code ?? null;
+}
+
+/**
+ * Ask Plaid to check the bank NOW instead of on its schedule (1–4 times a
+ * day). Asynchronous: new lines arrive through the SYNC_UPDATES_AVAILABLE
+ * webhook when Plaid has them. Included in the Trial plan; billed per call on
+ * paid plans — which is why only "Sync now" uses it.
+ */
+export async function refreshTransactions(creds: PlaidCreds, accessToken: string): Promise<void> {
+  await plaidPost(creds, "/transactions/refresh", { access_token: accessToken });
 }
 
 export async function removeItem(creds: PlaidCreds, accessToken: string): Promise<void> {

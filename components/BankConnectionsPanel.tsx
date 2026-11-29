@@ -53,6 +53,10 @@ function ago(iso: string | null): string {
   return `${Math.round(hours / 24)} days ago`;
 }
 
+function money(n: number): string {
+  return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
 function countLine(c: Record<string, number>): string {
   const parts: string[] = [];
   if (c.shadow) parts.push(`${c.shadow} read in shadow`);
@@ -97,6 +101,28 @@ export default function BankConnectionsPanel() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // What each bank says its balances are (fetched from Plaid, never stored),
+  // to compare with Stash's on the dashboard.
+  const [bankBalances, setBankBalances] = useState<Record<string, { current: number | null; available: number | null }>>({});
+  const itemCount = state?.items.length ?? 0;
+  useEffect(() => {
+    if (itemCount === 0) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/plaid/balances", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled) setBankBalances(data.balances ?? {});
+      } catch {
+        // A comparison aid only.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [itemCount]);
 
   const run = useCallback(
     async (key: string, fn: () => Promise<string | void>) => {
@@ -169,7 +195,8 @@ export default function BankConnectionsPanel() {
       const r = await post(`/api/plaid/items/${item.id}/sync`);
       if (r.status === "busy") return "A sync is already running — try again in a minute.";
       if (r.status === "login_required") throw new Error(`${item.institutionName} needs you to sign in again.`);
-      return r.stored ? `${r.stored} new line${r.stored === 1 ? "" : "s"} from ${item.institutionName}.` : `Nothing new from ${item.institutionName}.`;
+      const now = r.stored ? `${r.stored} new line${r.stored === 1 ? "" : "s"} from ${item.institutionName}.` : `Nothing new from ${item.institutionName} yet.`;
+      return r.refreshed ? `${now} Plaid is also checking the bank now; anything it finds arrives in a few minutes.` : now;
     });
 
   const remove = (item: FeedItem) => {
@@ -306,6 +333,17 @@ export default function BankConnectionsPanel() {
                     {a.name}
                     {a.mask ? <span className="text-gray-500"> ••{a.mask}</span> : null}
                     {a.waiting > 0 && <span className="ml-2 text-xs text-amber-300">{a.waiting} waiting</span>}
+                    {bankBalances[a.accountId]?.current != null && (
+                      <span className="block text-xs text-gray-500">
+                        {a.type === "credit" ? "Bank says owed " : "Bank says "}
+                        {money(bankBalances[a.accountId].current as number)}
+                        {bankBalances[a.accountId].available != null &&
+                        a.type !== "credit" &&
+                        bankBalances[a.accountId].available !== bankBalances[a.accountId].current
+                          ? ` · ${money(bankBalances[a.accountId].available as number)} available`
+                          : ""}
+                      </span>
+                    )}
                   </span>
                   <select
                     value={value}

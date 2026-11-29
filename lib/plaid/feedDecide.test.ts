@@ -95,9 +95,25 @@ function decideFeed(t: PlaidTransaction, account: AccountRef, candidates: Candid
 }
 
 describe("a Plaid line through decide()", () => {
-  it("is a duplicate of the card alert that already recorded it", () => {
+  it("marks the card alert that recorded it as posted — never a second row", () => {
     const plan = decideFeed(plaid({}), CARD, [row({})]);
-    expect(plan).toMatchObject({ action: "duplicate", reason: "already_recorded", transactionId: "row-1" });
+    expect(plan).toMatchObject({
+      action: "followup",
+      reason: "posted_same_amount",
+      transactionId: "row-1",
+      newAmountCents: 1482,
+      isPending: false,
+    });
+  });
+
+  it("is a plain duplicate once that alert is already posted, or reconciled", () => {
+    expect(decideFeed(plaid({}), CARD, [row({ isPending: false })])).toMatchObject({ action: "duplicate", transactionId: "row-1" });
+    expect(decideFeed(plaid({}), CARD, [row({ claimed: true })])).toMatchObject({ action: "duplicate", transactionId: "row-1" });
+  });
+
+  it("is a duplicate of a charge someone chose not to categorize (now a transfer to Other)", () => {
+    const wash = row({ kind: "transfer", account: null, transferFrom: CARD.id, transferTo: "Other", isPending: false, reviewStatus: "confirmed" });
+    expect(decideFeed(plaid({}), CARD, [wash])).toMatchObject({ action: "duplicate", transactionId: "row-1" });
   });
 
   it("is a duplicate of a tipped meal whose final amount a person entered", () => {

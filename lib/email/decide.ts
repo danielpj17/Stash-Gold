@@ -975,6 +975,30 @@ function decidePostedSummary(ctx: DecideContext): Plan | null {
   const row = alreadyRecorded(ctx);
   if (row) {
     const manual = row.emailEventId === null && (row.source === "manual" || row.source === "shortcut");
+    // The alert that recorded it was the authorization; this line says it
+    // POSTED at that amount. Mark it posted rather than leave it pending —
+    // a pending row is what a later same-merchant alert can merge into as a
+    // "tip", and this purchase is final. Never touches a reconciled row.
+    if (
+      !manual &&
+      row.kind === "expense" &&
+      row.isPending &&
+      !row.claimed &&
+      row.emailEventId !== null &&
+      row.amountCents === a.amountCents
+    ) {
+      return {
+        action: "followup",
+        status: "followup",
+        reason: "posted_same_amount",
+        transactionId: row.id,
+        oldAmountCents: row.amountCents,
+        newAmountCents: a.amountCents,
+        changeReason: "posted",
+        autoMerged: false,
+        isPending: false,
+      };
+    }
     if (!manual) return duplicate(row.id, "already_recorded");
     if (row.kind === "transfer") {
       return {
