@@ -777,6 +777,13 @@ CREATE TABLE plaid_accounts (
   subtype              TEXT,
   financial_account_id UUID,                 -- no FK; the API checks scope
   skip                 BOOLEAN NOT NULL DEFAULT false,
+  -- What Plaid last saw (012), stored on each sync. The bank's sign: a card's
+  -- is what's owed. An account fed here takes its balance from it.
+  balance_current      NUMERIC(14,2),
+  balance_available    NUMERIC(14,2),
+  balance_limit        NUMERIC(14,2),
+  balance_currency     TEXT,
+  balance_as_of        TIMESTAMPTZ,          -- Plaid's update time, else when fetched
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, account_id)

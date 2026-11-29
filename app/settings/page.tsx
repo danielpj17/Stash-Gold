@@ -73,7 +73,10 @@ export default function SettingsPage() {
           <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
             <h2 className="text-white font-medium">Email sync</h2>
             <p className="text-xs text-gray-400 mt-0.5">
-              Turn bank, card and Venmo alert emails into transactions automatically.
+              Turn bank, card and Venmo alert emails into transactions automatically.{" "}
+              <Link href="/sync-status" className="text-[#50C878] hover:brightness-110">
+                Sync status
+              </Link>
             </p>
           </div>
           <div className="p-4">
@@ -85,7 +88,10 @@ export default function SettingsPage() {
           <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
             <h2 className="text-white font-medium">Bank connections</h2>
             <p className="text-xs text-gray-400 mt-0.5">
-              Fill in what alert emails miss with each bank&apos;s posted transactions, through Plaid.
+              Fill in what alert emails miss with each bank&apos;s posted transactions, through Plaid.{" "}
+              <Link href="/sync-status" className="text-[#50C878] hover:brightness-110">
+                Sync status
+              </Link>
             </p>
           </div>
           <div className="p-4">

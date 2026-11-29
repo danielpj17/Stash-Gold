@@ -13,6 +13,7 @@ import { useAccounts } from "@/contexts/AccountsContext";
 import { rowMatchesMonth } from "@/services/transactionsApi";
 import { getNetWorthSummary, type NetWorthSummary } from "@/services/netWorthService";
 import {
+  bankBalanceFor,
   computeAccountBalances,
   getAccountAnchors,
   getStatementBalanceInputs,
@@ -282,7 +283,7 @@ export default function NetWorthPage() {
     () =>
       Object.entries(accountBalances)
         .filter(([, value]) => Math.abs(Number(value)) >= 0.005)
-        .map(([accountId, value]) => [labelFor(accountId), value] as const),
+        .map(([accountId, value]) => [labelFor(accountId), value, accountId] as const),
     [accountBalances, labelFor]
   );
   const allAccountBalancesTotal = useMemo(
@@ -740,11 +741,23 @@ export default function NetWorthPage() {
                 // the dashboard, the pickers and the Shortcut use. Sorting by
                 // name here was also mutating the memo's array in place.
                 visibleAccountBalances
-                  .map(([name, value]) => (
-                    <p key={name} className="text-gray-300">
-                      {name}: <span className="text-white font-semibold">{fmtCurrency(Number(value ?? 0))}</span>
-                    </p>
-                  ))
+                  .map(([name, value, accountId]) => {
+                    // The bank's own figure via Plaid (computeAccountBalances).
+                    const bank = bankBalanceFor(statementInputs, accountId);
+                    return (
+                      <p key={name} className="text-gray-300">
+                        {name}: <span className="text-white font-semibold">{fmtCurrency(Number(value ?? 0))}</span>
+                        {bank && !bank.stale && (
+                          <span
+                            className="ml-1.5 text-[11px] text-gray-500"
+                            title={`What ${bank.institution ?? "the bank"} says, as of ${new Date(bank.asOf).toLocaleString()}`}
+                          >
+                            bank
+                          </span>
+                        )}
+                      </p>
+                    );
+                  })
               )}
             </div>
           </div>

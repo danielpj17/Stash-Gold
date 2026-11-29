@@ -8,6 +8,7 @@ import {
   syncTransactions,
   type PlaidAccount,
 } from "@/lib/plaid/client";
+import { refreshBalances } from "@/lib/plaid/balances";
 import { credentialsForItem } from "@/lib/plaid/credentials";
 import { decryptToken } from "@/lib/plaid/tokenCrypto";
 import type { PlaidTransaction } from "@/lib/plaid/toAlert";
@@ -310,6 +311,9 @@ async function syncLeased(sql: Sql, userId: string, itemRowId: string, item: Lea
              status_detail = NULL
        WHERE user_id = ${userId} AND id = ${itemRowId}::uuid
     `;
+    // The balances every page shows for these accounts (lib/plaid/balances.ts).
+    // Never fails the sync.
+    await refreshBalances(sql, userId, creds, token);
   } catch (err) {
     return fail(sql, userId, itemRowId, err);
   }

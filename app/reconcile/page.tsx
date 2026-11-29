@@ -25,6 +25,7 @@ import { EXPENSE_TYPE_OPTIONS } from "@/lib/constants";
 import type { BankTransaction, MatchResult } from "@/services/reconciliationService";
 import { generateMerchantFingerprint } from "@/lib/merchantFingerprint";
 import {
+  bankBalanceFor,
   computeAccountBalances,
   getAccountAnchors,
   getStatementBalanceInputs,
@@ -1676,6 +1677,18 @@ export default function ReconcilePage() {
         activeAccounts,
         statementInputs,
       ),
+    [accountAnchors, activeAccounts, sheetExpenses, sheetTransfers, statementInputs],
+  );
+
+  /**
+   * Stash's own count — statements and logged entries, ignoring the bank's
+   * figure — shown beside a bank-fed balance so a gap between them is visible.
+   */
+  const builtBalances = useMemo(
+    () =>
+      computeAccountBalances(sheetExpenses, sheetTransfers, accountAnchors, activeAccounts, statementInputs, {
+        bank: false,
+      }),
     [accountAnchors, activeAccounts, sheetExpenses, sheetTransfers, statementInputs],
   );
 
@@ -5139,6 +5152,13 @@ export default function ReconcilePage() {
           const anchor = anchorByAccount.get(activeTab);
           const statement = statementInputs?.statements[activeTab];
           const looksReversed = statementDirectionLooksReversed(statement);
+          // A bank connection feeds this account: its balance is the bank's.
+          const bank = bankBalanceFor(statementInputs, activeTab);
+          const fromBank = bank !== null && !bank.stale;
+          const ownCount = builtBalances[activeTab];
+          const gap = fromBank && Number.isFinite(ownCount) ? Math.round((ownCount - bank.balance) * 100) / 100 : 0;
+          const asOf = (iso: string) =>
+            new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
           return (
             <div className="rounded-xl bg-[#252525] border border-charcoal-dark px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
               <div className="flex items-baseline gap-3 min-w-0">
@@ -5155,18 +5175,51 @@ export default function ReconcilePage() {
                       : fmtMoney(balance)}
                 </span>
                 <span className="text-xs text-gray-500 shrink-0">
-                  {anchor ? `Confirmed ${fmtDate(anchor.asOfDate)}` : "From opening balance"}
-                  {statement && ` · statements through ${fmtDate(statement.lastDate)}`}
+                  {fromBank ? (
+                    `From ${bank.institution ?? "the bank"} via Plaid · as of ${asOf(bank.asOf)}`
+                  ) : (
+                    <>
+                      {anchor ? `Confirmed ${fmtDate(anchor.asOfDate)}` : "From opening balance"}
+                      {statement && ` · statements through ${fmtDate(statement.lastDate)}`}
+                    </>
+                  )}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => openAnchorModal(activeTab)}
-                className="shrink-0 px-2.5 py-1 rounded-md border border-charcoal-dark text-xs text-gray-300 hover:text-white hover:bg-charcoal transition-colors"
-                title="Correct this balance to what the bank actually says"
-              >
-                Set balance
-              </button>
+              {/* The bank's figure is the balance, so there is nothing to set. */}
+              {!fromBank && (
+                <button
+                  type="button"
+                  onClick={() => openAnchorModal(activeTab)}
+                  className="shrink-0 px-2.5 py-1 rounded-md border border-charcoal-dark text-xs text-gray-300 hover:text-white hover:bg-charcoal transition-colors"
+                  title="Correct this balance to what the bank actually says"
+                >
+                  Set balance
+                </button>
+              )}
+              {fromBank && Number.isFinite(ownCount) && (
+                <p className="basis-full text-xs text-gray-500">
+                  Stash&apos;s own count: {ownCount < 0 ? `(${fmtMoney(Math.abs(ownCount))})` : fmtMoney(ownCount)}
+                  {Math.abs(gap) >= 0.01 ? (
+                    <>
+                      {" "}
+                      — <span className="text-amber-300/90">{fmtMoney(Math.abs(gap))} off</span>. Usually a pending charge the bank hasn&apos;t posted, or something
+                      missing or logged twice.{" "}
+                      <Link href="/sync-status" className="text-[#50C878] hover:brightness-110">
+                        Sync status
+                      </Link>
+                    </>
+                  ) : (
+                    " — matches the bank."
+                  )}
+                </p>
+              )}
+              {bank !== null && bank.stale && (
+                <p className="basis-full text-xs text-amber-200/90">
+                  {bank.institution ?? "The bank"}&apos;s balance through Plaid is from {asOf(bank.asOf)}, so this is
+                  Stash&apos;s own count. If the connection needs you to sign in again, do that under Settings → Bank
+                  connections.
+                </p>
+              )}
               {(() => {
                 // Post-upload summary for alert-created entries (plan §5.8).
                 const alertRows = sheetExpenses.filter((r) => r.account === activeTab && r.source === "email");

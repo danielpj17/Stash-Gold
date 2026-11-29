@@ -98,11 +98,8 @@ can't receive that return trip.
    instead: named after the bank and the account, of the matching kind
    (`lib/plaid/newAccount.ts`), renamed with the pencil. A new user needs
    no accounts set up in Reconcile first; CSV formats only matter for
-   uploading statements.
-4. Set each account's starting balance: *Reconcile → the account → Set
-   balance*, today's date and the bank's current balance (negative for what a
-   card owes). Lines arrive only from the connection day, so without it a new
-   account's balance counts from zero.
+   uploading statements. Its balance needs no setting up either: a fed
+   account shows the bank's own (see "Balances").
 
 Each connection starts in **Shadow** and records only lines that post **from
 that day on**. Earlier lines are history that Reconcile already covers, and
@@ -246,12 +243,37 @@ line "already recorded". Delete an alert's row while it's still pending,
 and the posted line adds it right back a day or two later. Deleting also
 takes it out of the balance until the next statement upload.
 
-## Checking balances
+## Balances
 
-*Settings → Bank connections* shows what each bank says, fetched from Plaid
-on each visit and never stored. Compare the bank's **current** balance with
-Stash's on the dashboard. "Available" also subtracts pending holds, which
-Stash doesn't count.
+For every account a bank connection feeds, **the bank's balance is Stash's
+balance**, on the dashboard, Reconcile and Net worth alike. It's the bank's
+**current** (posted) balance, as Plaid last saw it, refreshed on every sync.
+A card's shows as what you owe. "Available" also subtracts pending holds and
+isn't used.
+
+Reconcile shows Stash's own count next to the bank's figure. A gap between
+them is usually a pending charge the bank hasn't posted yet, or something
+missing or logged twice. **Sync status** helps find which. If a connection
+stops updating for 3 days (it needs you to sign in again), that account goes
+back to Stash's own count until you reconnect, and Reconcile says so.
+
+Accounts with no bank connection (cash, an account Plaid doesn't cover) keep
+working exactly as before: statements and logged entries.
+
+## Sync status
+
+*Settings → Sync status* shows, for the last 30 days:
+
+- **Alert emails**: whether the Gmail poller is checking in, and any emails
+  that couldn't be read.
+- **Bank feed**: each connection's state and last sync.
+- **Per account**: how many alerts and bank-feed lines arrived and what each
+  became. It also shows who reported each transaction: **both** (they
+  agree), **email only**, or **bank feed only**, meaning what alerts missed.
+  An alert the bank never posted after 5 days is flagged. It's usually a
+  cancelled hold, something recorded twice, or a line the feed missed.
+- **Latest activity**: every email and bank line as it arrives, with what
+  happened to it. In Shadow, it shows what *would* have happened.
 
 ## Day to day
 

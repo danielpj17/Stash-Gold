@@ -68,6 +68,23 @@ export const REASON_LABELS: Record<string, string> = {
   wellsfargo_update_empty: "no activity listed",
   resolved_by_person: "you picked the purchase",
   split_back: "split back into two",
+  // Bank feed (Plaid) and Venmo-through-the-feed.
+  feed_pending_posted: "pending charge posted",
+  feed_pending_updated: "pending charge changed",
+  feed_line_unchanged: "no change",
+  feed_line_reconciled: "already reconciled",
+  recorded_by_bank_feed: "the bank feed already had it",
+  plaid_waiting_for_account: "waiting for you to pick its account",
+  plaid_account_deleted: "its Stash account was deleted",
+  account_not_imported: "account set to Don't import",
+  plaid_pending_cancelled: "pending charge cancelled",
+  plaid_zero_amount: "$0 line",
+  plaid_not_usd: "not in US dollars",
+  plaid_no_amount: "no amount",
+  plaid_no_description: "no description",
+  plaid_bad_stored_line: "unreadable stored line",
+  venmo_received: "payback → transfer from Other",
+  transfer_same_account: "transfer within one account",
 };
 
 export function statusLabel(status: string | null | undefined): string {

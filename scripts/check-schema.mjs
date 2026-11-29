@@ -160,6 +160,11 @@ const EXPECTED_COLUMNS = [
   ["email_events", "feed_item_id", "011-plaid-bank-feed.sql"],
   ["email_events", "feed_account_id", "011-plaid-bank-feed.sql"],
   ["plaid_items", "uses_own_keys", "011-plaid-bank-feed.sql"],
+  ["plaid_accounts", "balance_current", "012-plaid-balances.sql"],
+  ["plaid_accounts", "balance_available", "012-plaid-balances.sql"],
+  ["plaid_accounts", "balance_limit", "012-plaid-balances.sql"],
+  ["plaid_accounts", "balance_currency", "012-plaid-balances.sql"],
+  ["plaid_accounts", "balance_as_of", "012-plaid-balances.sql"],
 ];
 
 async function main() {

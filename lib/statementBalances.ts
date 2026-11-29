@@ -1,6 +1,7 @@
 import type { Sql } from "@/lib/db";
 import { listAccounts, toBankProfile } from "@/lib/accounts";
 import { normalizedFlowDirection } from "@/lib/flowDirection";
+import type { BankBalance } from "@/lib/plaid/balances";
 import { mapBankRowsToTransactions } from "@/services/reconciliationService";
 
 /**
@@ -36,6 +37,11 @@ export type StatementBalanceInputs = {
   transferLegAccounts: Record<string, string[]>;
   /** `"Expenses:<id>"` / `"Transfers:<id>"` the user dismissed as never-on-a-statement. */
   dismissedEntryKeys: string[];
+  /**
+   * Stash account id → what its bank says (lib/plaid/balances.ts), for every
+   * account a bank connection feeds. Added by the statement-balances route.
+   */
+  bankBalances?: Record<string, BankBalance>;
 };
 
 /**

@@ -208,25 +208,15 @@ export default function BankFeedGuidePage() {
           </p>
         </Section>
 
-        <Section id="balances" title="4. Starting balances">
+        <Section id="balances" title="4. Balances">
           <p>
-            Stash brings in transactions from the day you connect onward, so tell it what each account holds now:
+            Nothing to set up. For every connected account, Stash shows <B>the bank&apos;s own balance</B> on the
+            dashboard, in Reconcile and on Net worth, refreshed each time the bank syncs. A credit card shows what you
+            owe. A pending charge counts once it posts, as it does at the bank.
           </p>
-          <Steps>
-            <li>
-              Open <A href="/reconcile">Reconcile</A> and tap the account.
-            </li>
-            <li>
-              Press <B>Set balance</B>. Enter today&apos;s date and the bank&apos;s current balance. Bank connections
-              shows it as &quot;Bank says…&quot; under each account.
-            </li>
-            <li>
-              For a <B>credit card</B>, enter what you owe as a negative number: owing $250 is <B>-250</B>.
-            </li>
-          </Steps>
           <Note>
-            If a balance ever drifts from the bank&apos;s, press Set balance again. It only corrects the balance;
-            no transactions change.
+            An account with no bank connection (cash, say) works the old way: in <A href="/reconcile">Reconcile</A>,
+            tap it and press <B>Set balance</B> to tell Stash what it holds.
           </Note>
         </Section>
 
@@ -288,7 +278,8 @@ export default function BankFeedGuidePage() {
             </li>
             <li>
               <B>Connected, but nothing shows up</B>: the first transactions take a few minutes to a few hours, and
-              nothing from before the connection day is brought in. A bank still in Shadow adds nothing (part 5).
+              nothing from before the connection day is brought in. A bank still in Shadow adds nothing (part 5).{" "}
+              <A href="/sync-status">Sync status</A> shows when each bank last synced and what each line became.
             </li>
             <li>
               <B>&quot;N waiting&quot; next to an account</B>: it isn&apos;t in Stash yet. Add it, pick an account for

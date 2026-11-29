@@ -19,8 +19,9 @@ npm run email:reparse -- --parser <id> [--apply]  # dry-run current parsers over
 ```
 
 `npm test` covers only the pure email-sync modules (`lib/email/**/*.test.ts`),
-the bank feed's mapping and its decisions (`lib/plaid/*.test.ts`) and the
-dashboard's budget-load retry rule (`lib/budgetLoad.test.ts`);
+the bank feed's mapping, decisions and balances (`lib/plaid/*.test.ts`), Sync
+status's tallies (`lib/syncStatus.test.ts`) and the dashboard's budget-load
+retry rule (`lib/budgetLoad.test.ts`);
 everything else is verified manually in the browser. `npm run lint` is present
 but there is **no ESLint config checked in**, so `next lint` just prompts for
 setup; `next build` is the real typecheck gate.
@@ -134,7 +135,11 @@ silent and expensive.
 - `/api/reconciliation/rejected-matches` — pairs the user disconnected; the
   negative signal that makes Disconnect stick
 - `/api/reconciliation/statement-balances` — per-account statement totals that
-  balances are built from; see "Balances" below
+  balances are built from, plus each bank connection's stored balance
+  (`bankBalances`); see "Balances" below
+- `/api/sync-status` — what alert emails and the bank feed each caught, per
+  account, for `/sync-status`. Session only, `userId`; event metadata and
+  decision summaries only, never a body
 - `/api/ingest` — iOS Shortcut writes, **bearer token only**, no session
 - `/api/ingest/accounts` — the account list for the Shortcut's picker, so it can
   send a real `financial_accounts.id` instead of baking UUIDs in. Also
@@ -494,9 +499,22 @@ rationale: `docs/plaid-setup.md`.
   the one waiting half (`waitingVenmoHalf`: within `postedSummaryMatchDays`,
   exactly one, emails too). The wording is unverified against real Plaid
   Venmo lines.
-- **Bank balances** (`/api/plaid/balances`): what Plaid last saw, fetched on
-  each Settings visit and never stored; a comparison aid next to the
-  statement-built balance, not a source for it.
+- **Bank balances are the balance** for every account a connection feeds
+  (`lib/plaid/balances.ts`, migration 012). Stored on `plaid_accounts` after
+  every sync (`refreshBalances`, `/accounts/get`, free) and on each Settings
+  visit (`/api/plaid/balances`); pages never call Plaid. They ride to the
+  client inside `/api/reconciliation/statement-balances` as `bankBalances`.
+  The bank's `current` (posted), turned to Stash's sign (`toStashSign`: a
+  card's or loan's is what's owed → negative). Older than
+  `BANK_BALANCE_STALE_DAYS` (a connection needing sign-in) → Stash's own count
+  again, said so in Reconcile. Every read and write degrades to "no bank
+  balance" if 012 isn't applied yet.
+- **Sync status** (`/sync-status`, linked from Settings and from a
+  Reconcile balance gap): per account, alerts vs bank-feed lines over 30 days
+  and who reported each transaction — both, email only, bank feed only (what
+  alerts missed), and alerts the feed never confirmed after
+  `POSTING_GRACE_DAYS`. A shadow event counts as what it would have done.
+  Tallies are pure (`lib/syncStatus.ts`).
 - **Triggers**: Plaid's webhook (public, hint-only, 30s throttle), **Sync now**
   (which also calls `/transactions/refresh` so Plaid checks the bank now),
   and the Gmail poller's heartbeat (one connection not synced in 6 h). There is
@@ -609,13 +627,19 @@ decision, so nothing could consult it.
 
 ### Balances
 
-**The budget is built from logged entries; balances are built from statements.**
+**The budget is built from logged entries; balances come from the bank, else
+are built from statements.**
 That split is the point: a card charge and a Venmo payback can both be
 dismissed, staying out of the budget, while both accounts' balances still move.
 Dismissal is a reconciliation decision, never a claim that money didn't move.
 
 `computeAccountBalances` (client, pure) picks a source per account:
 
+- **Fed by a bank connection** → what the bank says (`bankBalances`, see "Bank
+  feed"), replacing everything below unless it's stale. `{ bank: false }`
+  skips it: Reconcile and Sync status show that "Stash's own count" beside the
+  bank's, and a gap between them is how something missing or doubled shows up.
+  The anchor control (Set balance) is hidden for such an account.
 - **Has uploaded statements** → anchor-or-opening + every statement row dated
   after the anchor (matched, unmatched *and* dismissed) + logged entries dated
   after the account's latest statement row that no bank line has claimed and the
@@ -679,7 +703,9 @@ statement row moves a balance (see "Balances").
 | `app/guide/bank-feed/page.tsx` | New-user guide: a free Plaid Trial of their own → connected, named accounts. Shareable link |
 | `services/transactionsApi.ts` | Client transaction fetch/submit + type normalization |
 | `services/reconciliationService.ts` | Match algorithm and hashing — **frozen**, see above |
-| `services/accountBalancesService.ts` | Balances from accounts + anchors + statements (or logged entries where there are none) |
+| `services/accountBalancesService.ts` | Balances: the bank's (via Plaid), else anchors + statements (or logged entries where there are none) |
+| `lib/plaid/balances.ts` | Bank balances: stored per sync, signed for Stash, stale after 3 days |
+| `app/sync-status/page.tsx`, `lib/syncStatus.ts` | Sync status: email vs bank feed, per account |
 | `lib/statementBalances.ts` | Server-side statement summaries for balances; shared duplicate rule with `/dedupe` |
 | `docs/neon-setup.sql` | The schema. Single source of truth |
 | `docs/migrations/` | Ordered ALTERs for databases created from an older schema |

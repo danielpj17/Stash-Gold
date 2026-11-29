@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
+import { loadBankBalances } from "@/lib/plaid/balances";
 import { loadStatementBalanceInputs } from "@/lib/statementBalances";
 import { errorMessage } from "@/lib/logError";
 
@@ -8,9 +9,11 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 /**
- * What each account's uploaded statements say, for `computeAccountBalances`.
- * An account with statements takes its balance from them; the budget never
- * reads this. See "Balances" in the root CLAUDE.md.
+ * What each account's uploaded statements say, for `computeAccountBalances`,
+ * plus what each bank connection last said (`bankBalances`): an account a
+ * connection feeds takes the bank's balance; one with statements takes its
+ * balance from them. The budget never reads this. See "Balances" in the root
+ * CLAUDE.md.
  */
 export async function GET() {
   const ctx = await requireUser();
@@ -18,7 +21,11 @@ export async function GET() {
   const { sql, userId } = ctx;
 
   try {
-    return NextResponse.json(await loadStatementBalanceInputs(sql, userId));
+    const [inputs, bankBalances] = await Promise.all([
+      loadStatementBalanceInputs(sql, userId),
+      loadBankBalances(sql, userId),
+    ]);
+    return NextResponse.json({ ...inputs, bankBalances });
   } catch (err) {
     console.error("Statement balances GET error:", errorMessage(err));
     return NextResponse.json(
