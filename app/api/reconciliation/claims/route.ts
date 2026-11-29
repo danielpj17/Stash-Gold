@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
+import { errorMessage } from "@/lib/logError";
 import {
   buildActivityLogInsert,
   parseActivityGroupingIds,
@@ -71,7 +72,7 @@ export async function GET() {
       claimedRowIds: rows.map((row) => `${row.sheet_name}:${row.sheet_row_id}`),
     });
   } catch (err) {
-    console.error("Reconciliation claims GET error:", err);
+    console.error("Reconciliation claims GET error:", errorMessage(err));
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to fetch reconciliation claims" },
       { status: 502 },

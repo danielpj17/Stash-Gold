@@ -101,6 +101,10 @@ if (rows.length !== 1) {
   process.exit(1);
 }
 const ev = rows[0];
+if (ev.raw_text == null && ev.raw_html == null) {
+  console.error("That email is past the 90-day retention window; its body was cleared (lib/retention.ts).");
+  process.exit(1);
+}
 
 const raw = {
   gmailMessageId: String(ev.gmail_message_id),

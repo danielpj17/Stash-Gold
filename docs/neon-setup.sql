@@ -624,11 +624,21 @@ CREATE TABLE email_events (
   transaction_id     TEXT,          -- no FK, same reasoning as claim links
   created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
   processed_at       TIMESTAMPTZ,
+  -- Bank feed (011): a posted line from Plaid, stored as `plaid:<transaction_id>`.
+  -- Set ONLY by the server's Plaid sync — never by the Gmail poller, whose id
+  -- validation rejects ':' — so no email can pose as a bank-feed line.
+  feed               TEXT CHECK (feed IN ('plaid')),
+  feed_item_id       UUID,          -- plaid_items.id
+  feed_account_id    TEXT,          -- Plaid's account_id
   PRIMARY KEY (user_id, id),
   UNIQUE (user_id, gmail_message_id)
 );
 CREATE INDEX idx_email_events_status ON email_events (user_id, status, received_at DESC);
 CREATE INDEX idx_email_events_created ON email_events (user_id, created_at DESC);
+-- Bank-feed lines waiting for a person to say which Stash account they feed.
+CREATE INDEX idx_email_events_feed_waiting
+  ON email_events (user_id, feed_account_id)
+  WHERE feed IS NOT NULL AND status = 'received';
 ALTER TABLE email_events ALTER COLUMN raw_html SET COMPRESSION lz4;
 ALTER TABLE email_events ALTER COLUMN raw_text SET COMPRESSION lz4;
 
@@ -695,6 +705,83 @@ CREATE TABLE notification_prefs (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, account_id)
 );
+
+
+-- ---------------------------------------------------------------------
+-- Bank feed through Plaid (migration 011) — see docs/plaid-setup.md.
+--
+-- Each posted transaction becomes an email_events row (feed = 'plaid') and
+-- runs through the email pipeline like a Wells Fargo account-update line:
+-- "already recorded?" first, and only news creates anything.
+-- ---------------------------------------------------------------------
+
+-- One bank login. Keyed on the data SCOPE (it feeds the household's data, as
+-- an account does). `connected_by` is the PERSON who signed in to the bank;
+-- the sync stops when that person is no longer in this scope.
+CREATE TABLE plaid_items (
+  user_id            UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  id                 UUID NOT NULL DEFAULT gen_random_uuid(),
+  item_id            TEXT NOT NULL,          -- Plaid's id for the connection
+  access_token_enc   TEXT NOT NULL,          -- AES-256-GCM with PLAID_TOKEN_KEY; '' once removed
+  institution_id     TEXT,
+  institution_name   TEXT,
+  connected_by       UUID REFERENCES users(id) ON DELETE SET NULL,
+  -- Shadow: lines are read and decided, nothing written. Each event keeps the
+  -- mode it arrived in, so switching to live never backfills shadow lines.
+  mode               TEXT NOT NULL DEFAULT 'shadow' CHECK (mode IN ('shadow', 'live')),
+  -- Lines that POSTED before this day are never recorded: Reconcile covers
+  -- the past, and a backfill would re-create what was dismissed there.
+  start_date         DATE NOT NULL,
+  sync_cursor        TEXT,                   -- /transactions/sync position
+  status             TEXT NOT NULL DEFAULT 'ok'
+                       CHECK (status IN ('ok', 'login_required', 'error')),
+  status_detail      TEXT,                   -- a Plaid error code, never a message body
+  last_synced_at     TIMESTAMPTZ,
+  sync_started_at    TIMESTAMPTZ,            -- a lease: one sync per item at a time
+  sync_requested_at  TIMESTAMPTZ,            -- webhook throttle
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  removed_at         TIMESTAMPTZ,
+  -- Which keys made this connection (the scope's own, or this deployment's).
+  -- Its access token only works with that client_id.
+  uses_own_keys      BOOLEAN NOT NULL DEFAULT false,
+  PRIMARY KEY (user_id, id),
+  UNIQUE (user_id, item_id)
+);
+-- The webhook names only Plaid's item_id. Deliberately not UNIQUE on its own:
+-- every unique constraint leads with user_id (invariant 1).
+CREATE INDEX idx_plaid_items_item ON plaid_items (item_id);
+
+-- Bring-your-own Plaid keys, one set per scope. This deployment's keys serve
+-- only PLAID_ALLOWED_EMAILS (Trial: 10 connections in total). The secret is
+-- encrypted under PLAID_TOKEN_KEY and never returned by any route.
+CREATE TABLE plaid_credentials (
+  user_id    UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  client_id  TEXT NOT NULL,
+  secret_enc TEXT NOT NULL,
+  env        TEXT NOT NULL DEFAULT 'production' CHECK (env IN ('production', 'sandbox')),
+  set_by     UUID REFERENCES users(id) ON DELETE SET NULL,   -- the person; display only
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Accounts under a connection, and the Stash account each feeds.
+-- financial_account_id NULL and skip false = not decided: its lines wait.
+CREATE TABLE plaid_accounts (
+  user_id              UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  account_id           TEXT NOT NULL,        -- Plaid's account_id
+  plaid_item_id        UUID NOT NULL,        -- plaid_items.id
+  name                 TEXT,
+  official_name        TEXT,
+  mask                 TEXT,
+  type                 TEXT,
+  subtype              TEXT,
+  financial_account_id UUID,                 -- no FK; the API checks scope
+  skip                 BOOLEAN NOT NULL DEFAULT false,
+  created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, account_id)
+);
+CREATE INDEX idx_plaid_accounts_item ON plaid_accounts (user_id, plaid_item_id);
 
 
 -- ---------------------------------------------------------------------

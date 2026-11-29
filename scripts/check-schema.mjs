@@ -60,6 +60,10 @@ const USER_SCOPED = [
   "merchants",
   "merchant_aliases",
   "transaction_amount_changes",
+  // Bank feed through Plaid (011).
+  "plaid_items",
+  "plaid_accounts",
+  "plaid_credentials",
 ];
 
 /**
@@ -106,6 +110,9 @@ const EXPECTED_CONSTRAINTS = [
   ["merchant_aliases", ["user_id", "normalized_key"]],
   ["push_subscriptions", ["user_id", "endpoint"]],
   ["notification_prefs", ["user_id", "account_id"]],
+  ["plaid_items", ["user_id", "item_id"]],
+  ["plaid_accounts", ["user_id", "account_id"]],
+  ["plaid_credentials", ["user_id"]],
   // financial_accounts' name uniqueness is a PARTIAL index (live rows only),
   // which doesn't appear in information_schema — checked separately below.
 ];
@@ -122,6 +129,8 @@ const EXPECTED_INDEXES = [
   // The idempotency key that stops a re-processed email from inserting twice.
   ["transactions", "idx_transactions_email_event", "006-email-sync-merchants-review.sql"],
   ["transaction_amount_changes", "idx_amount_changes_event", "006-email-sync-merchants-review.sql"],
+  // How the Plaid webhook (which names only Plaid's item_id) finds the scope.
+  ["plaid_items", "idx_plaid_items_item", "011-plaid-bank-feed.sql"],
 ];
 
 /**
@@ -147,6 +156,10 @@ const EXPECTED_COLUMNS = [
   ["transactions", "unattended_due_at", "007-push-notifications.sql"],
   ["financial_accounts", "alert_unnumbered", "008-email-sync-unnumbered-alerts.sql"],
   ["financial_accounts", "payments_from_account_id", "009-email-sync-card-payments-from.sql"],
+  ["email_events", "feed", "011-plaid-bank-feed.sql"],
+  ["email_events", "feed_item_id", "011-plaid-bank-feed.sql"],
+  ["email_events", "feed_account_id", "011-plaid-bank-feed.sql"],
+  ["plaid_items", "uses_own_keys", "011-plaid-bank-feed.sql"],
 ];
 
 async function main() {
@@ -180,6 +193,9 @@ async function main() {
     transaction_amount_changes: "006-email-sync-merchants-review.sql",
     push_subscriptions: "007-push-notifications.sql",
     notification_prefs: "007-push-notifications.sql",
+    plaid_items: "011-plaid-bank-feed.sql",
+    plaid_accounts: "011-plaid-bank-feed.sql",
+    plaid_credentials: "011-plaid-bank-feed.sql",
   };
   for (const t of [...AUTH_TABLES, ...USER_SCOPED, ...ACTOR_SCOPED, ...OTHER_TABLES]) {
     if (tables.has(t)) continue;

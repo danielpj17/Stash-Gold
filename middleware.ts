@@ -18,6 +18,9 @@ const PUBLIC_PREFIXES = [
   "/signin",
   "/api/auth",
   "/api/ingest", // bearer-token only; carries no cookie
+  // Plaid's webhook carries no cookie or token. It is a hint only: the route
+  // takes nothing from it but Plaid's item_id and fetches the data from Plaid.
+  "/api/plaid/webhook",
 ];
 
 export function middleware(req: NextRequest) {

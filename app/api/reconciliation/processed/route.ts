@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
+import { errorMessage } from "@/lib/logError";
 import {
   buildActivityLogInsert,
   parseActivityGroupingIds,
@@ -28,7 +29,7 @@ export async function GET() {
     `) as { hash: string }[];
     return NextResponse.json({ hashes: rows.map((r) => r.hash) });
   } catch (err) {
-    console.error("Processed transactions GET error:", err);
+    console.error("Processed transactions GET error:", errorMessage(err));
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to fetch processed hashes" },
       { status: 502 },
@@ -92,7 +93,7 @@ export async function POST(request: NextRequest) {
     ]);
     return NextResponse.json({ success: true, hash, actionId });
   } catch (err) {
-    console.error("Processed transactions POST error:", err);
+    console.error("Processed transactions POST error:", errorMessage(err));
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to save processed hash" },
       { status: 502 },
@@ -155,7 +156,7 @@ export async function DELETE(request: NextRequest) {
       actionId,
     });
   } catch (err) {
-    console.error("Processed transactions DELETE error:", err);
+    console.error("Processed transactions DELETE error:", errorMessage(err));
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to delete processed hash" },
       { status: 502 },

@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { errorMessage } from "@/lib/logError";
 
 export type ActivityActionType =
   | "claim_create"
@@ -97,7 +98,7 @@ export async function logActivity(
     await query;
     return id;
   } catch (err) {
-    console.error("activity log insert failed", err);
+    console.error("activity log insert failed", errorMessage(err));
     return null;
   }
 }

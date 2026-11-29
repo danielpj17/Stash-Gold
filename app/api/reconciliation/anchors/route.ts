@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
+import { errorMessage } from "@/lib/logError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +31,7 @@ export async function GET() {
       })),
     });
   } catch (err) {
-    console.error("Account anchors GET error:", err);
+    console.error("Account anchors GET error:", errorMessage(err));
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to fetch account anchors" },
       { status: 502 },
@@ -85,7 +86,7 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (err) {
-    console.error("Account anchors POST error:", err);
+    console.error("Account anchors POST error:", errorMessage(err));
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to save account anchor" },
       { status: 502 },

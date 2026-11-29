@@ -15,7 +15,43 @@ const withPWA = require("@ducanh2912/next-pwa").default({
   },
 });
 
+/**
+ * Security headers on every response, API routes and static files included.
+ * Vercel already adds HSTS and redirects http to https, so neither is set
+ * here, and leaving HSTS out keeps `next dev` on plain http://localhost
+ * working.
+ *
+ * - Framing is refused both ways (old browsers read X-Frame-Options, current
+ *   ones read frame-ancestors), so no other site can overlay Stash and trick
+ *   a click (clickjacking). This doesn't affect frames Stash itself opens,
+ *   such as Plaid Link.
+ * - The CSP is deliberately ONLY `frame-ancestors`. A script policy needs
+ *   nonces for Next's inline scripts, and Plaid Link needs cdn.plaid.com in
+ *   script-src/frame-src plus *.plaid.com in connect-src. That's its own change.
+ * - Referrer-Policy: a link out of /invite/<token> sends only the origin.
+ * - Permissions-Policy turns off hardware Stash never asks for. Clipboard
+ *   stays allowed (token copy buttons). Notifications aren't governed by it.
+ * - No Cross-Origin-Opener-Policy: Plaid Link can open the bank's sign-in in
+ *   a popup that has to talk back to this page.
+ */
+const securityHeaders = [
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  {
+    key: "Permissions-Policy",
+    value: "camera=(), microphone=(), geolocation=(), usb=(), payment=(), browsing-topics=()",
+  },
+];
+
 /** @type {import('next').NextConfig} */
-const nextConfig = {};
+const nextConfig = {
+  // Don't advertise the framework in every response.
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders }];
+  },
+};
 
 module.exports = withPWA(nextConfig);

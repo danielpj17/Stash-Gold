@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { RECONCILIATION_RESET_CONFIRM } from "@/lib/reconciliationReset";
+import { errorMessage } from "@/lib/logError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,7 +49,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true });
   } catch (err) {
-    console.error("Reconciliation reset error:", err);
+    console.error("Reconciliation reset error:", errorMessage(err));
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to reset reconciliation data" },
       { status: 502 },

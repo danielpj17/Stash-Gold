@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
+import { errorMessage } from "@/lib/logError";
 import {
   buildActivityLogInsert,
   parseActivityGroupingIds,
@@ -48,7 +49,7 @@ export async function GET() {
       })),
     });
   } catch (err) {
-    console.error("Reconciliation user-dismissals GET error:", err);
+    console.error("Reconciliation user-dismissals GET error:", errorMessage(err));
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to fetch user dismissals" },
       { status: 502 },
@@ -118,7 +119,7 @@ export async function POST(request: NextRequest) {
       actionId,
     });
   } catch (err) {
-    console.error("Reconciliation user-dismissals POST error:", err);
+    console.error("Reconciliation user-dismissals POST error:", errorMessage(err));
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to save user dismissal" },
       { status: 502 },
@@ -194,7 +195,7 @@ export async function DELETE(request: NextRequest) {
       actionId,
     });
   } catch (err) {
-    console.error("Reconciliation user-dismissals DELETE error:", err);
+    console.error("Reconciliation user-dismissals DELETE error:", errorMessage(err));
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to delete user dismissal" },
       { status: 502 },

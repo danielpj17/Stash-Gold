@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
+import { errorMessage } from "@/lib/logError";
 import {
   buildActivityLogInsert,
   parseActivityGroupingIds,
@@ -108,7 +109,7 @@ export async function GET() {
       statusByRowId,
     });
   } catch (err) {
-    console.error("Transfer claims GET error:", err);
+    console.error("Transfer claims GET error:", errorMessage(err));
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to fetch transfer claims" },
       { status: 502 },

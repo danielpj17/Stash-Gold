@@ -55,6 +55,8 @@ const events = (await sql`
     JOIN users u ON u.id = e.user_id
     LEFT JOIN transactions t ON t.user_id = e.user_id AND t.id = e.transaction_id AND t.email_event_id = e.id
    WHERE e.parser_id = ${parser.id}
+     -- Past the 90-day retention window the bodies are gone (lib/retention.ts).
+     AND (e.raw_text IS NOT NULL OR e.raw_html IS NOT NULL)
    ORDER BY e.received_at ASC
 `) as Array<Record<string, unknown>>;
 

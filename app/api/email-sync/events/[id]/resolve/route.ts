@@ -31,7 +31,9 @@ export async function POST(request: NextRequest, context: { params: { id: string
 
   try {
     const rows = (await sql`
-      SELECT id, status, parsed, decision, parser_id, parser_version
+      SELECT id, status, parsed, decision, parser_id, parser_version,
+             -- A flag only: no route selects the bodies themselves.
+             (raw_text IS NULL AND raw_html IS NULL) AS body_purged
         FROM email_events
        WHERE user_id = ${userId} AND id = ${eventId}::uuid
     `) as Array<{
@@ -41,6 +43,7 @@ export async function POST(request: NextRequest, context: { params: { id: string
       decision: { candidateIds?: string[]; summary?: { occurredAt?: string } } | null;
       parser_id: string;
       parser_version: number;
+      body_purged: boolean;
     }>;
     const ev = rows[0];
     if (!ev) return NextResponse.json({ error: "Event not found" }, { status: 404 });
@@ -61,6 +64,17 @@ export async function POST(request: NextRequest, context: { params: { id: string
     }
 
     if (body.reprocess === true) {
+      // Checked BEFORE the reset to `received`: processEvent leaves a purged
+      // event alone, which would strand it in the one non-terminal status.
+      if (ev.body_purged) {
+        return NextResponse.json(
+          {
+            error:
+              "This email is past the 90-day retention window, so it can't be re-read. Pick the purchase it updated, or dismiss it.",
+          },
+          { status: 409 },
+        );
+      }
       // e.g. one of the candidates was deleted — let the rules decide again.
       await sql`UPDATE email_events SET status = 'received' WHERE user_id = ${userId} AND id = ${eventId}::uuid`;
       return NextResponse.json(await processEvent(sql, userId, eventId));

@@ -33,6 +33,9 @@ export async function POST(request: NextRequest) {
        WHERE user_id = ${userId}
          AND status IN ('unparsed', 'unknown_account', 'received')
          AND (cardinality(${ids}::uuid[]) = 0 OR id = ANY(${ids}::uuid[]))
+         -- Purged past retention (lib/retention.ts): nothing left to re-read,
+         -- and oldest-first would let them fill every batch.
+         AND (raw_text IS NOT NULL OR raw_html IS NOT NULL)
        ORDER BY received_at ASC
        LIMIT 100
     `) as Array<{ id: string }>;

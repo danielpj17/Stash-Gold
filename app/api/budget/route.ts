@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
+import { errorMessage } from "@/lib/logError";
 import {
   migrateBudgetCategoryKeys,
   type MonthlyBudgets,
@@ -50,7 +51,7 @@ export async function GET() {
     }
     return NextResponse.json(data);
   } catch (err) {
-    console.error("Budget GET error:", err);
+    console.error("Budget GET error:", errorMessage(err));
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to load budget" },
       { status: 502 }
@@ -81,7 +82,7 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json(data);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error("Budget PUT error:", err);
+    console.error("Budget PUT error:", errorMessage(err));
     return NextResponse.json({ error: message }, { status: 502 });
   }
 }

@@ -34,6 +34,9 @@ export async function GET() {
              max(received_at) AS latest
         FROM email_events
        WHERE user_id = ${userId} AND status = 'unknown_account'
+         -- Purged past retention (lib/retention.ts) can't be re-processed, so
+         -- don't ask which account it belongs to.
+         AND (raw_text IS NOT NULL OR raw_html IS NOT NULL)
        GROUP BY 1, 2, 3, 4, 5
        ORDER BY latest DESC
     `) as Array<{
@@ -120,6 +123,7 @@ export async function POST(request: NextRequest) {
            (${last4}::text IS NOT NULL AND decision->'accountKey'->>'last4' = ${last4})
            OR (${forwardedFrom}::text IS NOT NULL AND decision->'accountKey'->>'forwardedFrom' = ${forwardedFrom})
          )
+         AND (raw_text IS NOT NULL OR raw_html IS NOT NULL)
        ORDER BY received_at ASC
        LIMIT 200
     `) as Array<{ id: string }>;
@@ -171,6 +175,7 @@ async function assignUnnumbered(sql: Sql, userId: string, parserId: string, acco
       SELECT id FROM email_events
        WHERE user_id = ${userId} AND status = 'unknown_account' AND parser_id = ${parserId}
          AND (decision->'accountKey'->>'unnumbered')::boolean IS TRUE
+         AND (raw_text IS NOT NULL OR raw_html IS NOT NULL)
        ORDER BY received_at ASC
        LIMIT 200
     `) as Array<{ id: string }>;

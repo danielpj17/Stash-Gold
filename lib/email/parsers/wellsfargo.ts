@@ -62,7 +62,7 @@ import { cleanName, findDate, moneyToCents, stripEmphasis, valueAfterLabel } fro
  */
 
 /** The last four of a masked number: "XXXX-XXXX-XXXX-1234", "XXXXXX1234", "****1234". */
-const MASKED = /[X*•]{2,}[-X*•]*(\d{4})\b/i;
+export const MASKED = /[X*•]{2,}[-X*•]*(\d{4})\b/i;
 
 const AMOUNT = String.raw`\$\s?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?)`;
 
@@ -115,20 +115,24 @@ function parseDeposit(text: string): ParseResult {
 }
 
 // ---- "Your account update is here": a summary of POSTED activity -----------
+//
+// The patterns below are exported for the Plaid bank feed (lib/plaid/toAlert.ts):
+// Plaid's original_description for a Wells Fargo line is the same statement
+// text these were built from. Changing one changes both readers.
 
 /** A payment from checking to a card: a transfer, never an expense. */
-const CARD_PAYMENT =
+export const CARD_PAYMENT =
   /^(?:CAPITAL ONE|DISCOVER|WELLS FARGO CARD|WF CREDIT CARD|CHASE CREDIT CRD|CITI ?CARD|CITI AUTOPAY|AMEX|AMERICAN EXPRESS|BARCLAYCARD|SYNCHRONY|APPLECARD|BANK OF AMERICA|BK OF AMER)\b.*\b(?:PMT|PYMT|PAYMENT|E-?PAYMENT|EPAY|AUTO ?PAY|AUTOPAY|CRCARDPMT)\b/i;
-const ONLINE_TRANSFER = /^(?:ONLINE|RECURRING|MOBILE) TRANSFER\b/i;
-const REWARDS = /\bREWARDS?\b/i;
+export const ONLINE_TRANSFER = /^(?:ONLINE|RECURRING|MOBILE) TRANSFER\b/i;
+export const REWARDS = /\bREWARDS?\b/i;
 /** Money moving to or from an investment account: a transfer, never Income or an expense. */
-const BROKERAGE = /^(?:FID BKG SVC|FIDELITY|SCHWAB|VANGUARD|ROBINHOOD|E\*?TRADE|BETTERMENT|WEALTHFRONT)\b/i;
+export const BROKERAGE = /^(?:FID BKG SVC|FIDELITY|SCHWAB|VANGUARD|ROBINHOOD|E\*?TRADE|BETTERMENT|WEALTHFRONT)\b/i;
 /** "RECURRING PAYMENT AUTHORIZED ON 10/21 EXAMPLE* STREAM … S1234… CARD 1234": a debit card line. */
 const CARD_AUTHORIZED = /\bAUTHORIZED ON (\d{1,2})\/(\d{1,2})\s+(.+)$/i;
 /** "BILL PAY Example Rentals Ltd. ON-LINE No Account Number ON 10-26". */
 const BILL_PAY_LINE = /^BILL PAY\s+(.+?)\s+(?:ON-LINE|RECURRING|ON\s+\d)/i;
 /** "ZELLE FROM PAT PUBLIC ON 11/21 REF # …" / "ZELLE TO …": a person. */
-const ZELLE_LINE = /^ZELLE\s+(FROM|TO)\s+(.+?)(?=\s+ON\s+\d{1,2}[/-]\d{1,2}\b|\s+REF\b|\s+[A-Z0-9]*\d[A-Z0-9]{5,}\b|$)/i;
+export const ZELLE_LINE = /^ZELLE\s+(FROM|TO)\s+(.+?)(?=\s+ON\s+\d{1,2}[/-]\d{1,2}\b|\s+REF\b|\s+[A-Z0-9]*\d[A-Z0-9]{5,}\b|$)/i;
 
 type SummaryItem = { direction: "in" | "out"; description: string; amountCents: number };
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
+import { errorMessage } from "@/lib/logError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -102,7 +103,7 @@ export async function GET() {
 
     return NextResponse.json(data);
   } catch (err) {
-    console.error("Liabilities GET error:", err);
+    console.error("Liabilities GET error:", errorMessage(err));
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to load liabilities" },
       { status: 502 }
@@ -160,7 +161,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(Array.isArray(body) ? saved : saved[0]);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error("Liabilities POST error:", err);
+    console.error("Liabilities POST error:", errorMessage(err));
     return NextResponse.json({ error: message }, { status: 502 });
   }
 }

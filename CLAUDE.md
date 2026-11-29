@@ -18,8 +18,9 @@ npm run email:export -- <gmail_message_id>   # scrub a real alert into a parser 
 npm run email:reparse -- --parser <id> [--apply]  # dry-run current parsers over stored events
 ```
 
-`npm test` covers only the pure email-sync modules (`lib/email/**/*.test.ts`)
-and the dashboard's budget-load retry rule (`lib/budgetLoad.test.ts`);
+`npm test` covers only the pure email-sync modules (`lib/email/**/*.test.ts`),
+the bank feed's mapping and its decisions (`lib/plaid/*.test.ts`) and the
+dashboard's budget-load retry rule (`lib/budgetLoad.test.ts`);
 everything else is verified manually in the browser. `npm run lint` is present
 but there is **no ESLint config checked in**, so `next lint` just prompts for
 setup; `next build` is the real typecheck gate.
@@ -46,6 +47,12 @@ run when it finds a missing column or index.
 
 `NEXT_PUBLIC_SHORTCUT_ICLOUD_URL` is optional and read **client-side**, so it is
 inlined at build time — changing it needs a rebuild, not a restart.
+
+The `PLAID_*` variables are optional and server-side (`docs/plaid-setup.md`).
+**Never swap `PLAID_TOKEN_KEY` without re-encrypting** — it encrypts every
+stored access token, so a bare swap strands every bank (even Disconnect needs a
+readable token). Rotate with `scripts/rotate-plaid-token-key.mjs`
+(`docs/security.md`).
 
 ## Architecture
 
@@ -109,7 +116,9 @@ silent and expensive.
 8. **Email ingest rules.** `/api/ingest/email` never 5xxs on a parse (a parser
    bug becomes `unparsed`; a 5xx would make the poller retry it every minute
    for a week). No route ever logs a request body or selects
-   `raw_text`/`raw_html` — bank email stays in the database. Follow-up alerts
+   `raw_text`/`raw_html` — bank email stays in the database — and a caught
+   error is logged as `errorMessage(err)` (`lib/logError.ts`), never the
+   object, whose Postgres `detail` quotes row values. Follow-up alerts
    never change the amount of a row claimed in reconciliation. See "Email
    sync" below.
 
@@ -135,6 +144,10 @@ silent and expensive.
   are the whole bearer surface: `requireUser(req, { bearerPurpose })` puts the
   purpose in `identityFromBearer`'s WHERE, so a Shortcut token can't post email
   and an email key can't log transactions through `/api/ingest`
+- `/api/plaid/*` — bank connections (Plaid). Session only, `userId`; a
+  connection feeds the household's data, like an account. **`/api/plaid/webhook`
+  is public** and is a hint, never data: it takes only Plaid's `item_id` and
+  then pulls from Plaid with Stash's own secret, throttled. See "Bank feed"
 - `/api/email-sync/*`, `/api/categorize`, `/api/merchants` — email-sync
   status, the To categorize queue and merchant rules. Session only, `userId`
 - `/api/push/*`, `/api/notifications/prefs` — devices and per-account
@@ -166,6 +179,12 @@ inversion is tuned for light designs — a dark-built email came out washed out.
 `middleware.ts` only checks for a session *cookie* — Next 14.2 middleware is
 Edge-only and database sessions need a DB read, so **middleware is UX, not
 security**. The real check is `requireUser()` inside each Node route handler.
+
+**Security headers** are set for every path in `next.config.js` (framing
+refused, `nosniff`, Referrer- and Permissions-Policy, no `X-Powered-By`);
+Vercel adds HSTS. The CSP is `frame-ancestors` only, on purpose: a script
+policy needs nonces and Plaid Link's hosts. Secrets, rotation steps and the
+open dependency advisories are in `docs/security.md`.
 
 The root layout calls `auth()` and seeds `<SessionProvider>`, so `useSession()`
 is populated on first client render and cache readers can key by user id
@@ -222,9 +241,10 @@ section of `/settings`. See "Settings" below for how that page is reached.
 
 ### Settings
 
-`/settings` holds **sharing**, **email sync**, **notifications** and
-**sign-out**, and nothing else. Email sync and Notifications were added
-deliberately with email transaction sync (`docs/email-sync-plan.md` C22);
+`/settings` holds **sharing**, **email sync**, **bank connections**,
+**notifications** and **sign-out**, and nothing else. Email sync and
+Notifications were added deliberately with email transaction sync
+(`docs/email-sync-plan.md` C22), Bank connections with the Plaid feed;
 merchant rules got their own page (`/rules`). (Accounts live under Reconcile;
 an older, broader `/settings` was deleted before the multi-user migration —
 this is not a revival of it.)
@@ -255,6 +275,14 @@ and rationale: `docs/email-sync-plan.md`. Setup: `docs/email-sync-setup.md`.
   re-processes it, and the partial unique index
   `(user_id, email_event_id)` on `transactions` stops a re-process from
   double-inserting.
+- **Raw bodies are kept 90 days** (`lib/retention.ts`, run from the poller
+  heartbeat). After that a terminal event's `raw_text`/`raw_html` are NULL and
+  everything else stays, `body_sha256` included. Both NULL means purged:
+  ingest never stores an email without a body. `processEvent` leaves a purged
+  event as it is, and Re-read, Unknown account, Resolve's re-run and
+  `email:reparse` skip it, because re-parsing an empty body would rewrite a
+  real outcome as `unparsed`. The same run deletes the scope's expired
+  sessions and sign-in tokens.
 - **Pipeline = pure `decide()` + side-effecting `apply()`**
   (`lib/email/decide.ts`, `lib/email/apply.ts`, orchestrated by
   `lib/email/pipeline.ts`). `decide` owns every dedupe / follow-up / money-in /
@@ -373,6 +401,62 @@ and rationale: `docs/email-sync-plan.md`. Setup: `docs/email-sync-setup.md`.
   the earlier one-check version could fix a backgrounded iOS app — the tap
   never reaches the worker there; only `navigate` does.) `stash-nav` holds one path, not a
   response — it is not runtime caching, and sign-out's purge clears it.
+
+### Bank feed (Plaid)
+
+Each bank's **posted** transactions, through Plaid, to fill what alert emails
+miss (refunds, pay-at-pump, fees, debit and recurring charges). Setup and
+rationale: `docs/plaid-setup.md`.
+
+- **It is the email pipeline, not a second one.** `lib/plaid/sync.ts` stores
+  each posted line as an `email_events` row — `plaid:<transaction_id>`,
+  `feed = 'plaid'`, the Plaid transaction in `raw_text` — then
+  `processEvent` branches (`processFeedEvent`) past the ignore list, parser
+  and DKIM into the same `decideAndApply` as email. Only the server sets
+  `feed`, and the poller's id validation rejects `:`, so no email can pose
+  as a feed line. To categorize, the shadow report, Re-read and Needs a look
+  work unchanged.
+- **Every line is `postedSummary`** (`lib/plaid/toAlert.ts`, PURE), exactly
+  like a Wells Fargo rundown line, whose patterns it reuses: `alreadyRecorded`
+  runs FIRST, so what an alert or a hand entry already recorded is a duplicate
+  and only news creates anything. Bump `PLAID_MAPPER_VERSION` on any change.
+- **Merchant names**: the bank's `original_description` first, then Plaid's
+  `merchant_name`; the first with an existing merchant rule wins, so a line
+  files under the merchant an alert taught. A mismatch between an alert's
+  merchant text and the statement's is what can still double a tipped or
+  gas-hold purchase — the shadow week exists to catch it.
+- **Per connection**: `mode` (shadow first; `mode_at_receipt` per event, so
+  live never backfills) and `start_date` (lines that POSTED before the
+  connection day are never recorded — Reconcile covers the past, and a
+  backfill would re-create what was dismissed there).
+- **Accounts are picked, never guessed.** `plaid_accounts.financial_account_id`
+  is a person's choice; until then (or after that account is deleted) its
+  lines wait in `received`, and the pick processes them. `skip` = Don't import.
+- **Scope vs person.** `plaid_items.user_id` is the scope; `connected_by` is
+  the person who signed in to the bank, and the sync's lease requires that
+  person to still resolve to this scope — someone who leaves the household
+  stops feeding it with no other change.
+- **Whose Plaid keys** (`lib/plaid/credentials.ts`): this deployment's serve
+  only scopes whose OWNER's email is in `PLAID_ALLOWED_EMAILS` (empty = nobody;
+  the Trial has 10 connections in total). Anyone else saves their own
+  (`plaid_credentials`, secret encrypted); a scope with its own keys always
+  uses them. A connection records which made it (`uses_own_keys`), since its
+  access token only works with that client_id; keys from another Plaid
+  account, or removing them, are refused while banks use them.
+- **Access tokens** are AES-256-GCM under `PLAID_TOKEN_KEY`
+  (`lib/plaid/tokenCrypto.ts`) and never leave the server. No route selects
+  `access_token_enc` into a response, and nothing logs a Plaid body.
+- **Triggers**: Plaid's webhook (public, hint-only, 30s throttle), **Sync now**,
+  and the Gmail poller's heartbeat (one connection not synced in 6 h). There is
+  still no cron. A lease (`sync_started_at`, 5 min) keeps two runs from
+  processing the same line.
+- Rows it creates are `source = 'email'` so every alert-row behavior applies;
+  the event's `feed` says where a row came from. Plaid's `removed` /
+  `modified` lines are counted, not applied.
+- Bank sign-in that leaves for the bank's own site returns to `/plaid/oauth`
+  (`PLAID_REDIRECT_URI`), which re-opens Link with the link token kept in
+  sessionStorage, tagged with the user id. Connect from a browser, not the
+  installed PWA (its own cookie jar can't receive the return).
 
 ### State Management
 
@@ -550,9 +634,16 @@ statement row moves a balance (see "Balances").
 | `lib/email/merchantKey.ts` | Near-frozen merchant normalizer (invariant 7) |
 | `lib/email/parsers/`, `lib/email/registry.ts` | Per-sender parsers + fixtures; `_template.ts` for new banks |
 | `lib/email/csvSuggest.ts` | Reconcile's "Correct to $X & link" — outside `findMatches` |
+| `lib/retention.ts` | 90-day raw email purge plus expired sessions/sign-in tokens, run from the heartbeat |
+| `lib/logError.ts` | `errorMessage(err)`: all a route logs about a caught error |
+| `docs/security.md` | Where secrets live, how to rotate each one, open dependency advisories |
 | `lib/push.ts`, `worker/index.ts` | Web push fan-out and the service-worker push handlers |
 | `app/categorize/`, `components/CategorizeQueue.tsx` | To categorize — the queue is self-contained so it can move into Reconcile (D5) |
 | `app/rules/page.tsx` | Merchant rules |
+| `docs/plaid-setup.md` | Bank feed through Plaid — Dashboard steps, env vars, shadow week |
+| `lib/plaid/sync.ts`, `lib/plaid/toAlert.ts` | Bank feed: `/transactions/sync` → stored events; PURE line mapping |
+| `lib/plaid/client.ts`, `lib/plaid/tokenCrypto.ts` | Plaid REST calls; access tokens encrypted at rest |
+| `components/BankConnectionsPanel.tsx`, `app/plaid/oauth/page.tsx` | Settings → Bank connections; the OAuth return page |
 
 `HANDOFF.md` describes the **pre-migration single-user app** and is retained
 only as history — it carries a staleness banner. Do not treat it as current.

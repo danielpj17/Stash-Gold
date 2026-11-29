@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { ArrowLeft } from "lucide-react";
+import BankConnectionsPanel from "@/components/BankConnectionsPanel";
 import DashboardLayout from "@/components/DashboardLayout";
 import EmailSyncPanel from "@/components/EmailSyncPanel";
 import HouseholdPanel from "@/components/HouseholdPanel";
@@ -10,11 +11,12 @@ import NotificationsPanel from "@/components/NotificationsPanel";
 import SignOutButton from "@/components/SignOutButton";
 
 /**
- * Settings — sharing, email sync, notifications and sign-out.
+ * Settings — sharing, email sync, bank connections, notifications and sign-out.
  *
  * Email sync and Notifications were added deliberately with the email
- * transaction sync work (plan C22); /CLAUDE.md records the change. Merchant
- * rules get their own page (/rules), linked from the Email sync section.
+ * transaction sync work (plan C22); Bank connections with the Plaid feed
+ * (docs/plaid-setup.md); /CLAUDE.md records both. Merchant rules get their
+ * own page (/rules), linked from the Email sync section.
  *
  * Reached from the gear on New Expense, which is deliberate rather than a nav
  * entry: `Sidebar` is `standalone:hidden` and `BottomNav` has five fixed icons
@@ -76,6 +78,18 @@ export default function SettingsPage() {
           </div>
           <div className="p-4">
             <EmailSyncPanel />
+          </div>
+        </section>
+
+        <section id="bank-connections" className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden scroll-mt-20">
+          <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
+            <h2 className="text-white font-medium">Bank connections</h2>
+            <p className="text-xs text-gray-400 mt-0.5">
+              Fill in what alert emails miss with each bank&apos;s posted transactions, through Plaid.
+            </p>
+          </div>
+          <div className="p-4">
+            <BankConnectionsPanel />
           </div>
         </section>
 

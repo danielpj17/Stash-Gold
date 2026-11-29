@@ -15,7 +15,11 @@ import { parserForSender } from "@/lib/email/registry";
 import { getEmailSyncSettings, normalizeCounterparty } from "@/lib/email/settings";
 import type { EmailPayload, ParsedAlert, ParseResult } from "@/lib/email/types";
 import { isParsedAlert } from "@/lib/email/types";
+import type { AccountRef } from "@/lib/email/decide";
+import type { MerchantRule } from "@/lib/email/rules";
+import { PLAID_MAPPER_VERSION, plaidToAlert, type PlaidTransaction } from "@/lib/plaid/toAlert";
 import { notifyNeedsReview } from "@/lib/push";
+import { bodiesPurged } from "@/lib/retention";
 
 /**
  * Steps 3–10 of the ingest pipeline (plan §3) for ONE stored event.
@@ -54,6 +58,9 @@ type EventRow = {
   body_sha256: string;
   truncated: boolean;
   mode_at_receipt: string;
+  /** 'plaid' for a bank-feed line (migration 011); null for an email. */
+  feed: string | null;
+  feed_account_id: string | null;
 };
 
 export function bodySha256(plainBody: string, htmlBody: string): string {
@@ -76,7 +83,8 @@ function toIso(value: string | Date): string {
 export async function loadEventEmail(sql: Sql, userId: string, eventId: string) {
   const rows = (await sql`
     SELECT id, gmail_message_id, from_address, to_address, forwarded_for, subject, received_at,
-           auth_results, arc_auth_results, raw_text, raw_html, body_sha256, truncated, mode_at_receipt
+           auth_results, arc_auth_results, raw_text, raw_html, body_sha256, truncated, mode_at_receipt,
+           feed, feed_account_id
       FROM email_events
      WHERE user_id = ${userId} AND id = ${eventId}::uuid
   `) as EventRow[];
@@ -159,6 +167,11 @@ export async function processEvent(sql: Sql, userId: string, eventId: string): P
   if (!loaded) return { status: "missing", reason: "event_not_found", transactionId: null };
   const { ev, email } = loaded;
 
+  // Past the retention window the bodies are gone (lib/retention.ts), and
+  // re-parsing nothing would overwrite a real outcome with `unparsed`, or
+  // throw on a bank-feed line. A purged event keeps the status it has.
+  if (bodiesPurged(ev)) return { status: "purged", reason: "past_retention", transactionId: null };
+
   const finish = async (
     status: string,
     reason: string | null,
@@ -167,6 +180,10 @@ export async function processEvent(sql: Sql, userId: string, eventId: string): P
     await finishEvent(sql, userId, eventId, { ...extra, status, reason });
     return { status, reason, transactionId: null };
   };
+
+  // A bank-feed line is not an email: no ignore list, parser or DKIM. The
+  // `feed` column is only ever set by the server's own Plaid sync.
+  if (ev.feed === "plaid") return processFeedEvent(sql, userId, ev, finish);
 
   // 3a. Expected non-transaction mail (Gmail forwarding confirmations, Apps
   //     Script failure notices, Google account notices).
@@ -238,6 +255,49 @@ export async function processEvent(sql: Sql, userId: string, eventId: string): P
     });
   }
 
+  return decideAndApply(sql, userId, {
+    ev,
+    alert,
+    account: resolved.account,
+    accounts,
+    source: { id: parser.id, accountKey: parser.accountKey },
+    parserMeta,
+    forwardedFor: email.forwardedFor,
+    receivedAt: email.receivedAt,
+    sourceLive: null,
+  });
+}
+
+/**
+ * Steps 7–10 for one alert whose account is known: context, decide (pure),
+ * apply — or, in shadow, store the plan — and notify. Shared by email alerts
+ * and bank-feed lines, so both are held to exactly the same rules.
+ */
+async function decideAndApply(
+  sql: Sql,
+  userId: string,
+  x: {
+    ev: EventRow;
+    alert: ParsedAlert;
+    account: AccountRef;
+    accounts: AccountRef[];
+    source: { id: string; accountKey: "last4" | "forwarded_from" };
+    parserMeta: { parserId: string; parserVersion: number };
+    forwardedFor: string | null;
+    receivedAt: string;
+    /** The source's own live switch (a bank connection's mode); null = email sync's. */
+    sourceLive: boolean | null;
+    /**
+     * Names to try for the merchant, best first (bank feed). The first that
+     * already has a merchant rule wins, so a line files under the merchant an
+     * email alert taught; with none, the first. Absent: `alert.merchantRaw`.
+     */
+    merchantRaws?: string[];
+  },
+): Promise<ProcessResult> {
+  const { ev, account, accounts, parserMeta } = x;
+  const eventId = ev.id;
+
   // 7. Context.
   const [settings, timeZone, defaultAccountId] = await Promise.all([
     getEmailSyncSettings(sql, userId),
@@ -245,47 +305,59 @@ export async function processEvent(sql: Sql, userId: string, eventId: string): P
     getDefaultAccountId(sql, userId),
   ]);
   const occurredAt = resolveAlertOccurredAt({
-    occurredAt: alert.occurredAt,
-    occurredDate: alert.occurredDate,
-    emailReceivedAt: email.receivedAt,
+    occurredAt: x.alert.occurredAt,
+    occurredDate: x.alert.occurredDate,
+    emailReceivedAt: x.receivedAt,
     timeZone,
   });
-  const key = merchantKey(alert.merchantRaw);
-  const [merchant, candidates] = await Promise.all([
-    loadMerchantByKey(sql, userId, key),
-    loadCandidates(sql, userId, occurredAt),
-  ]);
 
-  // Shadow if the scope is in shadow NOW, or was when this email arrived —
-  // switching to live never backfills mail that arrived during shadow.
-  const mode = settings.mode === "live" && ev.mode_at_receipt === "live" ? "live" : "shadow";
+  let alert = x.alert;
+  let key = merchantKey(alert.merchantRaw);
+  let merchant: MerchantRule | null = null;
+  const raws = x.merchantRaws?.length ? x.merchantRaws : [alert.merchantRaw];
+  for (const raw of raws) {
+    const k = merchantKey(raw);
+    const rule = await loadMerchantByKey(sql, userId, k);
+    if (rule) {
+      alert = { ...alert, merchantRaw: raw };
+      key = k;
+      merchant = rule;
+      break;
+    }
+  }
+  const candidates = await loadCandidates(sql, userId, occurredAt);
+
+  // Shadow if the source is in shadow NOW, or was when this arrived —
+  // switching to live never backfills what arrived during shadow.
+  const sourceLive = x.sourceLive ?? settings.mode === "live";
+  const mode = sourceLive && ev.mode_at_receipt === "live" ? "live" : "shadow";
 
   // 8. Decide (pure).
   const plan: Plan = decide({
     mode,
     timeZone,
     internalCounterparties: settings.internalCounterparties.map(normalizeCounterparty),
-    parser: { id: parser.id, accountKey: parser.accountKey },
+    parser: x.source,
     event: {
       id: ev.id,
       gmailMessageId: ev.gmail_message_id,
       bodySha256: ev.body_sha256,
-      forwardedFor: email.forwardedFor,
-      receivedAt: email.receivedAt,
+      forwardedFor: x.forwardedFor,
+      receivedAt: x.receivedAt,
     },
     alert,
     occurredAt,
     merchantKey: key,
     merchant,
-    account: resolved.account,
+    account,
     accounts,
     defaultAccountId,
     candidates,
   });
 
   const summary = {
-    accountId: resolved.account.id,
-    accountName: resolved.account.name,
+    accountId: account.id,
+    accountName: account.name,
     occurredAt,
     merchantKey: key,
     merchantName: merchant?.displayName ?? displayNameFromRaw(alert.merchantRaw),
@@ -324,13 +396,13 @@ export async function processEvent(sql: Sql, userId: string, eventId: string): P
     try {
       await notifyNeedsReview(sql, userId, {
         transactionId,
-        accountId: resolved.account.id,
-        accountName: resolved.account.name,
+        accountId: account.id,
+        accountName: account.name,
         merchantName: summary.merchantName,
         amountCents: alert.amountCents,
         choices: plan.choices,
         description: plan.transactions.find((t) => t.ref === "primary")?.description ?? null,
-        toPerson: parser.id === "venmo",
+        toPerson: x.source.id === "venmo",
       });
     } catch (err) {
       console.error("email-sync: push fan-out failed", err instanceof Error ? err.message : err);
@@ -338,4 +410,73 @@ export async function processEvent(sql: Sql, userId: string, eventId: string): P
   }
 
   return { status: plan.status, reason: plan.reason, transactionId };
+}
+
+/**
+ * One posted bank-feed line (docs/plaid-setup.md). Stored by lib/plaid/sync.ts
+ * with the Plaid transaction in `raw_text` — never selected by any route,
+ * exactly like an email body — so a re-read re-maps it with the current
+ * mapper version.
+ *
+ * Its account is the Stash account a person picked for that Plaid account.
+ * Not picked yet (or since deleted): the line WAITS in `received`, and saving
+ * the pick processes it. Never a guess, as with unmatched email alerts.
+ */
+async function processFeedEvent(
+  sql: Sql,
+  userId: string,
+  ev: EventRow,
+  finish: (status: string, reason: string | null, extra?: Parameters<typeof finishEvent>[3]) => Promise<ProcessResult>,
+): Promise<ProcessResult> {
+  const parserMeta = { parserId: "plaid", parserVersion: PLAID_MAPPER_VERSION };
+
+  let tx: PlaidTransaction;
+  try {
+    tx = JSON.parse(ev.raw_text ?? "") as PlaidTransaction;
+  } catch {
+    return finish("unparsed", "plaid_bad_stored_line", { status: "unparsed", ...parserMeta });
+  }
+
+  const links = (await sql`
+    SELECT pa.financial_account_id, pa.skip, pa.type, i.mode
+      FROM plaid_accounts pa
+      JOIN plaid_items i ON i.user_id = pa.user_id AND i.id = pa.plaid_item_id
+     WHERE pa.user_id = ${userId} AND pa.account_id = ${ev.feed_account_id}
+  `) as Array<{ financial_account_id: string | null; skip: boolean; type: string | null; mode: string }>;
+  const link = links[0];
+  if (link?.skip) return finish("ignored", "account_not_imported", { status: "ignored", ...parserMeta });
+
+  const wait = async (reason: string): Promise<ProcessResult> => {
+    await sql`
+      UPDATE email_events SET status_reason = ${reason}
+       WHERE user_id = ${userId} AND id = ${ev.id}::uuid AND status = 'received'
+    `;
+    return { status: "received", reason, transactionId: null };
+  };
+  if (!link?.financial_account_id) return wait("plaid_waiting_for_account");
+
+  const line = plaidToAlert(tx, link.type);
+  if ("ignore" in line) return finish("ignored", line.ignore, { status: "ignored", ...parserMeta });
+  if ("unparsed" in line) return finish("unparsed", line.unparsed, { status: "unparsed", ...parserMeta });
+  const alert = sanitizeAlert(line.alert);
+  if (!alert) return finish("unparsed", "invalid_parse", { status: "unparsed", ...parserMeta, parsed: line.alert });
+
+  const accounts = await loadAlertAccounts(sql, userId);
+  const account = accounts.find((a) => a.id === String(link.financial_account_id));
+  if (!account) return wait("plaid_account_deleted");
+
+  return decideAndApply(sql, userId, {
+    ev,
+    alert,
+    account,
+    accounts,
+    // No parser's accounts to prefer: a last four a line names (an online
+    // transfer's other side) resolves only when exactly one account has it.
+    source: { id: "plaid", accountKey: "last4" },
+    parserMeta,
+    forwardedFor: null,
+    receivedAt: toIso(ev.received_at),
+    sourceLive: link.mode === "live",
+    merchantRaws: line.merchantRaws,
+  });
 }
