@@ -184,6 +184,76 @@ export async function getAccount(
 }
 
 /**
+ * Names an account can't take: the "money left the tracked set" labels
+ * transfers use (`EXTERNAL_TRANSFER_SOURCES` / `_DESTINATIONS`). An account
+ * called "Other" would be indistinguishable from the label. Lowercase.
+ */
+export const RESERVED_ACCOUNT_NAMES = ["cash", "parents", "misc.", "other"] as const;
+
+export const MAX_ACCOUNT_NAME_LENGTH = 60;
+
+export function isReservedAccountName(name: string): boolean {
+  return (RESERVED_ACCOUNT_NAMES as readonly string[]).includes(name.trim().toLowerCase());
+}
+
+/** Postgres unique_violation, as the HTTP driver reports it. */
+export function isUniqueViolation(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (code === "23505") return true;
+  return err instanceof Error && err.message.toLowerCase().includes("unique");
+}
+
+/**
+ * Create one account; returns its id. The one INSERT both creation paths share
+ * (`POST /api/accounts` and a bank connection's "Add to Stash"), so the rules
+ * below can't drift between them. The caller validates the name; a name a
+ * live account already has throws (see `isUniqueViolation`).
+ *
+ * - It goes to the end of the user's order.
+ * - The first live account becomes the default, so expenses logged without an
+ *   account (the iOS Shortcut) have somewhere to go.
+ * - It notifies only whoever created it (plan §5.9): `notification_prefs` is
+ *   actor-scoped, like push_subscriptions. Best-effort: a database without
+ *   migration 007 still creates accounts.
+ */
+export async function createAccount(
+  sql: Sql,
+  ids: { userId: string; actorId: string },
+  fields: { name: string; kind: AccountKind; openingBalance?: number },
+): Promise<string> {
+  const { userId, actorId } = ids;
+  const rows = (await sql`
+    INSERT INTO financial_accounts (user_id, name, kind, opening_balance, sort_order, is_default)
+    VALUES (
+      ${userId}::uuid,
+      ${fields.name},
+      ${fields.kind},
+      ${fields.openingBalance ?? 0},
+      COALESCE(
+        (SELECT MAX(sort_order) + 1 FROM financial_accounts WHERE user_id = ${userId}::uuid),
+        0
+      ),
+      NOT EXISTS (
+        SELECT 1 FROM financial_accounts
+        WHERE user_id = ${userId}::uuid AND deleted_at IS NULL
+      )
+    )
+    RETURNING id
+  `) as Array<{ id: string }>;
+  const id = String(rows[0].id);
+  try {
+    await sql`
+      INSERT INTO notification_prefs (user_id, account_id, enabled)
+      VALUES (${actorId}::uuid, ${id}::uuid, true)
+      ON CONFLICT (user_id, account_id) DO NOTHING
+    `;
+  } catch {
+    /* notification_prefs not migrated yet */
+  }
+  return id;
+}
+
+/**
  * The account an expense belongs to when the caller didn't name one — the New
  * Expense form, and the iOS Shortcut when the user picks "Default" (or sends an
  * id `/api/ingest` couldn't resolve). Falls back to the first live account if

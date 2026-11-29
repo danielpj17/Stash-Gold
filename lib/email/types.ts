@@ -103,6 +103,14 @@ export type ParsedAlert = {
    * only when nothing on that account already shows it.
    */
   postedSummary?: true;
+  /**
+   * Bank feed: a line from a VENMO account (lib/plaid/toAlert.ts). decide()
+   * holds it to every rule a Venmo receipt gets (decide.ts `fromVenmo`): a
+   * payment to a person is never guessed, money a person sends is a transfer
+   * from "Other", and it is never read as a bank paying Venmo. Stored with the
+   * event, so the categorize screen knows it too.
+   */
+  venmo?: true;
 };
 
 /**

@@ -46,8 +46,14 @@ describe("plaidToAlert", () => {
     expect(alertOf(tx({ authorized_date: null })).alert.occurredDate).toBe("2026-11-20");
   });
 
-  it("never records a pending line", () => {
-    expect(plaidToAlert(tx({ pending: true }), "depository")).toEqual({ ignore: "plaid_pending" });
+  it("reads a pending line as an authorization — an alert at the swipe", () => {
+    const { alert } = alertOf(tx({ pending: true, authorized_date: null }));
+    expect(alert).toMatchObject({ kind: "purchase", isPending: true, postedSummary: true, amountCents: 1234 });
+  });
+
+  it("reads a pending Zelle to a person as an authorization too", () => {
+    const { alert } = alertOf(tx({ pending: true, amount: 40, original_description: "ZELLE TO PAT PUBLIC ON 11/19 REF # PP0ABCDEF1" }));
+    expect(alert).toMatchObject({ kind: "purchase", isPending: true, merchantRaw: "Zelle to PAT PUBLIC" });
   });
 
   it("leaves a non-USD line for a person", () => {

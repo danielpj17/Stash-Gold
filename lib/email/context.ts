@@ -21,19 +21,34 @@ type AccountRow = {
   alert_unnumbered: boolean | null;
   payments_from_account_id: string | null;
   unattended_action: string | null;
+  venmo_feed: boolean;
 };
 
 /**
  * Live accounts, archived ones included: an archived card can still send an
  * alert, and silently dropping it would be worse than recording it.
+ *
+ * `venmo_feed`: a live Venmo bank-feed connection feeds this account — the
+ * institution Plaid names, not a guess from line text — so it is a Venmo
+ * account even with no Venmo email set up (decide.ts `isVenmoAccount`).
  */
 export async function loadAlertAccounts(sql: Sql, userId: string): Promise<AccountRef[]> {
   const rows = (await sql`
-    SELECT id, name, kind, is_default, alert_source, alert_last4, alert_forwarded_from,
-           alert_unnumbered, payments_from_account_id, unattended_action
-      FROM financial_accounts
-     WHERE user_id = ${userId} AND deleted_at IS NULL
-     ORDER BY sort_order ASC, created_at ASC
+    SELECT fa.id, fa.name, fa.kind, fa.is_default, fa.alert_source, fa.alert_last4, fa.alert_forwarded_from,
+           fa.alert_unnumbered, fa.payments_from_account_id, fa.unattended_action,
+           EXISTS (
+             SELECT 1
+               FROM plaid_accounts pa
+               JOIN plaid_items i ON i.user_id = pa.user_id AND i.id = pa.plaid_item_id
+              WHERE pa.user_id = fa.user_id
+                AND pa.financial_account_id = fa.id
+                AND NOT pa.skip
+                AND i.removed_at IS NULL
+                AND i.institution_name ILIKE '%venmo%'
+           ) AS venmo_feed
+      FROM financial_accounts fa
+     WHERE fa.user_id = ${userId} AND fa.deleted_at IS NULL
+     ORDER BY fa.sort_order ASC, fa.created_at ASC
   `) as AccountRow[];
   return rows.map((r) => ({
     id: String(r.id),
@@ -46,6 +61,7 @@ export async function loadAlertAccounts(sql: Sql, userId: string): Promise<Accou
     alertUnnumbered: r.alert_unnumbered === true,
     paymentsFrom: r.payments_from_account_id ? String(r.payments_from_account_id) : null,
     unattendedAction: r.unattended_action === "auto_guess" ? "auto_guess" : "keep_in_review",
+    isVenmo: r.venmo_feed === true,
   }));
 }
 
@@ -109,6 +125,7 @@ type CandidateDbRow = {
   forwarded_for: string | null;
   event_kind: string | null;
   merchant_raw: string | null;
+  feed_account_id: string | null;
 };
 
 function toIso(value: string | Date): string {
@@ -143,7 +160,8 @@ export async function loadCandidates(
            ) AS claimed,
            e.gmail_message_id, e.body_sha256, e.forwarded_for,
            e.parsed->>'kind' AS event_kind,
-           e.parsed->>'merchantRaw' AS merchant_raw
+           e.parsed->>'merchantRaw' AS merchant_raw,
+           e.feed_account_id
       FROM transactions t
       LEFT JOIN email_events e ON e.user_id = t.user_id AND e.id = t.email_event_id
      WHERE t.user_id = ${userId}
@@ -153,7 +171,42 @@ export async function loadCandidates(
      LIMIT 2000
   `) as CandidateDbRow[];
 
-  return rows.map((r) => ({
+  return rows.map(mapCandidate);
+}
+
+/**
+ * One row by id, in the candidate shape — the row a bank-feed line's earlier
+ * version created, when it falls outside the date window (decide.ts
+ * `feedSiblingId`). The same SELECT as loadCandidates.
+ */
+export async function loadCandidateById(sql: Sql, userId: string, id: string): Promise<CandidateRow | null> {
+  const rows = (await sql`
+    SELECT t.id, t.kind, t.occurred_at, t.created_at, t.amount, t.original_amount,
+           t.category, t.review_status, t.source, t.account, t.transfer_from, t.transfer_to,
+           t.is_pending, t.merchant_id, t.email_event_id, t.auto_merged,
+           (
+             EXISTS (
+               SELECT 1 FROM reconciliation_claim_links c
+                WHERE c.user_id = t.user_id AND c.sheet_name = 'Expenses' AND c.sheet_row_id = t.id
+             )
+             OR EXISTS (
+               SELECT 1 FROM reconciliation_transfer_claim_links tc
+                WHERE tc.user_id = t.user_id AND tc.transfer_sheet_row_id = t.id
+             )
+           ) AS claimed,
+           e.gmail_message_id, e.body_sha256, e.forwarded_for,
+           e.parsed->>'kind' AS event_kind,
+           e.parsed->>'merchantRaw' AS merchant_raw,
+           e.feed_account_id
+      FROM transactions t
+      LEFT JOIN email_events e ON e.user_id = t.user_id AND e.id = t.email_event_id
+     WHERE t.user_id = ${userId} AND t.id = ${id}
+  `) as CandidateDbRow[];
+  return rows[0] ? mapCandidate(rows[0]) : null;
+}
+
+function mapCandidate(r: CandidateDbRow): CandidateRow {
+  return {
     id: String(r.id),
     kind: r.kind === "income" || r.kind === "transfer" ? r.kind : "expense",
     occurredAt: toIso(r.occurred_at),
@@ -177,7 +230,8 @@ export async function loadCandidates(
     eventForwardedFor: r.forwarded_for,
     eventKind: (r.event_kind as ParsedAlertKind | null) ?? null,
     eventMerchantKey: r.merchant_raw ? merchantKey(r.merchant_raw) : null,
-  }));
+    eventFeedAccountId: r.feed_account_id ?? null,
+  };
 }
 
 export async function loadScopeTimezone(sql: Sql, userId: string): Promise<string> {

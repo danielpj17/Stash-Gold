@@ -3,8 +3,8 @@ import type { Sql } from "@/lib/db";
 import { getDefaultAccountId } from "@/lib/accounts";
 import { resolveAccount } from "@/lib/email/accountResolution";
 import { applyPlan, finishEvent } from "@/lib/email/apply";
-import { loadAlertAccounts, loadCandidates, loadMerchantByKey, loadScopeTimezone } from "@/lib/email/context";
-import { decide, type Plan } from "@/lib/email/decide";
+import { loadAlertAccounts, loadCandidateById, loadCandidates, loadMerchantByKey, loadScopeTimezone } from "@/lib/email/context";
+import { decide, isVenmoAccount, type Plan } from "@/lib/email/decide";
 import { checkDkim } from "@/lib/email/dkim";
 import { matchIgnoreList } from "@/lib/email/ignoreList";
 import { displayNameFromRaw, merchantKey } from "@/lib/email/merchantKey";
@@ -293,6 +293,10 @@ async function decideAndApply(
      * email alert taught; with none, the first. Absent: `alert.merchantRaw`.
      */
     merchantRaws?: string[];
+    /** Bank feed: the row this line's earlier version created or matched (decide.ts). */
+    feedSiblingId?: string | null;
+    /** Bank feed, shadow: the earlier version would have created a row (none exists to update). */
+    siblingShadowCreate?: boolean;
   },
 ): Promise<ProcessResult> {
   const { ev, account, accounts, parserMeta } = x;
@@ -326,6 +330,11 @@ async function decideAndApply(
     }
   }
   const candidates = await loadCandidates(sql, userId, occurredAt);
+  // The earlier version's row may sit outside the date window (a slow posting).
+  if (x.feedSiblingId && !candidates.some((c) => c.id === x.feedSiblingId)) {
+    const sibling = await loadCandidateById(sql, userId, x.feedSiblingId);
+    if (sibling) candidates.push(sibling);
+  }
 
   // Shadow if the source is in shadow NOW, or was when this arrived —
   // switching to live never backfills what arrived during shadow.
@@ -333,7 +342,7 @@ async function decideAndApply(
   const mode = sourceLive && ev.mode_at_receipt === "live" ? "live" : "shadow";
 
   // 8. Decide (pure).
-  const plan: Plan = decide({
+  let plan: Plan = decide({
     mode,
     timeZone,
     internalCounterparties: settings.internalCounterparties.map(normalizeCounterparty),
@@ -343,6 +352,7 @@ async function decideAndApply(
       gmailMessageId: ev.gmail_message_id,
       bodySha256: ev.body_sha256,
       forwardedFor: x.forwardedFor,
+      feedAccountId: ev.feed_account_id,
       receivedAt: x.receivedAt,
     },
     alert,
@@ -353,7 +363,24 @@ async function decideAndApply(
     accounts,
     defaultAccountId,
     candidates,
+    feedSiblingId: x.feedSiblingId ?? null,
   });
+
+  // Shadow: a posted line whose pending version "would have created" a row
+  // would, live, update that row — so report that, not a second creation.
+  if (mode === "shadow" && x.siblingShadowCreate && plan.action === "create") {
+    plan = {
+      action: "followup",
+      status: "followup",
+      reason: alert.isPending ? "feed_pending_updated" : "feed_pending_posted",
+      transactionId: "",
+      oldAmountCents: alert.amountCents,
+      newAmountCents: alert.amountCents,
+      changeReason: "posted",
+      autoMerged: false,
+      isPending: alert.isPending,
+    };
+  }
 
   const summary = {
     accountId: account.id,
@@ -402,7 +429,7 @@ async function decideAndApply(
         amountCents: alert.amountCents,
         choices: plan.choices,
         description: plan.transactions.find((t) => t.ref === "primary")?.description ?? null,
-        toPerson: x.source.id === "venmo",
+        toPerson: x.source.id === "venmo" || alert.venmo === true,
       });
     } catch (err) {
       console.error("email-sync: push fan-out failed", err instanceof Error ? err.message : err);
@@ -455,17 +482,40 @@ async function processFeedEvent(
   };
   if (!link?.financial_account_id) return wait("plaid_waiting_for_account");
 
-  const line = plaidToAlert(tx, link.type);
+  const accounts = await loadAlertAccounts(sql, userId);
+  const account = accounts.find((a) => a.id === String(link.financial_account_id));
+  if (!account) return wait("plaid_account_deleted");
+
+  // A Venmo account's lines are read like Venmo's receipts (toAlert.ts venmoLine).
+  const line = plaidToAlert(tx, link.type, { venmo: isVenmoAccount(account) });
   if ("ignore" in line) return finish("ignored", line.ignore, { status: "ignored", ...parserMeta });
   if ("unparsed" in line) return finish("unparsed", line.unparsed, { status: "unparsed", ...parserMeta });
   const alert = sanitizeAlert(line.alert);
   if (!alert) return finish("unparsed", "invalid_parse", { status: "unparsed", ...parserMeta, parsed: line.alert });
 
-  const accounts = await loadAlertAccounts(sql, userId);
-  const account = accounts.find((a) => a.id === String(link.financial_account_id));
-  if (!account) return wait("plaid_account_deleted");
+  // This line's EARLIER version, if Stash handled one: the pending line a
+  // posted one replaces (Plaid's own link), or — for `plaid:<id>@<amount>-<p>`,
+  // a modification lib/plaid/sync.ts stored — the same line before it changed.
+  const siblingGmailId = ev.gmail_message_id.includes("@")
+    ? ev.gmail_message_id.slice(0, ev.gmail_message_id.indexOf("@"))
+    : tx.pending_transaction_id
+      ? `plaid:${tx.pending_transaction_id}`
+      : null;
+  let feedSiblingId: string | null = null;
+  let siblingShadowCreate = false;
+  if (siblingGmailId) {
+    const sib = (await sql`
+      SELECT status, transaction_id, decision->>'action' AS action
+        FROM email_events
+       WHERE user_id = ${userId} AND gmail_message_id = ${siblingGmailId} AND feed = 'plaid'
+    `) as Array<{ status: string; transaction_id: string | null; action: string | null }>;
+    feedSiblingId = sib[0]?.transaction_id ?? null;
+    siblingShadowCreate = sib[0]?.status === "shadow" && sib[0]?.action === "create";
+  }
 
   return decideAndApply(sql, userId, {
+    feedSiblingId,
+    siblingShadowCreate,
     ev,
     alert,
     account,

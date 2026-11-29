@@ -438,6 +438,12 @@ rationale: `docs/plaid-setup.md`.
 - **Accounts are picked, never guessed.** `plaid_accounts.financial_account_id`
   is a person's choice; until then (or after that account is deleted) its
   lines wait in `received`, and the pick processes them. `skip` = Don't import.
+  **Add to Stash** (`PATCH /api/plaid/accounts/[id] { createAccount: true }`)
+  is the third pick: a NEW account named after the bank account, of the
+  matching kind (`lib/plaid/newAccount.ts`, pure), through the same
+  `createAccount` as `POST /api/accounts`. It only ever creates. Never match
+  a bank account to an existing Stash account by name. It is how a new user
+  starts with Plaid and no Reconcile setup (`/guide/bank-feed`).
 - **Scope vs person.** `plaid_items.user_id` is the scope; `connected_by` is
   the person who signed in to the bank, and the sync's lease requires that
   person to still resolve to this scope — someone who leaves the household
@@ -452,10 +458,42 @@ rationale: `docs/plaid-setup.md`.
 - **Access tokens** are AES-256-GCM under `PLAID_TOKEN_KEY`
   (`lib/plaid/tokenCrypto.ts`) and never leave the server. No route selects
   `access_token_enc` into a response, and nothing logs a Plaid body.
-- **A posted line that matches a still-pending alert row marks it posted**
-  (`decidePostedSummary` → followup `posted_same_amount`), for Plaid and WF
-  rundown lines alike: a pending row is what a later same-merchant alert can
-  merge into as a tip. Never for a claimed row.
+- **Pending lines are recorded too** (mapper v2): `purchase` + `isPending`,
+  like a card alert, so an un-alerted charge reaches To categorize within
+  hours. One row per charge: a posted line naming its predecessor
+  (`pending_transaction_id`), or a Plaid modification (stored as
+  `plaid:<id>@<cents>-<pending>`), updates the row that earlier version
+  created or matched (`feedSiblingId` → `decideFeedSibling`) — Plaid's link,
+  never a merchant-name guess. A removed pending line with no replacement is
+  a cancelled hold: `cancelPendingLine` deletes the row it created, if still
+  pending and unclaimed. Feed lines skip the tip/gas/out-of-order heuristics
+  and alreadyRecorded's tip tolerance against other feed rows (a second
+  coffee is not a tip); a card alert after a feed row is `recorded_by_bank_feed`
+  (same account/amount/direction within `pendingFeedMatchDays`). Two lines from
+  the SAME Plaid account never absorb each other in `alreadyRecorded` (each is
+  its own charge) — except a posted line the bank didn't link finding its own
+  pending row; the same card fed through two logins still dedupes (different
+  Plaid accounts).
+- **A posted line that matches a still-pending alert row updates it** to the
+  posted amount and marks it posted (`decidePostedSummary` → followup), for
+  Plaid and WF rundown lines alike — never lowering an amount a person
+  entered, never for a claimed row.
+- **Venmo accounts** (mapper v3). An account a live connection at a Venmo
+  institution feeds is a Venmo account with nothing to set
+  (`isVenmoAccount`: `alert_source = 'venmo'` OR that feed, loaded in
+  `loadAlertAccounts`). Its lines are read like Venmo's receipts
+  (`venmoLine`): `payment_sent` / `payment_received` to the person named, or
+  `transfer` for a cash-out / add money, by wording only, never Plaid's
+  category. They carry `ParsedAlert.venmo`. **Every Venmo rule keys on
+  `fromVenmo(ctx)`** (the receipt OR that flag), never on
+  `parser.id === "venmo"` alone, and the SQL sites test
+  `parser_id = 'venmo' OR parsed->>'venmo' = 'true'`. So a person is never
+  guessed, a payback is Other → Venmo, D6 applies, and a line on a Venmo
+  account is never "a bank paying Venmo" (that would be Venmo → Venmo). A
+  Venmo↔bank move seen from both ends, each knowing only its own side, fills
+  the one waiting half (`waitingVenmoHalf`: within `postedSummaryMatchDays`,
+  exactly one, emails too). The wording is unverified against real Plaid
+  Venmo lines.
 - **Bank balances** (`/api/plaid/balances`): what Plaid last saw, fetched on
   each Settings visit and never stored; a comparison aid next to the
   statement-built balance, not a source for it.
@@ -465,8 +503,7 @@ rationale: `docs/plaid-setup.md`.
   still no cron. A lease (`sync_started_at`, 5 min) keeps two runs from
   processing the same line.
 - Rows it creates are `source = 'email'` so every alert-row behavior applies;
-  the event's `feed` says where a row came from. Plaid's `removed` /
-  `modified` lines are counted, not applied.
+  the event's `feed` says where a row came from.
 - Bank sign-in that leaves for the bank's own site returns to `/plaid/oauth`
   (`PLAID_REDIRECT_URI`), which re-opens Link with the link token kept in
   sessionStorage, tagged with the user id. Connect from a browser, not the
@@ -532,7 +569,15 @@ bulk selection.
 
 Managed from the **Reconcile** page via `ManageAccountsModal` (rendered in both
 the empty-state and main return branches, so it's reachable before any account
-exists) — *not* from `/settings`, which only covers sharing and sign-out.
+exists). The one other place accounts are created or renamed is *Settings →
+Bank connections*: **Add to Stash** creates one per bank account and its pencil
+renames it (see "Bank feed"). Everything else about an account (CSV format,
+alerts, default, delete) stays in `ManageAccountsModal`. Both creation paths
+share `createAccount` (`lib/accounts.ts`), so "first live account becomes the
+default" and the creator's notification opt-in can't drift. Renaming goes
+through `PATCH /api/accounts/[id]`, which refuses a reserved name
+(`RESERVED_ACCOUNT_NAMES`: the transfer labels Cash, Parents, Misc., Other)
+just as creation does.
 
 ### Rejected matches
 
@@ -631,6 +676,7 @@ statement row moves a balance (see "Balances").
 | `app/new-expense/page.tsx` | Expense form + collapsed `ShortcutSetupCard` (token issue/revoke) + the gear into `/settings` |
 | `app/settings/page.tsx` | Sharing + sign-out. The PWA's only route here is that gear |
 | `app/guide/reconcile/page.tsx` | In-app user guide |
+| `app/guide/bank-feed/page.tsx` | New-user guide: a free Plaid Trial of their own → connected, named accounts. Shareable link |
 | `services/transactionsApi.ts` | Client transaction fetch/submit + type normalization |
 | `services/reconciliationService.ts` | Match algorithm and hashing — **frozen**, see above |
 | `services/accountBalancesService.ts` | Balances from accounts + anchors + statements (or logged entries where there are none) |

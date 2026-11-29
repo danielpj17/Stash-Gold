@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
-import { AlertTriangle, KeyRound, Landmark, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, KeyRound, Landmark, Loader2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useAccounts } from "@/contexts/AccountsContext";
 import { useRefresh } from "@/contexts/RefreshContext";
 import { clearPendingLink, openPlaidLink, savePendingLink } from "@/lib/plaidLink";
@@ -42,6 +42,14 @@ type Access = {
 type FeedState = { configured: boolean; access?: Access; items: FeedItem[] };
 
 const SKIP = "__skip__";
+const NEW = "__new__";
+
+/** Not yet fed into Stash: no account picked and not "Don't import". */
+const undecided = (a: FeedAccount) => !a.skip && !a.financialAccountId;
+
+function bankAccountLabel(a: FeedAccount): string {
+  return a.mask ? `${a.name} ••${a.mask}` : a.name;
+}
 
 function ago(iso: string | null): string {
   if (!iso) return "never";
@@ -171,7 +179,10 @@ export default function BankConnectionsPanel() {
         return "Signed in again.";
       }
       const done = await post("/api/plaid/exchange", { publicToken: result.publicToken });
-      return `${done.institutionName ?? "Bank"} connected. Pick the Stash account each of its accounts feeds below.`;
+      const bank = done.institutionName ?? "Bank";
+      return activeAccounts.length === 0
+        ? `${bank} connected. Press Add to Stash below to bring its accounts in.`
+        : `${bank} connected. For each of its accounts below, pick the Stash account it feeds, or add it to Stash as a new one.`;
     });
 
   const setMode = (item: FeedItem, mode: "shadow" | "live") => {
@@ -195,7 +206,9 @@ export default function BankConnectionsPanel() {
       const r = await post(`/api/plaid/items/${item.id}/sync`);
       if (r.status === "busy") return "A sync is already running — try again in a minute.";
       if (r.status === "login_required") throw new Error(`${item.institutionName} needs you to sign in again.`);
-      const now = r.stored ? `${r.stored} new line${r.stored === 1 ? "" : "s"} from ${item.institutionName}.` : `Nothing new from ${item.institutionName} yet.`;
+      const now =
+        (r.stored ? `${r.stored} new line${r.stored === 1 ? "" : "s"} from ${item.institutionName}.` : `Nothing new from ${item.institutionName} yet.`) +
+        (r.cancelled ? ` ${r.cancelled} cancelled pending charge${r.cancelled === 1 ? "" : "s"} removed.` : "");
       return r.refreshed ? `${now} Plaid is also checking the bank now; anything it finds arrives in a few minutes.` : now;
     });
 
@@ -214,13 +227,65 @@ export default function BankConnectionsPanel() {
     });
   };
 
-  const pick = (account: FeedAccount, value: string) =>
-    run(`pick:${account.accountId}`, async () => {
+  /**
+   * "Add to Stash": a NEW Stash account per bank account, named after it and
+   * of the matching kind (lib/plaid/newAccount.ts). One request each, in
+   * order, so the names come out unique and the first becomes the default.
+   */
+  const addToStash = (item: FeedItem, accounts: FeedAccount[]) => {
+    if (accounts.length === 0) return;
+    if (
+      accounts.length > 1 &&
+      activeAccounts.length > 0 &&
+      !window.confirm(
+        `Add these ${accounts.length} accounts to Stash as new accounts?\n\n${accounts.map(bankAccountLabel).join("\n")}\n\n` +
+          "If one of them is already in Stash (say, a checking account you set up for Reconcile or email alerts), " +
+          "pick it from that account's list instead — otherwise its transactions would be split across two accounts.",
+      )
+    ) {
+      return;
+    }
+    void run(accounts.length === 1 ? `add:${accounts[0].accountId}` : `addAll:${item.id}`, async () => {
+      const names: string[] = [];
+      let handled = 0;
+      for (const a of accounts) {
+        const r = await post(`/api/plaid/accounts/${encodeURIComponent(a.accountId)}`, { createAccount: true }, "PATCH");
+        if (r.account?.name) names.push(r.account.name);
+        if (typeof r.processed === "number") handled += r.processed;
+      }
+      return (
+        `Added to Stash: ${names.join(", ")}.` +
+        (handled > 0 ? ` ${handled} waiting line${handled === 1 ? "" : "s"} handled.` : "") +
+        " Rename any of them with the pencil."
+      );
+    });
+  };
+
+  /** The name is only a label — every row keys on the account's id — so renaming is always safe. */
+  const rename = (financialAccountId: string) => {
+    const current = activeAccounts.find((fa) => fa.id === financialAccountId)?.name ?? "";
+    const next = window
+      .prompt("Rename this account. The new name shows everywhere in Stash, including the iOS Shortcut.", current)
+      ?.trim();
+    if (!next || next === current) return;
+    void run(`rename:${financialAccountId}`, async () => {
+      await post(`/api/accounts/${financialAccountId}`, { name: next }, "PATCH");
+      return `Renamed to ${next}.`;
+    });
+  };
+
+  const pick = (account: FeedAccount, value: string, item: FeedItem) => {
+    if (value === NEW) {
+      addToStash(item, [account]);
+      return;
+    }
+    void run(`pick:${account.accountId}`, async () => {
       const body = value === SKIP ? { skip: true } : { financialAccountId: value || null };
       const r = await post(`/api/plaid/accounts/${encodeURIComponent(account.accountId)}`, body, "PATCH");
       if (r.processed === "busy") return "Saved. A sync is running; its waiting lines are handled on the next one.";
       if (typeof r.processed === "number" && r.processed > 0) return `Saved, and ${r.processed} waiting line${r.processed === 1 ? "" : "s"} handled.`;
     });
+  };
 
   if (!state && !error) {
     return (
@@ -242,9 +307,12 @@ export default function BankConnectionsPanel() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-gray-400">
-        Brings in every <em>posted</em> transaction, including the ones no alert email covers — usually the next day.
-        Each is checked against what Stash already has, so a purchase an alert or you already recorded isn&apos;t added
-        twice.
+        Brings in every transaction, including the ones no alert email covers — usually within hours, while still
+        pending, then updated when it posts. Each is checked against what Stash already has, so a purchase an alert or
+        you already recorded isn&apos;t added twice.{" "}
+        <Link href="/guide/bank-feed" className="text-[#50C878] hover:brightness-110">
+          Step-by-step setup guide
+        </Link>
       </p>
 
       {state?.access && (
@@ -327,6 +395,7 @@ export default function BankConnectionsPanel() {
           <div className="space-y-2">
             {item.accounts.map((a) => {
               const value = a.skip ? SKIP : (a.financialAccountId ?? "");
+              const linkedLive = !!a.financialAccountId && activeAccounts.some((fa) => fa.id === a.financialAccountId);
               return (
                 <div key={a.accountId} className="flex flex-wrap items-center gap-2">
                   <span className="text-sm text-gray-200 min-w-0 flex-1 truncate">
@@ -347,7 +416,7 @@ export default function BankConnectionsPanel() {
                   </span>
                   <select
                     value={value}
-                    onChange={(e) => pick(a, e.target.value)}
+                    onChange={(e) => pick(a, e.target.value, item)}
                     disabled={busy !== null}
                     aria-label={`Stash account for ${a.name}`}
                     className="bg-[#1A1A1A] border border-charcoal-dark rounded-md px-2 py-1 text-sm text-gray-200 max-w-[14rem]"
@@ -358,12 +427,53 @@ export default function BankConnectionsPanel() {
                         {fa.name}
                       </option>
                     ))}
+                    <option value={NEW}>+ Add to Stash as a new account</option>
                     <option value={SKIP}>Don&apos;t import</option>
                   </select>
+                  {linkedLive && (
+                    <button
+                      type="button"
+                      onClick={() => rename(a.financialAccountId as string)}
+                      disabled={busy !== null}
+                      title="Rename this Stash account"
+                      aria-label={`Rename the Stash account ${a.name} feeds`}
+                      className="p-1.5 rounded-md text-gray-400 hover:text-white hover:bg-[#252525]"
+                    >
+                      <Pencil className="w-4 h-4" aria-hidden />
+                    </button>
+                  )}
                 </div>
               );
             })}
           </div>
+
+          {item.accounts.some(undecided) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md bg-[#50C878]/10 border border-[#50C878]/30 px-3 py-2">
+              <span className="flex-1 min-w-[12rem] text-sm text-gray-200">
+                {item.accounts.filter(undecided).length === 1
+                  ? "1 account isn't in Stash yet."
+                  : `${item.accounts.filter(undecided).length} accounts aren't in Stash yet.`}{" "}
+                <span className="text-gray-400">
+                  {activeAccounts.length === 0
+                    ? "Add them, then rename any you like."
+                    : "Already have one in Stash? Pick it from its list instead."}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => addToStash(item, item.accounts.filter(undecided))}
+                disabled={busy !== null}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#50C878] text-black text-sm font-medium hover:brightness-110 disabled:opacity-60"
+              >
+                {busy === `addAll:${item.id}` || item.accounts.some((a) => busy === `add:${a.accountId}`) ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                ) : (
+                  <Plus className="w-4 h-4" aria-hidden />
+                )}
+                {item.accounts.filter(undecided).length === 1 ? "Add to Stash" : "Add all to Stash"}
+              </button>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
@@ -503,20 +613,33 @@ function OwnKeys({
       {!access.own && (
         <p className="text-gray-300">
           Bank connections on this Stash use a Plaid account. To connect your banks, use a free Plaid account of your own
-          — it takes about 15 minutes, plus Plaid&apos;s approval.
+          — it takes about 15 minutes, plus Plaid&apos;s approval.{" "}
+          <Link href="/guide/bank-feed" className="text-[#50C878] hover:brightness-110">
+            Full guide
+          </Link>
         </p>
       )}
       <ol className="list-decimal pl-5 space-y-2 text-gray-300">
         <li>
           Sign up at{" "}
           <a href="https://dashboard.plaid.com/signup" target="_blank" rel="noreferrer" className="text-[#50C878] hover:brightness-110">
-            dashboard.plaid.com
+            dashboard.plaid.com/signup
           </a>{" "}
-          and request the free <strong>Trial</strong> plan (real bank data, up to 10 bank connections). Plaid reviews each
-          request.
+          and verify your email.
         </li>
         <li>
-          In the Plaid Dashboard, go to <strong>Developers → API → Allowed redirect URIs</strong> and add:
+          Apply for the free <strong>Trial</strong> plan at{" "}
+          <a href="https://dashboard.plaid.com/trial-plan" target="_blank" rel="noreferrer" className="text-[#50C878] hover:brightness-110">
+            dashboard.plaid.com/trial-plan
+          </a>{" "}
+          (real bank data, up to 10 bank connections). Plaid reviews each request and emails you when it&apos;s approved.
+        </li>
+        <li>
+          In{" "}
+          <a href="https://dashboard.plaid.com/developers/api" target="_blank" rel="noreferrer" className="text-[#50C878] hover:brightness-110">
+            Developers → API
+          </a>
+          , under <strong>Allowed redirect URIs</strong>, add:
           <span className="mt-1 flex items-center gap-2">
             <code className="px-2 py-1 rounded bg-[#1A1A1A] text-gray-200 break-all">{redirect}</code>
             <button type="button" onClick={copyRedirect} className="text-xs text-[#50C878] hover:brightness-110 shrink-0">
@@ -525,8 +648,11 @@ function OwnKeys({
           </span>
         </li>
         <li>
-          In <strong>Developers → Keys</strong>, copy your <strong>client ID</strong> and your <strong>Production</strong>{" "}
-          secret and paste them below.
+          In{" "}
+          <a href="https://dashboard.plaid.com/developers/keys" target="_blank" rel="noreferrer" className="text-[#50C878] hover:brightness-110">
+            Developers → Keys
+          </a>
+          , copy your <strong>client ID</strong> and your <strong>Production</strong> secret and paste them below.
         </li>
       </ol>
 

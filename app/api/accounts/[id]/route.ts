@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
-import { getAccount, listAccounts, normalizeAccountKind } from "@/lib/accounts";
+import {
+  MAX_ACCOUNT_NAME_LENGTH,
+  getAccount,
+  isReservedAccountName,
+  listAccounts,
+  normalizeAccountKind,
+} from "@/lib/accounts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -61,6 +67,22 @@ export async function PATCH(request: NextRequest, context: { params: { id: strin
     const name = typeof body.name === "string" ? body.name.trim() : existing.name;
     if (!name) {
       return NextResponse.json({ error: "name cannot be empty" }, { status: 400 });
+    }
+    // The same rules as creating one (POST /api/accounts). Only a CHANGED name
+    // is checked, so an older account saved before a rule existed still saves.
+    if (name !== existing.name) {
+      if (isReservedAccountName(name)) {
+        return NextResponse.json(
+          { error: `"${name}" is reserved for transfers in and out of your accounts.` },
+          { status: 400 },
+        );
+      }
+      if (name.length > MAX_ACCOUNT_NAME_LENGTH) {
+        return NextResponse.json(
+          { error: `name must be ${MAX_ACCOUNT_NAME_LENGTH} characters or fewer` },
+          { status: 400 },
+        );
+      }
     }
     const kind = body.kind === undefined ? existing.kind : normalizeAccountKind(body.kind);
     const openingBalance =

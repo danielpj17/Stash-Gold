@@ -37,7 +37,20 @@ export type AccountRef = {
   /** Credit cards: the account its payments come from (migration 009), or null. */
   paymentsFrom: string | null;
   unattendedAction: "keep_in_review" | "auto_guess";
+  /**
+   * Fed by a Venmo bank-feed connection (context.ts) — a Venmo account even
+   * with no Venmo email set up. See `isVenmoAccount`.
+   */
+  isVenmo?: boolean;
 };
+
+/**
+ * A Venmo account: its alerts come from Venmo's emails, or its lines from a
+ * Venmo bank-feed connection. Every "which Venmo?" rule counts both.
+ */
+export function isVenmoAccount(a: AccountRef): boolean {
+  return a.alertSource === "venmo" || a.isVenmo === true;
+}
 
 export type CandidateRow = {
   id: string;
@@ -64,6 +77,8 @@ export type CandidateRow = {
   eventForwardedFor: string | null;
   eventKind: ParsedAlertKind | null;
   eventMerchantKey: string | null;
+  /** Bank feed: the Plaid account the line that created / matched this row came from. */
+  eventFeedAccountId?: string | null;
 };
 
 export type DecideContext = {
@@ -78,6 +93,8 @@ export type DecideContext = {
     bodySha256: string;
     forwardedFor: string | null;
     receivedAt: string;
+    /** Bank feed: this line's Plaid account (two lines from one account are two charges). */
+    feedAccountId?: string | null;
   };
   alert: ParsedAlert;
   occurredAt: string;
@@ -90,6 +107,13 @@ export type DecideContext = {
   defaultAccountId: string | null;
   /** Rows near `occurredAt` that any rule might pair with. */
   candidates: CandidateRow[];
+  /**
+   * Bank feed only: the row this line's EARLIER version created or matched —
+   * Plaid's pending line it replaces (`pending_transaction_id`), or the same
+   * line before Plaid modified it. A fact from Plaid, not a guess; the
+   * pipeline makes sure that row is among `candidates`.
+   */
+  feedSiblingId?: string | null;
   config?: Partial<typeof EMAIL_SYNC_CONFIG>;
 };
 
@@ -183,6 +207,15 @@ function isInternalName(name: string, internal: readonly string[]): boolean {
   const words = (n: string) => normName(n).split(" ").sort().join(" ");
   const mine = words(name);
   return internal.some((n) => words(n) === mine);
+}
+
+/**
+ * Venmo's own record of a payment or transfer: its receipt email, or a bank-
+ * feed line from a Venmo account (ParsedAlert.venmo). Every Venmo rule keys on
+ * this, never on the parser alone, so the two sources are filed alike.
+ */
+export function fromVenmo(ctx: DecideContext): boolean {
+  return ctx.parser.id === "venmo" || ctx.alert.venmo === true;
 }
 
 function ignore(reason: string): Plan {
@@ -470,7 +503,7 @@ function merchantName(ctx: DecideContext): string {
 
 export function describe(ctx: DecideContext, kind: "expense" | "income"): string {
   const a = ctx.alert;
-  if (ctx.parser.id === "venmo" && a.counterparty) {
+  if (fromVenmo(ctx) && a.counterparty) {
     // The note typed in Venmo IS the description — it's what you'd have logged
     // by hand. Who it was to/from is already the merchant. No note: say who.
     if (a.memo) return a.memo;
@@ -498,7 +531,7 @@ type Leg = {
 };
 
 function venmoAccounts(ctx: DecideContext): AccountRef[] {
-  return ctx.accounts.filter((a) => a.alertSource === "venmo");
+  return ctx.accounts.filter(isVenmoAccount);
 }
 
 function accountByLast4(ctx: DecideContext, hint: AccountHint | "balance" | undefined): AccountRef | null {
@@ -540,15 +573,17 @@ export function venmoLeg(ctx: DecideContext): Leg | null {
   const moneyIn = a.kind === "refund" || a.kind === "payment_received";
 
   // A bank/card alert whose merchant is Venmo: never an expense or income.
-  if (ctx.parser.id !== "venmo" && isVenmoKey(ctx.merchantKey)) {
+  // Never Venmo's own record (or anything on a Venmo account): read as "a bank
+  // paying Venmo", that would be a transfer from Venmo into Venmo.
+  if (!fromVenmo(ctx) && !isVenmoAccount(ctx.account) && isVenmoKey(ctx.merchantKey)) {
     if (a.kind === "declined") return null;
     return moneyIn
       ? { from: resolveVenmoSide(ctx, "in"), to: ctx.account.id, venmoSide: "from", description: "Venmo cash-out" }
       : { from: ctx.account.id, to: resolveVenmoSide(ctx, "out"), venmoSide: "to", description: "Venmo transfer" };
   }
 
-  // A Venmo email about moving money to or from a bank.
-  if (ctx.parser.id === "venmo" && a.kind === "transfer") {
+  // Venmo's record of moving money to or from a bank.
+  if (fromVenmo(ctx) && a.kind === "transfer") {
     const bank = accountByLast4(ctx, a.fundingSource)?.id ?? null;
     return a.transferDirection === "in"
       ? { from: bank, to: ctx.account.id, venmoSide: "to", description: "Venmo top-up" }
@@ -645,6 +680,45 @@ function waitingOtherHalf(
   return hits.length === 1 ? hits[0] : null;
 }
 
+/**
+ * A Venmo ↔ bank move seen from both ends, each knowing only its own side:
+ * Venmo's record knows the Venmo account but often not the bank ("Standard
+ * transfer"), and the bank's VENMO line knows the bank but — with several
+ * Venmo accounts — not which Venmo. Whichever arrives second fills in the
+ * waiting half rather than adding a second one. A cash-out lands 1–3
+ * business days after Venmo sends it, so this looks `postedSummaryMatchDays`
+ * apart. Exactly one waiting half, or nothing — never a guess between two.
+ */
+function waitingVenmoHalf(ctx: DecideContext, leg: Leg): CandidateRow | null {
+  const cfg = cfgOf(ctx);
+  const venmoIds = new Set(venmoAccounts(ctx).map((v) => v.id));
+  const isVenmo = (id: string | null) => id !== null && venmoIds.has(id);
+  const window = Math.max(cfg.venmoCardMatchWindowDays, cfg.postedSummaryMatchDays);
+  const legVenmo = leg.venmoSide === "from" ? leg.from : leg.to;
+  const legBank = leg.venmoSide === "from" ? leg.to : leg.from;
+  const hits = ctx.candidates.filter((c) => {
+    if (c.kind !== "transfer" || c.reviewStatus !== "needs_review") return false;
+    if (c.emailEventId === ctx.event.id || c.amountCents !== ctx.alert.amountCents) return false;
+    if (dayDiff(c.occurredAt, ctx.occurredAt, ctx.timeZone) > window) return false;
+    // The same direction: its Venmo side sits where this leg's does.
+    const rowVenmo = leg.venmoSide === "from" ? c.transferFrom : c.transferTo;
+    const rowBank = leg.venmoSide === "from" ? c.transferTo : c.transferFrom;
+    // It knows the bank and waits for "which Venmo?" — a bank's VENMO line.
+    const waitsForVenmo =
+      rowVenmo === null &&
+      legVenmo !== null &&
+      rowBank !== null &&
+      !isVenmo(rowBank) &&
+      sideCompatible(legBank, rowBank) &&
+      c.eventMerchantKey !== null &&
+      isVenmoKey(c.eventMerchantKey);
+    // It knows the Venmo account and waits for the bank — Venmo's own record.
+    const waitsForBank = rowBank === null && legBank !== null && isVenmo(rowVenmo) && sideCompatible(legVenmo, rowVenmo);
+    return waitsForVenmo || waitsForBank;
+  });
+  return hits.length === 1 ? hits[0] : null;
+}
+
 type TransferFlavor = "venmo" | "account";
 
 const TRANSFER_REASONS: Record<TransferFlavor, { completed: string; recorded: string; unknown: string; created: string }> = {
@@ -692,6 +766,14 @@ function decideTransfer(ctx: DecideContext, leg: Leg | AccountLeg, flavor: Trans
       return { action: "link", status: "linked", reason: reasons.completed, transactionId: row.id, update: fill };
     }
     return duplicate(row.id, reasons.recorded);
+  }
+
+  if (flavor === "venmo" && "venmoSide" in leg) {
+    const half = waitingVenmoHalf(ctx, leg);
+    const fill = half ? fillUnknownSides(half, leg) : null;
+    if (half && fill) {
+      return { action: "link", status: "linked", reason: reasons.completed, transactionId: half.id, update: fill };
+    }
   }
 
   if (flavor === "account") {
@@ -755,7 +837,7 @@ function counterpartByLast4(ctx: DecideContext, hint: AccountHint | "balance" | 
  */
 export function accountTransferLeg(ctx: DecideContext): AccountLeg | null {
   const a = ctx.alert;
-  if (ctx.parser.id === "venmo" || a.kind !== "transfer") return null;
+  if (fromVenmo(ctx) || a.kind !== "transfer") return null;
   const out = a.transferDirection !== "in";
   // Money in from outside your accounts (card rewards): "Other" → this
   // account, named by its source, like a hand-logged one.
@@ -787,7 +869,7 @@ function venmoPaymentExtras(ctx: DecideContext): { transactions: NewTransaction[
   const cfg = cfgOf(ctx);
   const a = ctx.alert;
   const empty = { transactions: [], updates: [] };
-  if (!cfg.enableVenmoTransfers || ctx.parser.id !== "venmo" || a.kind !== "payment_sent") return empty;
+  if (!cfg.enableVenmoTransfers || !fromVenmo(ctx) || a.kind !== "payment_sent") return empty;
 
   // A bank alert that arrived first and is waiting for its Venmo side.
   const waiting = ctx.candidates.filter(
@@ -869,6 +951,10 @@ function decideVenmoReceived(ctx: DecideContext): Plan {
       (c.eventBodySha256 === ctx.event.bodySha256 || (c.eventForwardedFor ?? "") !== (ctx.event.forwardedFor ?? "")),
   );
   if (again) return duplicate(again.id, "same_alert");
+
+  // The receipt after the bank feed already recorded this payment.
+  const fed = recordedByFeed(ctx, "income");
+  if (fed) return duplicate(fed.id, "recorded_by_bank_feed");
 
   // Already logged by hand: a transfer into this Venmo of the same amount.
   const manual = ctx.candidates.filter(
@@ -954,13 +1040,30 @@ export function alreadyRecorded(ctx: DecideContext): CandidateRow | null {
     c.amountCents === a.amountCents ||
     c.originalAmountCents === a.amountCents ||
     // A pending purchase alert whose final (tipped / gas) amount this posted.
-    (c.kind === "expense" && c.isPending && amountsCompatible(a.amountCents, c.amountCents, c.category, true, cfg));
+    // Not between two bank-feed lines: Plaid says which line updates which
+    // (decideFeedSibling), so a different feed line is a different charge —
+    // tolerance there would swallow a second coffee as the first one's tip.
+    (c.kind === "expense" &&
+      c.isPending &&
+      !(ctx.parser.id === "plaid" && isFeedRow(c)) &&
+      amountsCompatible(a.amountCents, c.amountCents, c.category, true, cfg));
+  // Two lines from the SAME bank account are two charges — Plaid gives each
+  // its own id — so they never absorb each other (two $5 coffees in a day).
+  // The one exception: a posted line whose bank didn't link it to its pending
+  // line (no pending_transaction_id) still finds that pending row. The same
+  // card fed through two logins IS deduped: different Plaid accounts.
+  const sameFeedAccountCharge = (c: CandidateRow) =>
+    !!ctx.event.feedAccountId &&
+    isFeedRow(c) &&
+    c.eventFeedAccountId === ctx.event.feedAccountId &&
+    !(!a.isPending && c.isPending);
   const hits = ctx.candidates.filter(
     (c) =>
       c.emailEventId !== ctx.event.id &&
       !sameSummary(c, ctx) &&
+      !sameFeedAccountCharge(c) &&
       sameAmount(c) &&
-      dayDiff(c.occurredAt, ctx.occurredAt, ctx.timeZone) <= cfg.postedSummaryMatchDays &&
+      dayDiff(c.occurredAt, ctx.occurredAt, ctx.timeZone) <= (a.isPending ? cfg.pendingFeedMatchDays : cfg.postedSummaryMatchDays) &&
       (out
         ? (c.kind === "expense" && onThisAccount(c)) || (c.kind === "transfer" && c.transferFrom === acct)
         : (c.kind === "income" && onThisAccount(c)) || (c.kind === "transfer" && c.transferTo === acct)),
@@ -976,25 +1079,34 @@ function decidePostedSummary(ctx: DecideContext): Plan | null {
   if (row) {
     const manual = row.emailEventId === null && (row.source === "manual" || row.source === "shortcut");
     // The alert that recorded it was the authorization; this line says it
-    // POSTED at that amount. Mark it posted rather than leave it pending —
+    // POSTED — at that amount, or at its tipped / gas-pump final (the
+    // tolerance alreadyRecorded matched on). Update the row to the posted
+    // amount and mark it posted, rather than leave a pre-tip amount pending:
     // a pending row is what a later same-merchant alert can merge into as a
-    // "tip", and this purchase is final. Never touches a reconciled row.
+    // "tip". Never touches a reconciled row, and never lowers an amount a
+    // person entered (a match on the alert's original amount stays as is).
+    const cfg = cfgOf(ctx);
+    const postedFinal =
+      row.amountCents === a.amountCents ||
+      (row.originalAmountCents !== a.amountCents &&
+        amountsCompatible(a.amountCents, row.amountCents, row.category, true, cfg));
     if (
       !manual &&
+      !a.isPending &&
       row.kind === "expense" &&
       row.isPending &&
       !row.claimed &&
       row.emailEventId !== null &&
-      row.amountCents === a.amountCents
+      postedFinal
     ) {
       return {
         action: "followup",
         status: "followup",
-        reason: "posted_same_amount",
+        reason: row.amountCents === a.amountCents ? "posted_same_amount" : "posted_new_amount",
         transactionId: row.id,
         oldAmountCents: row.amountCents,
         newAmountCents: a.amountCents,
-        changeReason: "posted",
+        changeReason: row.amountCents === a.amountCents ? "posted" : labelFor(row, a.amountCents, ctx),
         autoMerged: false,
         isPending: false,
       };
@@ -1014,11 +1126,74 @@ function decidePostedSummary(ctx: DecideContext): Plan | null {
   return null; // news: the usual rules below decide what it becomes
 }
 
+// ---- bank feed: a line's earlier version, and alerts after a feed line ---------
+
+/**
+ * Plaid replaced a pending line with its posted one, or modified a line:
+ * update the row the earlier version created or matched — amount, and
+ * pending → posted. Never a second row. A reconciled row keeps its amount
+ * (C21); an unchanged line is a no-op duplicate.
+ */
+function decideFeedSibling(ctx: DecideContext): Plan | null {
+  if (!ctx.feedSiblingId) return null;
+  const row = ctx.candidates.find((c) => c.id === ctx.feedSiblingId);
+  if (!row) return null; // deleted since: decide it afresh
+  const a = ctx.alert;
+  const same = row.amountCents === a.amountCents;
+  if (row.claimed) {
+    return same
+      ? duplicate(row.id, "feed_line_reconciled")
+      : { action: "followup_ignored", status: "followup_ignored_reconciled", reason: "row_already_reconciled", transactionId: row.id };
+  }
+  if (same && row.isPending === a.isPending) return duplicate(row.id, "feed_line_unchanged");
+  return {
+    action: "followup",
+    status: "followup",
+    reason: a.isPending ? "feed_pending_updated" : "feed_pending_posted",
+    transactionId: row.id,
+    oldAmountCents: row.amountCents,
+    newAmountCents: a.amountCents,
+    changeReason: row.kind === "expense" ? labelFor(row, a.amountCents, ctx) : "posted",
+    autoMerged: false,
+    isPending: a.isPending,
+  };
+}
+
+/** A row a bank-feed line created (or matched) — its event id is `plaid:…`. */
+function isFeedRow(c: CandidateRow): boolean {
+  return c.eventGmailMessageId !== null && c.eventGmailMessageId.startsWith("plaid:");
+}
+
+/**
+ * An email alert arriving AFTER the bank feed already recorded the same
+ * charge (Plaid saw it pending first): one row on this account, same
+ * amount and direction, within `pendingFeedMatchDays`. Otherwise the alert's
+ * different merchant wording would make it a second purchase.
+ */
+function recordedByFeed(ctx: DecideContext, kind: "expense" | "income"): CandidateRow | null {
+  if (ctx.parser.id === "plaid" || ctx.alert.postedSummary) return null; // those check alreadyRecorded
+  const cfg = cfgOf(ctx);
+  const a = ctx.alert;
+  const acct = ctx.account.id;
+  const hits = ctx.candidates.filter(
+    (c) =>
+      isFeedRow(c) &&
+      (c.amountCents === a.amountCents || c.originalAmountCents === a.amountCents) &&
+      dayDiff(c.occurredAt, ctx.occurredAt, ctx.timeZone) <= cfg.pendingFeedMatchDays &&
+      (kind === "expense"
+        ? (c.kind === "expense" && c.account === acct) || (c.kind === "transfer" && c.transferFrom === acct)
+        : (c.kind === "income" && c.account === acct) || (c.kind === "transfer" && c.transferTo === acct)),
+  );
+  return hits.length === 1 ? hits[0] : null;
+}
+
 // ---- entry point --------------------------------------------------------------
 
 function decideIncome(ctx: DecideContext): Plan {
   const dup = findDuplicateAlert(ctx, "income");
   if (dup) return duplicate(dup.id, "same_alert");
+  const fed = recordedByFeed(ctx, "income");
+  if (fed) return duplicate(fed.id, "recorded_by_bank_feed");
   const manual = manualCandidates(ctx, "income");
   if (manual.length === 1) return linkManual(ctx, manual[0], "income");
   return {
@@ -1057,22 +1232,29 @@ function decideExpense(ctx: DecideContext): Plan {
   if (ctx.merchant?.mode === "skip") return ignore("logged_by_hand");
   const dup = findDuplicateAlert(ctx, "expense");
   if (dup) return duplicate(dup.id, "same_alert");
+  const fed = recordedByFeed(ctx, "expense");
+  if (fed) return duplicate(fed.id, "recorded_by_bank_feed");
 
   const explicit = explicitFollowup(ctx);
   if (explicit) return explicit;
 
-  const late = outOfOrder(ctx);
-  if (late) return late;
+  // A bank-feed line never needs the tip / gas / out-of-order GUESSES: Plaid
+  // links a posted line to its pending one (decideFeedSibling) and reports
+  // amount changes itself. Guessing would merge a second coffee into the first.
+  if (ctx.parser.id !== "plaid") {
+    const late = outOfOrder(ctx);
+    if (late) return late;
 
-  const merged = heuristicFollowup(ctx);
-  if (merged) return merged;
+    const merged = heuristicFollowup(ctx);
+    if (merged) return merged;
+  }
 
   const manual = manualCandidates(ctx, "expense");
   if (manual.length === 1) return linkManual(ctx, manual[0], "expense");
 
   // A Venmo payment is to a PERSON: never guessed, always asked, unless you
   // said "Always file <name> this way" (rules.ts).
-  const category = decideCategory(ctx.merchant, ctx.merchantKey, { person: ctx.parser.id === "venmo" });
+  const category = decideCategory(ctx.merchant, ctx.merchantKey, { person: fromVenmo(ctx) });
   const extras = venmoPaymentExtras(ctx);
   return {
     action: "create",
@@ -1114,6 +1296,10 @@ export function decide(ctx: DecideContext): Plan {
     return ignore("internal_counterparty");
   }
 
+  // A bank-feed line whose earlier version Stash already handled: update that row.
+  const sibling = decideFeedSibling(ctx);
+  if (sibling) return sibling;
+
   // A posted-activity summary line: first, is it already recorded?
   const posted = decidePostedSummary(ctx);
   if (posted) return posted;
@@ -1132,7 +1318,7 @@ export function decide(ctx: DecideContext): Plan {
     return decideTransfer(ctx, move, "account");
   }
 
-  if (ctx.parser.id === "venmo" && a.kind === "payment_received") return decideVenmoReceived(ctx);
+  if (fromVenmo(ctx) && a.kind === "payment_received") return decideVenmoReceived(ctx);
   if (a.kind === "refund" || a.kind === "payment_received") return decideIncome(ctx);
 
   return decideExpense(ctx);

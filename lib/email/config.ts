@@ -49,6 +49,13 @@ export const EMAIL_SYNC_CONFIG = {
    * two, more over a weekend.
    */
   postedSummaryMatchDays: 5,
+  /**
+   * A bank-feed PENDING line and a card alert are the same authorization,
+   * seen minutes to hours apart — so either one counts the other as already
+   * recorded only within this many days. Narrower than a posted line's window:
+   * two same-amount purchases a few days apart are two purchases.
+   */
+  pendingFeedMatchDays: 1,
   /** Settings turns amber after this long with no heartbeat. */
   heartbeatStaleMinutes: 30,
   /** New Expense shows a banner after this long with no heartbeat. */

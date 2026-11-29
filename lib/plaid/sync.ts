@@ -28,9 +28,15 @@ import type { PlaidTransaction } from "@/lib/plaid/toAlert";
  * so a forged webhook can make Stash ask Plaid for news but can never supply a
  * transaction.
  *
- * Pending lines are never stored: they change or disappear, and their posted
- * version arrives as a new line. Removed and modified lines are counted, not
- * applied (a posted line is rarely either).
+ * Pending lines ARE stored (an authorization, like a card alert), so a charge
+ * no email announces reaches To categorize within hours. Plaid then:
+ *   - REPLACES a pending line with a posted one naming it
+ *     (`pending_transaction_id`) — the pipeline updates the same row;
+ *   - MODIFIES a line — stored as `plaid:<id>@<cents>-<pending>`, which the
+ *     pipeline treats as an update of `plaid:<id>`'s row;
+ *   - REMOVES a pending line with no posted one — a cancelled hold:
+ *     `cancelPendingLine` deletes the row that line itself created, if it
+ *     is still pending and unreconciled.
  *
  * NEVER log a transaction or a Plaid response body.
  */
@@ -41,7 +47,10 @@ export type SyncResult = {
   stored: number;
   /** Lines processed (stored now or waiting from before). */
   processed: number;
+  /** Removed lines Stash did nothing about (posted reversals, or already replaced). */
   removedIgnored: number;
+  /** Pending lines Plaid dropped with no posted one: cancelled holds. */
+  cancelled: number;
   detail?: string;
 };
 
@@ -66,6 +75,7 @@ function storedLine(t: PlaidTransaction): PlaidTransaction {
     merchant_name: t.merchant_name ?? null,
     original_description: t.original_description ?? null,
     pending: t.pending === true,
+    pending_transaction_id: t.pending_transaction_id ?? null,
     personal_finance_category: t.personal_finance_category
       ? { primary: t.personal_finance_category.primary ?? null, detailed: t.personal_finance_category.detailed ?? null }
       : null,
@@ -143,7 +153,7 @@ async function fail(sql: Sql, userId: string, itemRowId: string, err: unknown): 
      WHERE user_id = ${userId} AND id = ${itemRowId}::uuid
   `;
   console.error("plaid: sync failed", detail, err instanceof PlaidApiError ? err.requestId : "");
-  return { status: loginRequired ? "login_required" : "error", stored: 0, processed: 0, removedIgnored: 0, detail };
+  return { status: loginRequired ? "login_required" : "error", stored: 0, processed: 0, removedIgnored: 0, cancelled: 0, detail };
 }
 
 type LeasedItem = {
@@ -201,7 +211,7 @@ export async function processWaitingForAccount(sql: Sql, userId: string, plaidAc
 
 export async function syncItem(sql: Sql, userId: string, itemRowId: string): Promise<SyncResult> {
   const item = await takeLease(sql, userId, itemRowId);
-  if (!item) return { status: "busy", stored: 0, processed: 0, removedIgnored: 0 };
+  if (!item) return { status: "busy", stored: 0, processed: 0, removedIgnored: 0, cancelled: 0 };
   try {
     return await syncLeased(sql, userId, itemRowId, item);
   } finally {
@@ -212,6 +222,8 @@ export async function syncItem(sql: Sql, userId: string, itemRowId: string): Pro
 async function syncLeased(sql: Sql, userId: string, itemRowId: string, item: LeasedItem): Promise<SyncResult> {
   let stored = 0;
   let removedIgnored = 0;
+  let removedIds: string[] = [];
+  let replaced = new Set<string>();
   try {
     const creds = await credentialsForItem(sql, userId, item.uses_own_keys === true);
     if (!creds) throw new NoKeysError("no Plaid keys for this connection");
@@ -220,19 +232,22 @@ async function syncLeased(sql: Sql, userId: string, itemRowId: string, item: Lea
     // Page through everything new. If the data changes mid-pagination, Plaid
     // says to restart from the cursor the loop began with.
     let added: PlaidTransaction[] = [];
+    let modified: PlaidTransaction[] = [];
     let accounts: PlaidAccount[] = [];
     let cursor = item.sync_cursor;
     let hasMore = true;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       added = [];
-      removedIgnored = 0;
+      modified = [];
+      removedIds = [];
       cursor = item.sync_cursor;
       hasMore = true;
       try {
         for (let page = 0; hasMore && page < MAX_PAGES; page += 1) {
           const res = await syncTransactions<PlaidTransaction>(creds, token, cursor);
           added.push(...(res.added ?? []));
-          removedIgnored += res.removed?.length ?? 0;
+          modified.push(...(res.modified ?? []));
+          removedIds.push(...(res.removed ?? []).map((r) => r.transaction_id));
           if (res.accounts?.length) accounts = res.accounts;
           cursor = res.next_cursor;
           hasMore = res.has_more;
@@ -256,12 +271,20 @@ async function syncLeased(sql: Sql, userId: string, itemRowId: string, item: Lea
       ).map((a) => [a.account_id, a.mask ? `${a.name} ••${a.mask}` : a.name]),
     );
 
-    // Store, then process. Lines that posted before the connection's start
-    // day are history Reconcile already covers; pending lines aren't final.
+    // Store, then process. Lines dated before the connection's start day are
+    // history Reconcile already covers. New lines first, then modifications
+    // (an update of a line's own row — see the header).
     const modeAtReceipt = item.mode === "live" ? "live" : "shadow";
-    for (const t of added) {
-      if (t.pending || typeof t.date !== "string" || t.date < item.start_date) continue;
-      const gmailId = `plaid:${t.transaction_id}`;
+    replaced = new Set(added.map((t) => t.pending_transaction_id).filter((id): id is string => !!id));
+    const lines = [
+      ...added.map((t) => ({ t, gmailId: `plaid:${t.transaction_id}` })),
+      ...modified.map((t) => ({
+        t,
+        gmailId: `plaid:${t.transaction_id}@${Math.round(Math.abs(t.amount) * 100)}-${t.pending ? 1 : 0}`,
+      })),
+    ];
+    for (const { t, gmailId } of lines) {
+      if (typeof t.date !== "string" || t.date < item.start_date) continue;
       const subject = `${item.institution_name ?? "Bank"} · ${accountNames.get(t.account_id) ?? "account"}`.slice(0, 200);
       const inserted = (await sql`
         INSERT INTO email_events (
@@ -294,12 +317,62 @@ async function syncLeased(sql: Sql, userId: string, itemRowId: string, item: Lea
   // Still under the lease. A processing failure (the database) leaves lines
   // `received` for the next run.
   let processed = 0;
+  let cancelled = 0;
   try {
     processed = await processWaitingLines(sql, userId, { itemRowId });
+    // After the new lines, so a posted line has already updated its pending
+    // row. A removed line with no replacement is a cancelled hold (or a rare
+    // posted reversal, which cancelPendingLine leaves alone).
+    for (const id of removedIds) {
+      if (replaced.has(id)) continue;
+      if (await cancelPendingLine(sql, userId, id)) cancelled += 1;
+      else removedIgnored += 1;
+    }
   } catch (err) {
     console.error("plaid: processing failed", err instanceof Error ? err.message : "unknown error");
   }
-  return { status: "synced", stored, processed, removedIgnored };
+  return { status: "synced", stored, processed, removedIgnored, cancelled };
+}
+
+/**
+ * Plaid dropped a line with nothing replacing it. If it was a PENDING line
+ * that created its own row — still pending, not reconciled — that charge
+ * never happened (a released hold): delete the row. A line that only matched
+ * an alert's row leaves that row alone (the alert owns it), as does anything
+ * reconciled or already posted. A line still waiting for an account pick, or
+ * in shadow, is just marked so it never becomes anything.
+ */
+async function cancelPendingLine(sql: Sql, userId: string, plaidTransactionId: string): Promise<boolean> {
+  const events = (await sql`
+    SELECT id, status, transaction_id, (parsed->>'isPending') = 'true' AS was_pending
+      FROM email_events
+     WHERE user_id = ${userId} AND gmail_message_id = ${`plaid:${plaidTransactionId}`} AND feed = 'plaid'
+  `) as Array<{ id: string; status: string; transaction_id: string | null; was_pending: boolean | null }>;
+  const ev = events[0];
+  if (!ev) return false;
+  const markCancelled = () => sql`
+    UPDATE email_events SET status = 'ignored', status_reason = 'plaid_pending_cancelled', processed_at = now()
+     WHERE user_id = ${userId} AND id = ${ev.id}::uuid
+  `;
+  if (ev.status === "received" || (ev.status === "shadow" && ev.was_pending)) {
+    await markCancelled();
+    return true;
+  }
+  if (ev.status !== "created" || !ev.was_pending || !ev.transaction_id) return false;
+  const deleted = (await sql`
+    DELETE FROM transactions t
+     WHERE t.user_id = ${userId} AND t.id = ${ev.transaction_id}
+       AND t.email_event_id = ${ev.id}::uuid
+       AND t.is_pending
+       AND NOT EXISTS (SELECT 1 FROM reconciliation_claim_links c
+                        WHERE c.user_id = t.user_id AND c.sheet_row_id = t.id)
+       AND NOT EXISTS (SELECT 1 FROM reconciliation_transfer_claim_links tc
+                        WHERE tc.user_id = t.user_id AND tc.transfer_sheet_row_id = t.id)
+    RETURNING t.id
+  `) as Array<{ id: string }>;
+  if (deleted.length === 0) return false;
+  await markCancelled();
+  return true;
 }
 
 /** The heartbeat's safety net for a missed webhook: connections not synced lately. */

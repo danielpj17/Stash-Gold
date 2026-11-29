@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { QUEUE_SELECT, mapQueueRow, reviewerName } from "@/lib/categorize";
 import { EXPENSE_TYPE_OPTIONS } from "@/lib/constants";
-import { mapMerchant } from "@/lib/email/context";
+import { loadAlertAccounts, mapMerchant } from "@/lib/email/context";
+import { isVenmoAccount } from "@/lib/email/decide";
 import { ruleAfterAnswer } from "@/lib/email/rules";
 
 export const runtime = "nodejs";
@@ -26,7 +27,7 @@ export async function GET(_request: NextRequest, context: { params: { id: string
     const row = rows[0];
     if (!row) return NextResponse.json({ error: "Transaction not found" }, { status: 404 });
 
-    const [history, name, source, claim] = await Promise.all([
+    const [history, name, source, claim, accounts] = await Promise.all([
       sql`
         SELECT old_amount, new_amount, reason, changed_at
           FROM transaction_amount_changes
@@ -36,26 +37,34 @@ export async function GET(_request: NextRequest, context: { params: { id: string
       reviewerName(sql, userId, row.reviewed_by),
       row.email_event_id
         ? (sql`
-            SELECT parser_id, decision->>'reason' AS reason
+            SELECT (parser_id = 'venmo' OR parsed->>'venmo' = 'true') AS from_venmo, decision->>'reason' AS reason
               FROM email_events WHERE user_id = ${userId} AND id = ${row.email_event_id}::uuid
-          ` as unknown as Promise<Array<{ parser_id: string | null; reason: string | null }>>)
-        : Promise.resolve([] as Array<{ parser_id: string | null; reason: string | null }>),
+          ` as unknown as Promise<Array<{ from_venmo: boolean | null; reason: string | null }>>)
+        : Promise.resolve([] as Array<{ from_venmo: boolean | null; reason: string | null }>),
       sql`
         SELECT EXISTS (
                  SELECT 1 FROM reconciliation_claim_links c
                   WHERE c.user_id = ${userId} AND c.sheet_row_id = ${id}
                ) AS claimed
       ` as unknown as Promise<Array<{ claimed: boolean }>>,
+      loadAlertAccounts(sql, userId),
     ]);
+    // Venmo accounts: by Venmo email, or fed by a Venmo bank connection.
+    const venmoAccountIds = accounts.filter(isVenmoAccount).map((a) => a.id);
+    const knownSide = row.transfer_from ?? row.transfer_to;
 
     return NextResponse.json({
       item: mapQueueRow(row),
       fromEmail: row.email_event_id !== null,
-      // A Venmo payment to a person: the screen offers no pre-picked guess.
-      person: source[0]?.parser_id === "venmo",
+      // A Venmo payment to a person (Venmo's email, or a Venmo account's bank-
+      // feed line): the screen offers no pre-picked guess.
+      person: source[0]?.from_venmo === true,
       // A transfer waiting on "which Venmo?" (decide.ts venmo_* reasons) vs a
-      // card payment / bank transfer waiting on any other account.
-      venmoLeg: (source[0]?.reason ?? "").startsWith("venmo_"),
+      // card payment / bank transfer waiting on any other account. A Venmo
+      // cash-out that knows its Venmo side waits for the BANK instead.
+      venmoLeg:
+        (source[0]?.reason ?? "").startsWith("venmo_") && !(knownSide !== null && venmoAccountIds.includes(String(knownSide))),
+      venmoAccountIds,
       reviewedByName: name,
       // Matched to a statement line: the statement is the amount, so the
       // screen offers no "final amount" (POST refuses one too).
@@ -172,7 +181,7 @@ export async function POST(request: NextRequest, context: { params: { id: string
          WHERE user_id = ${userId} AND id = ${id}
            AND review_status = 'needs_review' AND kind <> 'transfer'
         RETURNING merchant_id,
-                  COALESCE((SELECT e.parser_id = 'venmo' FROM email_events e
+                  COALESCE((SELECT e.parser_id = 'venmo' OR e.parsed->>'venmo' = 'true' FROM email_events e
                              WHERE e.user_id = transactions.user_id AND e.id = transactions.email_event_id), false) AS from_venmo
       `,
     ]);

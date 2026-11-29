@@ -384,7 +384,7 @@ export async function insertOrLinkTransaction(
       SELECT t.id, t.kind, t.occurred_at, t.amount, t.original_amount, t.account, t.transfer_from, t.transfer_to,
              t.review_status, t.is_pending, t.description, t.merchant_id,
              m.display_name AS merchant_name,
-             COALESCE((SELECT e.parser_id = 'venmo' FROM email_events e
+             COALESCE((SELECT e.parser_id = 'venmo' OR e.parsed->>'venmo' = 'true' FROM email_events e
                         WHERE e.user_id = t.user_id AND e.id = t.email_event_id), false) AS from_venmo,
              (
                EXISTS (SELECT 1 FROM reconciliation_claim_links c

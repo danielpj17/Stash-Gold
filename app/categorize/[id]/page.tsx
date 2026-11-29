@@ -33,8 +33,10 @@ type Detail = {
   fromEmail: boolean;
   /** A Venmo payment to a person — never offered a guess (lib/email/rules.ts). */
   person?: boolean;
-  /** A Venmo leg (bank/card ↔ Venmo): the unknown side is always a Venmo account. */
+  /** A Venmo leg (bank/card ↔ Venmo) whose unknown side is a Venmo account. */
   venmoLeg?: boolean;
+  /** Venmo accounts — by Venmo email or a Venmo bank connection (decide.ts isVenmoAccount). */
+  venmoAccountIds?: string[];
   reviewedByName: string | null;
   /** Matched to a statement line in Reconcile: its amount is the statement's. */
   claimed?: boolean;
@@ -356,7 +358,9 @@ export default function CategorizeItemPage() {
     </div>
   );
 
-  const venmoAccounts = activeAccounts.filter((a) => a.alertSource === "venmo");
+  const venmoAccounts = activeAccounts.filter(
+    (a) => a.alertSource === "venmo" || (detail?.venmoAccountIds ?? []).includes(a.id),
+  );
   // A Venmo leg asks "which Venmo?"; a card payment or bank transfer asks
   // which of your other accounts — never the side that is already known.
   const knownSide = item ? (item.transferFrom ?? item.transferTo) : null;
@@ -525,7 +529,7 @@ export default function CategorizeItemPage() {
                   </h2>
                   <p className="text-xs text-gray-400">
                     {labelFor(item.transferFrom ?? item.transferTo)} — {item.description}. It fills in by itself
-                    when the matching {detail?.venmoLeg ? "Venmo" : "bank or card"} email arrives.
+                    when the matching {detail?.venmoLeg ? "Venmo" : "bank or card"} record arrives.
                   </p>
                   <div className="grid gap-2">
                     {sidePicker.map((a) => (

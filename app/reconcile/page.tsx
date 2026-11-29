@@ -5004,6 +5004,13 @@ export default function ReconcilePage() {
               Create an account — checking, credit card, whatever you use — and you&apos;ll be able
               to upload its statement here.
             </p>
+            <p className="text-sm text-gray-400">
+              Connecting your banks through Plaid? Skip this:{" "}
+              <Link href="/settings#bank-connections" className="text-[#50C878] hover:brightness-110">
+                Settings → Bank connections
+              </Link>{" "}
+              adds your accounts for you.
+            </p>
             <div className="flex items-center gap-3">
               <button
                 type="button"

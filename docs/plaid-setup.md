@@ -2,10 +2,11 @@
 
 Email alerts are instant but incomplete: card refunds, pay-at-pump gas,
 interest, fees and many debit and recurring charges send no email at all. The
-bank feed fills those gaps with each bank's **posted** transactions, pulled
-through [Plaid](https://plaid.com). They usually arrive the next day.
+bank feed fills those gaps with each bank's transactions, pulled through
+[Plaid](https://plaid.com). They usually arrive within hours, while still
+pending, and are updated when they post.
 
-Every posted line runs through the same pipeline as a Wells Fargo "Your account
+Every line runs through the same pipeline as a Wells Fargo "Your account
 update is here" line (`lib/email/pipeline.ts`). Stash first checks whether
 anything already shows it: same amount, same direction, same account, within a
 few days. A purchase that an alert or a hand entry already recorded is a
@@ -92,7 +93,16 @@ can't receive that return trip.
 2. Choose which of that login's accounts to share.
 3. Back in Settings, set each account's **Stash account**, or **Don't
    import** for one you don't track. Until you pick, that account's lines
-   wait rather than guess.
+   wait rather than guess. **Add all to Stash** (or "+ Add to Stash as a new
+   account" in one account's list) creates a Stash account for each one
+   instead: named after the bank and the account, of the matching kind
+   (`lib/plaid/newAccount.ts`), renamed with the pencil. A new user needs
+   no accounts set up in Reconcile first; CSV formats only matter for
+   uploading statements.
+4. Set each account's starting balance: *Reconcile → the account → Set
+   balance*, today's date and the bank's current balance (negative for what a
+   card owes). Lines arrive only from the connection day, so without it a new
+   account's balance counts from zero.
 
 Each connection starts in **Shadow** and records only lines that post **from
 that day on**. Earlier lines are history that Reconcile already covers, and
@@ -114,16 +124,30 @@ done, next to what you logged by hand. Look for:
 When a week looks right, switch that bank to **Live**. Lines that arrived in
 Shadow stay Shadow; nothing is backfilled.
 
+Someone for whom Plaid is the only source (no email sync, nothing logged by
+hand) has nothing for the shadow report to compare against. For them a
+Shadow week only loses that week, so the user guide tells them to switch to
+Live right away.
+
 ## Other people on this Stash
 
 Anyone not in `PLAID_ALLOWED_EMAILS` sees step-by-step instructions under
-*Settings → Bank connections* instead of a Connect button:
+*Settings → Bank connections* instead of a Connect button. To send someone
+the whole walkthrough, from a Plaid sign-up to renamed accounts and starting
+balances, give them **`/guide/bank-feed`** on your deployment (they sign in to
+Stash first, then land on it):
 
-1. Sign up at [dashboard.plaid.com](https://dashboard.plaid.com/signup) and
-   request the free Trial plan.
+1. Sign up at [dashboard.plaid.com/signup](https://dashboard.plaid.com/signup)
+   and apply for the free Trial plan at
+   [dashboard.plaid.com/trial-plan](https://dashboard.plaid.com/trial-plan).
+   Plaid offers it to new teams in the US and Canada and reviews each
+   request.
 2. Add this Stash's `/plaid/oauth` address (shown, with a Copy button) under
-   *Developers → API → Allowed redirect URIs* in **their** Plaid Dashboard.
-3. Paste their client ID and Production secret, then **Check and save**.
+   [Developers → API](https://dashboard.plaid.com/developers/api) → *Allowed
+   redirect URIs* in **their** Plaid Dashboard.
+3. Paste their client ID and Production secret from
+   [Developers → Keys](https://dashboard.plaid.com/developers/keys), then
+   **Check and save**.
 
 Stash checks the keys with Plaid by making a Link token, which creates
 nothing and uses no connection, before saving. That also catches a
@@ -139,30 +163,71 @@ while banks are still connected with them.
 
 ## Timing and pending charges
 
-- **Purchase → posted:** a charge is *pending* at the bank first, then
-  posts 1–5 business days later. Weekends and holidays add to that.
+- **Purchase → pending at the bank:** at once. A card alert email arrives
+  within minutes, so it's still the fastest notice.
 - **Bank → Plaid:** Plaid checks each bank 1–4 times a day, depending on
-  the bank. **Sync now** also asks Plaid to check the bank right away
+  the bank. **Sync now** also asks Plaid to check right away
   (`/transactions/refresh`, included in the Trial plan); what it finds
   arrives a few minutes later.
 - **Plaid → Stash:** seconds. Plaid's webhook triggers a sync, and the Gmail
   poller's check-in catches any connection quiet for 6 hours.
+- **Pending → posted:** 1–5 business days.
 
-Stash **never records a pending line from Plaid.** Pending lines change
-amount (tips, gas holds) or vanish (cancelled holds), and Plaid replaces
-each one with a new posted line. The email alert covers the pending window
-instead: it shows as "pending" in To categorize. When the posted line
-arrives:
+So a charge no alert email covers reaches To categorize, and your phone,
+within hours, **while it's still pending**. It doesn't wait days to post.
+Some banks don't send pending data at all; for those, lines arrive when they
+post.
 
-- **Same amount:** the alert's row is marked posted. It's no longer
-  pending, so a later purchase at the same place can't be merged into it
-  as a "tip".
-- **Different amount, same merchant name:** the row's amount is updated,
-  with a history line.
-- **Different amount and the merchant named differently:** this can
-  double. Check the shadow report for it.
-- **Never posts** (a cancelled hold): the alert's row stays. Reconcile's
-  **From alerts** chip lists alert rows with no statement line yet.
+**One row per charge, kept up to date.** A pending line is recorded like a
+card alert at the swipe. Plaid never edits a pending line: when the charge
+posts, Plaid adds a new posted line that names the pending one it replaces.
+Stash follows that link:
+
+- **Posted:** the same row is updated to the posted amount, with a history
+  line if it changed (a tip, a gas fill-up), and marked posted. Never a
+  second row.
+- **Changed while pending:** Plaid reports the update; the row follows it.
+- **Cancelled** (a released hold that never posts): the row that pending
+  line created is deleted, if it's still pending and not reconciled.
+- **A card alert as well:** whichever arrives second is recognized as the
+  same charge: same account, same amount, within a day, however each
+  words the merchant. When the charge posts, the alert's row is the one
+  that's updated.
+- **Never seen pending:** the posted line goes through the usual "already
+  recorded?" check. A pre-tip card alert is updated to the posted total,
+  and a gas hold to the fill-up.
+- **Reconciled rows** keep their statement amount; nothing overrides it.
+
+Two charges of the same amount on one account within a day, where only one
+had an alert, can be taken for one. Reconcile shows the second as unmatched.
+
+## Venmo
+
+If Venmo appears in Plaid's bank search, connect it like a bank. Stash
+knows the account is Venmo from the connection itself, so there's nothing to
+set on the Stash account, and one made with **Add to Stash** works too. Its
+lines follow the same rules as Venmo's receipt emails:
+
+- A payment to a person asks for a category with nothing pre-filled, every
+  time. "Always file <name> this way" still works.
+- Money someone sends you is a transfer from "Other" into that Venmo
+  account. It counts as a payback, not Income.
+- A cash-out or "add money" is a transfer between Venmo and the bank. Venmo's
+  line and the bank's deposit can arrive up to 5 days apart, and whichever
+  comes second completes the one transfer.
+- A card charge that paid for a Venmo payment is a transfer from the card to
+  Venmo. With two Venmo accounts, the Venmo payment fills in which one.
+- Money between the names under *Settings → Email sync → Venmo and Zelle
+  names that mean "us"* is ignored.
+- If Venmo's receipt emails also come in for that account, nothing doubles:
+  whichever arrives second is a duplicate.
+
+Plaid lines don't carry the note you typed, so the description reads
+"Venmo to <name>". Plaid doesn't publish how it words Venmo lines, so keep
+the connection in Shadow for the first week and watch for two signs the
+wording differs: a cash-out that asks for a category, or a payment named by
+its note instead of the person. If you see either, send one line from the
+Shadow report.
 
 ## Keeping something out of the budget
 
@@ -203,7 +268,7 @@ Stash doesn't count.
 | "Bank connections aren't set up on this deployment" | One of the variables in step 2 is missing; redeploy after adding it. |
 | `INVALID_FIELD` / redirect URI error from Plaid | `PLAID_REDIRECT_URI` doesn't exactly match the one allowed in the Dashboard. |
 | Connected, but no lines | Plaid's first pull takes minutes to a few hours. Lines from before the connection day are never recorded. |
-| "N waiting" on an account | Pick its Stash account (or Don't import). |
+| "N waiting" on an account | Pick its Stash account, add it to Stash, or Don't import. |
 | `token_key_invalid` | `PLAID_TOKEN_KEY` isn't 32 base64 bytes, or it changed without re-encrypting. Put the old key back, or follow the rotation steps in `docs/security.md`. |
 
 ## How it works (for maintainers)
@@ -226,5 +291,6 @@ Stash doesn't count.
 - Rows the feed creates have `source = 'email'`, so every alert-row behavior
   (To categorize, the "From alerts" chip, hand-entry absorbs) applies. The
   event's `feed` column says where a row came from.
-- Not applied (counted only): Plaid's `removed` and `modified` lines. A posted
-  line is rarely either.
+- Pending → posted, modifications and cancellations follow Plaid's own links
+  (see "Timing and pending charges"). A removed POSTED line (a rare reversal)
+  is counted, not applied.

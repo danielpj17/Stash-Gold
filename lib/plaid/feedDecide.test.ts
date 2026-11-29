@@ -73,7 +73,13 @@ function row(over: Partial<CandidateRow>): CandidateRow {
   };
 }
 
-function decideFeed(t: PlaidTransaction, account: AccountRef, candidates: CandidateRow[], accounts = [CARD, CHECKING]) {
+function decideFeed(
+  t: PlaidTransaction,
+  account: AccountRef,
+  candidates: CandidateRow[],
+  accounts = [CARD, CHECKING],
+  feedSiblingId: string | null = null,
+) {
   const line = plaidToAlert(t, account.kind === "credit_card" ? "credit" : "depository");
   if (!("alert" in line)) throw new Error(`not an alert: ${JSON.stringify(line)}`);
   const ctx: DecideContext = {
@@ -81,7 +87,14 @@ function decideFeed(t: PlaidTransaction, account: AccountRef, candidates: Candid
     timeZone: "America/Denver",
     internalCounterparties: [],
     parser: { id: "plaid", accountKey: "last4" },
-    event: { id: "ev-feed", gmailMessageId: `plaid:${t.transaction_id}`, bodySha256: "sha-feed", forwardedFor: null, receivedAt: `${POSTED_DAY}T15:00:00.000Z` },
+    event: {
+      id: "ev-feed",
+      gmailMessageId: `plaid:${t.transaction_id}`,
+      bodySha256: "sha-feed",
+      forwardedFor: null,
+      receivedAt: `${POSTED_DAY}T15:00:00.000Z`,
+      feedAccountId: t.account_id,
+    },
     alert: line.alert,
     occurredAt: `${line.alert.occurredDate}T12:00:00.000Z`,
     merchantKey: merchantKey(line.alert.merchantRaw),
@@ -90,9 +103,165 @@ function decideFeed(t: PlaidTransaction, account: AccountRef, candidates: Candid
     accounts,
     defaultAccountId: CHECKING.id,
     candidates,
+    feedSiblingId,
   };
   return decide(ctx);
 }
+
+/** A row a Plaid PENDING line created: its event id is `plaid:…`. */
+function feedRow(over: Partial<CandidateRow>): CandidateRow {
+  return row({
+    id: "feed-row",
+    emailEventId: "ev-feed-pending",
+    eventGmailMessageId: "plaid:tx_pending",
+    eventBodySha256: "sha-feed-pending",
+    eventMerchantKey: merchantKey("EXAMPLE BURGER F1234 SPRINGFIELD IL"),
+    eventFeedAccountId: "acct_1", // the same bank account plaid() lines come from
+    ...over,
+  });
+}
+
+describe("two lines from the same bank account are two charges", () => {
+  it("keeps two same-amount coffees on one day as two purchases", () => {
+    const firstCoffee = feedRow({ amountCents: 500, category: "Eating Out" });
+    const plan = decideFeed(plaid({ transaction_id: "tx_2", pending: true, amount: 5 }), CARD, [firstCoffee]);
+    expect(plan.action).toBe("create");
+  });
+
+  it("…and as two once posted", () => {
+    const firstPosted = feedRow({ amountCents: 500, isPending: false, category: "Eating Out" });
+    expect(decideFeed(plaid({ transaction_id: "tx_2", amount: 5 }), CARD, [firstPosted]).action).toBe("create");
+  });
+
+  it("still dedupes the same card fed through a second login (another Plaid account)", () => {
+    const viaFirstLogin = feedRow({ eventFeedAccountId: "acct_other_login" });
+    expect(decideFeed(plaid({ pending: true }), CARD, [viaFirstLogin])).toMatchObject({
+      action: "duplicate",
+      transactionId: "feed-row",
+    });
+  });
+
+  it("lets a posted line the bank never linked find its own pending row", () => {
+    const pendingRow = feedRow({});
+    expect(decideFeed(plaid({ pending_transaction_id: null }), CARD, [pendingRow])).toMatchObject({
+      action: "followup",
+      transactionId: "feed-row",
+      isPending: false,
+    });
+  });
+});
+
+describe("pending lines from the bank feed", () => {
+  it("records a pending charge no alert announced — asked about now, not days later", () => {
+    const plan = decideFeed(plaid({ pending: true, original_description: "EXAMPLE PUMP 0042", amount: 41.07 }), CARD, []);
+    expect(plan.action).toBe("create");
+    if (plan.action !== "create") return;
+    expect(plan.transactions[0]).toMatchObject({ kind: "expense", amountCents: 4107, isPending: true, reviewStatus: "needs_review" });
+    expect(plan.notify).toBe(true);
+  });
+
+  it("is the card alert that came first — never a second row, and not marked posted", () => {
+    const plan = decideFeed(plaid({ pending: true }), CARD, [row({})]);
+    expect(plan).toMatchObject({ action: "duplicate", transactionId: "row-1" });
+  });
+
+  it("updates the row when its pending charge posts at a new amount (a tip)", () => {
+    const pendingRow = feedRow({ amountCents: 2000, category: "Eating Out" });
+    const plan = decideFeed(plaid({ amount: 23, pending_transaction_id: "tx_pending" }), CARD, [pendingRow], undefined, "feed-row");
+    expect(plan).toMatchObject({
+      action: "followup",
+      reason: "feed_pending_posted",
+      transactionId: "feed-row",
+      oldAmountCents: 2000,
+      newAmountCents: 2300,
+      changeReason: "tip",
+      isPending: false,
+    });
+  });
+
+  it("marks the row posted when the amount didn't change", () => {
+    const plan = decideFeed(plaid({ pending_transaction_id: "tx_pending" }), CARD, [feedRow({})], undefined, "feed-row");
+    expect(plan).toMatchObject({ action: "followup", transactionId: "feed-row", newAmountCents: 1482, isPending: false });
+  });
+
+  it("updates the alert's row when the pending line it matched posts", () => {
+    // The pending line was a duplicate of row-1 (an alert), so row-1 is the sibling.
+    const plan = decideFeed(plaid({ amount: 16.5, pending_transaction_id: "tx_pending" }), CARD, [row({ category: "Eating Out" })], undefined, "row-1");
+    expect(plan).toMatchObject({ action: "followup", transactionId: "row-1", newAmountCents: 1650, isPending: false });
+  });
+
+  it("never changes the amount of a reconciled row", () => {
+    const plan = decideFeed(plaid({ amount: 23, pending_transaction_id: "tx_pending" }), CARD, [feedRow({ claimed: true })], undefined, "feed-row");
+    expect(plan).toMatchObject({ action: "followup_ignored", transactionId: "feed-row" });
+  });
+
+  it("doesn't merge a second coffee into the first as a 'tip'", () => {
+    const firstCoffee = feedRow({ amountCents: 500, category: "Eating Out", occurredAt: "2026-11-09T19:00:00.000Z" });
+    const plan = decideFeed(plaid({ pending: true, amount: 5.5, authorized_date: "2026-11-10" }), CARD, [firstCoffee]);
+    expect(plan).toMatchObject({ action: "create" });
+  });
+
+  it("updates a pre-tip card alert to the posted total when Plaid never saw it pending", () => {
+    const alertRow = row({ amountCents: 2000, category: "Eating Out" });
+    const plan = decideFeed(plaid({ amount: 23 }), CARD, [alertRow]);
+    expect(plan).toMatchObject({
+      action: "followup",
+      reason: "posted_new_amount",
+      transactionId: "row-1",
+      newAmountCents: 2300,
+      changeReason: "tip",
+      isPending: false,
+    });
+  });
+
+  it("never lowers a final amount a person entered", () => {
+    // The person typed $23 (alert was $20); the bank posts $20 — leave it.
+    const entered = row({ amountCents: 2300, originalAmountCents: 2000, category: "Eating Out" });
+    expect(decideFeed(plaid({ amount: 20 }), CARD, [entered])).toMatchObject({ action: "duplicate", transactionId: "row-1" });
+  });
+});
+
+describe("a card alert after the bank feed already recorded the charge", () => {
+  function alertAfterFeed(candidates: CandidateRow[]) {
+    const ctx: DecideContext = {
+      mode: "live",
+      timeZone: "America/Denver",
+      internalCounterparties: [],
+      parser: { id: "examplebank", accountKey: "last4" },
+      event: { id: "ev-alert-late", gmailMessageId: "gm-late", bodySha256: "sha-late", forwardedFor: null, receivedAt: ALERT_AT },
+      alert: {
+        kind: "purchase",
+        amountCents: 1482,
+        merchantRaw: "EXAMPLE BURGER #1234", // worded differently from the bank's line
+        accountHint: { last4: "4821" },
+        occurredAt: null,
+        occurredDate: null,
+        isPending: true,
+      },
+      occurredAt: ALERT_AT,
+      merchantKey: merchantKey("EXAMPLE BURGER #1234"),
+      merchant: null,
+      account: CARD,
+      accounts: [CARD, CHECKING],
+      defaultAccountId: CHECKING.id,
+      candidates,
+    };
+    return decide(ctx);
+  }
+
+  it("is recognized as the same charge, whatever the merchant wording", () => {
+    expect(alertAfterFeed([feedRow({ eventMerchantKey: "SOMETHING ELSE" })])).toMatchObject({
+      action: "duplicate",
+      reason: "recorded_by_bank_feed",
+      transactionId: "feed-row",
+    });
+  });
+
+  it("is still a new purchase when the feed's row is days away", () => {
+    const old = feedRow({ occurredAt: "2026-11-05T19:00:00.000Z", eventMerchantKey: "SOMETHING ELSE" });
+    expect(alertAfterFeed([old]).action).toBe("create");
+  });
+});
 
 describe("a Plaid line through decide()", () => {
   it("marks the card alert that recorded it as posted — never a second row", () => {

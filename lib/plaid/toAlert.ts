@@ -17,10 +17,27 @@ import type { ParsedAlert } from "@/lib/email/types";
  * text those patterns were built from. Plaid's own category
  * (`personal_finance_category`) fills in for other banks' wording.
  *
+ * PENDING lines are read too (version 2), as authorizations — `purchase`,
+ * `isPending` — exactly like a card alert at the swipe, so a charge no email
+ * announces still reaches To categorize within hours, not days. Plaid then
+ * REPLACES a pending line with a new posted one that names it
+ * (`pending_transaction_id`); the pipeline uses that link to update the same
+ * row, never a guess by merchant name (lib/email/pipeline.ts, decide.ts
+ * `decideFeedSibling`). A pending line that vanishes with no posted one is a
+ * cancelled hold (lib/plaid/sync.ts `cancelPendingLine`).
+ *
+ * A line from a VENMO account (version 3) is read like a Venmo receipt, not
+ * a bank line — see `venmoLine` below.
+ *
  * Bump PLAID_MAPPER_VERSION on ANY behaviour change: it is stored per event
  * (email_events.parser_version), so a re-read is traceable.
  */
-export const PLAID_MAPPER_VERSION = 1;
+export const PLAID_MAPPER_VERSION = 3;
+
+export type MapOptions = {
+  /** The Stash account this line feeds is a Venmo account (decide.ts `isVenmoAccount`). */
+  venmo?: boolean;
+};
 
 /** The fields of a Plaid /transactions/sync transaction this reads. */
 export type PlaidTransaction = {
@@ -38,6 +55,8 @@ export type PlaidTransaction = {
   merchant_name?: string | null;
   original_description?: string | null;
   pending: boolean;
+  /** A POSTED line's pending predecessor, if Plaid saw one. */
+  pending_transaction_id?: string | null;
   personal_finance_category?: { primary?: string | null; detailed?: string | null } | null;
 };
 
@@ -89,9 +108,71 @@ function statementText(tx: PlaidTransaction): string {
     .slice(0, 300);
 }
 
-export function plaidToAlert(tx: PlaidTransaction, accountType: PlaidAccountType): FeedLine {
-  // Only posted lines are stored; a pending one changes or vanishes.
-  if (tx.pending) return { ignore: "plaid_pending" };
+/**
+ * Venmo moving money to or from a bank, in the words Venmo uses for it
+ * ("Standard transfer", "Instant transfer", "Add money"…). Read from the
+ * wording only — never Plaid's category, which can file a payment to a
+ * person as a transfer too. Unverified against a real Plaid Venmo line: the
+ * shadow week is where a miss shows up (a cash-out asking for a category).
+ */
+const VENMO_BANK_MOVE =
+  /\b(?:standard|instant|bank)\s+transfer\b|\bcash(?:ed)?[\s-]?out\b|\btransfer(?:red)?\s+(?:to|from)\s+(?:your\s+)?bank\b|\badd(?:ed)?\s+(?:money|funds)\b|\btop[\s-]?up\b/i;
+
+/** "Payment to Jane Doe", "VENMO * FROM JANE DOE" → "Jane Doe". */
+const PAYMENT_PREFIX = /^(?:venmo\b[\s*:-]*)?(?:(?:payment|paid|pmt|money)\s+)?(?:to|from)\s+/i;
+
+/** The person a Venmo line is to or from: the first field that names someone other than Venmo. */
+function venmoPerson(tx: PlaidTransaction): string | null {
+  for (const raw of [tx.merchant_name, tx.name, tx.original_description]) {
+    const name = cleanName(String(raw ?? "").replace(/\s+/g, " ").trim().replace(PAYMENT_PREFIX, ""));
+    if (name && !isVenmoKey(merchantKey(name))) return name.slice(0, 120);
+  }
+  return null;
+}
+
+/**
+ * A line from a Venmo account, read as the Venmo receipt for it would be
+ * (lib/email/parsers/venmo.ts): a cash-out or money added is a `transfer`;
+ * anything else is a payment to or from a person — `payment_sent` /
+ * `payment_received`, merchant = that person, exactly like the receipt, so
+ * "Always file <name> this way" applies to both. Never the "bank paying
+ * Venmo" reading: on Venmo's own account that would be Venmo → Venmo.
+ */
+function venmoLine(
+  tx: PlaidTransaction,
+  base: Omit<ParsedAlert, "kind">,
+  out: boolean,
+): FeedLine {
+  const text = [tx.original_description, tx.name, tx.merchant_name].filter(Boolean).join(" ");
+  if (VENMO_BANK_MOVE.test(text)) {
+    const last4 = MASKED.exec(text)?.[1];
+    return {
+      alert: {
+        ...base,
+        venmo: true,
+        kind: "transfer",
+        transferDirection: out ? "out" : "in",
+        merchantRaw: "Venmo transfer",
+        ...(last4 ? { fundingSource: { last4 } } : {}),
+      },
+      merchantRaws: ["Venmo transfer"],
+    };
+  }
+  const person = venmoPerson(tx);
+  const merchantRaw = person ?? (out ? "Venmo payment" : "Venmo payment received");
+  return {
+    alert: {
+      ...base,
+      venmo: true,
+      kind: out ? "payment_sent" : "payment_received",
+      merchantRaw,
+      ...(person ? { counterparty: person } : {}),
+    },
+    merchantRaws: [merchantRaw],
+  };
+}
+
+export function plaidToAlert(tx: PlaidTransaction, accountType: PlaidAccountType, opts: MapOptions = {}): FeedLine {
   if (tx.unofficial_currency_code || (tx.iso_currency_code && tx.iso_currency_code !== "USD")) {
     return { unparsed: "plaid_not_usd" };
   }
@@ -119,17 +200,23 @@ export function plaidToAlert(tx: PlaidTransaction, accountType: PlaidAccountType
     // When the money moved: the purchase date if Plaid has it, as a debit
     // card line in a Wells Fargo rundown is dated by its authorization.
     occurredDate: isoDate(tx.authorized_date) ?? isoDate(tx.date),
-    isPending: false,
+    // A pending line is an authorization: its amount may still change and
+    // it may never post. The posted line that replaces it updates the row.
+    isPending: tx.pending === true,
     postedSummary: true as const,
   };
   const line = (alert: ParsedAlert, raws = merchantRaws): FeedLine => ({ alert, merchantRaws: raws });
+  /** Money out to a merchant or person: an authorization while pending, else posted. */
+  const spent = tx.pending ? ("purchase" as const) : ("posted" as const);
+
+  if (opts.venmo) return venmoLine(tx, base, out);
 
   // Venmo: decide() makes a bank/card line whose merchant is Venmo a transfer
   // to or from the Venmo account — but it reads the direction from the kind,
   // so this must be a plain money-out / money-in line, never `transfer`.
   if (merchantRaws.some((raw) => isVenmoKey(merchantKey(raw)))) {
     const venmoRaw = merchantRaws.find((raw) => isVenmoKey(merchantKey(raw))) as string;
-    return line({ ...base, merchantRaw: venmoRaw, kind: out ? "posted" : "payment_received" }, [venmoRaw]);
+    return line({ ...base, merchantRaw: venmoRaw, kind: out ? spent : "payment_received" }, [venmoRaw]);
   }
 
   // Zelle is a person (the Wells Fargo rundown convention): money from them is
@@ -145,7 +232,7 @@ export function plaidToAlert(tx: PlaidTransaction, accountType: PlaidAccountType
             { ...base, merchantRaw: `Zelle from ${person}`, counterparty: person, kind: "transfer", transferDirection: "in", externalFrom: "Other" },
             [`Zelle from ${person}`],
           )
-        : line({ ...base, merchantRaw: `Zelle to ${person}`, counterparty: person, kind: "posted" }, [`Zelle to ${person}`]);
+        : line({ ...base, merchantRaw: `Zelle to ${person}`, counterparty: person, kind: spent }, [`Zelle to ${person}`]);
     }
   }
 
@@ -170,7 +257,7 @@ export function plaidToAlert(tx: PlaidTransaction, accountType: PlaidAccountType
     return line({ ...base, kind: "transfer", transferDirection: direction, ...fundingSource });
   }
 
-  if (out) return line({ ...base, kind: "posted" });
+  if (out) return line({ ...base, kind: spent });
   // Money in: on a card it's a refund ("Refund · <store>"); in a bank account a
   // deposit, named by its source (D1 → Income).
   return line({ ...base, kind: isCard ? "refund" : "payment_received" });
