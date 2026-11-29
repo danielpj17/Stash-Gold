@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
+import { redirectUri } from "@/lib/plaid/api";
 import { accessSummary, tokenKeyConfigured } from "@/lib/plaid/credentials";
 
 export const runtime = "nodejs";
@@ -53,6 +54,10 @@ export async function GET() {
       configured: true,
       // Which keys this scope connects with; never a secret.
       access,
+      // The return address Stash sends Plaid (PLAID_REDIRECT_URI): the exact
+      // one a person must allow in their own Plaid Dashboard. Not derived from
+      // the page's origin, which can be another host for the same deployment.
+      redirectUri: redirectUri(),
       items: items.map((i) => ({
         id: i.id,
         institutionName: i.institution_name ?? "Bank",

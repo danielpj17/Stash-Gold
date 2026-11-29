@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+import CopyValue from "@/components/CopyValue";
 import DashboardLayout from "@/components/DashboardLayout";
-import RedirectUri from "./RedirectUri";
+import { redirectUri } from "@/lib/plaid/api";
+import { PLAID_USE_CASE } from "@/lib/plaidSignup";
 
 export const metadata = {
   title: "Connecting your banks · Stash",
@@ -53,6 +55,8 @@ function Steps({ children }: { children: ReactNode }) {
 }
 
 export default function BankFeedGuidePage() {
+  // What Stash actually sends Plaid, so exactly what to allow there.
+  const redirect = redirectUri();
   return (
     <DashboardLayout>
       <div className="max-w-2xl space-y-8 pb-12">
@@ -80,21 +84,54 @@ export default function BankFeedGuidePage() {
             <li>
               <B>Sign up</B> at <Ext href="https://dashboard.plaid.com/signup">dashboard.plaid.com/signup</Ext> and
               verify your email. Plaid&apos;s site is written for companies building apps, and that&apos;s
-              expected: Stash is the app.
+              expected: Stash is the app. It asks two things:
+              <ul className="list-disc pl-5 mt-1.5 space-y-1">
+                <li>
+                  <B>How you&apos;ll use Plaid:</B> choose <B>Personal</B>. Not <B>App user</B>: that&apos;s for
+                  managing apps you&apos;ve already linked to your bank, and it gives you no keys.
+                </li>
+                <li>
+                  <B>A name for your team:</B> anything you&apos;ll recognize, such as &quot;Jordan&apos;s Personal
+                  Finances&quot;. Only you see it. Your bank&apos;s sign-in screens say &quot;Stash&quot;.
+                </li>
+              </ul>
             </li>
             <li>
               <B>Apply for the free Trial plan</B> at{" "}
-              <Ext href="https://dashboard.plaid.com/trial-plan">dashboard.plaid.com/trial-plan</Ext> (or the button
-              on Plaid&apos;s home page). It&apos;s free, uses your real bank data, and allows 10 bank connections.
-              When it asks what you&apos;re building, say what it is: a personal budgeting app for your own
-              accounts. Plaid reviews each request and emails you when it&apos;s approved.
+              <Ext href="https://dashboard.plaid.com/trial-plan">dashboard.plaid.com/trial-plan</Ext>, once
+              you&apos;re signed in to Plaid (it&apos;s also a button on Plaid&apos;s home page). It&apos;s free,
+              uses your real bank data, and allows 10 bank connections. The form asks:
+              <ul className="list-disc pl-5 mt-1.5 space-y-1.5">
+                <li>
+                  <B>A link</B> (website, GitHub, LinkedIn or project): Plaid has no business registration to go
+                  on, so it uses this to see who&apos;s applying. Give this Stash&apos;s address, the project
+                  you&apos;ll use Plaid with:
+                  <span className="block mt-1">
+                    <CopyValue path="" />
+                  </span>
+                  Your own LinkedIn profile works too.
+                </li>
+                <li>
+                  <B>What you&apos;re building</B>, if it asks:
+                  <span className="block mt-1">
+                    <CopyValue text={PLAID_USE_CASE} />
+                  </span>
+                </li>
+                <li>
+                  <B>Which products</B>, if it asks: <B>Transactions</B> is the only one Stash uses.
+                </li>
+              </ul>
+              <span className="block mt-1.5">
+                Plaid also checks your identity. Most applications are approved right after that; if Plaid wants a
+                closer look, it emails you within 2–3 business days.
+              </span>
             </li>
             <li>
               <B>Let your banks send you back to Stash.</B> In Plaid, open{" "}
               <Ext href="https://dashboard.plaid.com/developers/api">Developers → API</Ext>, find{" "}
-              <B>Allowed redirect URIs</B>, and add this address exactly:
+              <B>Allowed redirect URIs</B>, add this address exactly, and press <B>Save</B>:
               <span className="block mt-1.5">
-                <RedirectUri />
+                {redirect ? <CopyValue text={redirect} /> : <CopyValue path="/plaid/oauth" />}
               </span>
               <span className="block mt-1.5 text-gray-400">
                 Banks such as Chase, Wells Fargo and Capital One sign you in on their own site, then return you to
@@ -237,8 +274,9 @@ export default function BankFeedGuidePage() {
               Sandbox, and that Plaid has approved your Trial.
             </li>
             <li>
-              <B>An error about the redirect URI</B>: the address from part 1, step 3 isn&apos;t in Plaid exactly as
-              shown. It starts with https and has no slash at the end.
+              <B>An error about the redirect URI</B>: the address from part 1, step 3 isn&apos;t saved in Plaid exactly
+              as shown. It starts with https and has no slash at the end, and Plaid&apos;s page needs <B>Save</B>{" "}
+              pressed. The error now quotes Plaid&apos;s own reason, which says what to fix.
             </li>
             <li>
               <B>Your bank isn&apos;t listed, or won&apos;t connect</B>: Plaid&apos;s Dashboard may show a step to

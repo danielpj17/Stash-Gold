@@ -61,6 +61,6 @@ export async function POST(request: NextRequest) {
     });
     return NextResponse.json({ linkToken });
   } catch (err) {
-    return plaidErrorResponse(err, "Couldn't start Plaid");
+    return plaidErrorResponse(err, "Couldn't start Plaid", { showPlaidMessage: true });
   }
 }

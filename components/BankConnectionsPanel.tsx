@@ -6,7 +6,9 @@ import { useSession } from "next-auth/react";
 import { AlertTriangle, KeyRound, Landmark, Loader2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useAccounts } from "@/contexts/AccountsContext";
 import { useRefresh } from "@/contexts/RefreshContext";
+import CopyValue from "@/components/CopyValue";
 import { clearPendingLink, openPlaidLink, savePendingLink } from "@/lib/plaidLink";
+import { PLAID_USE_CASE } from "@/lib/plaidSignup";
 
 type FeedAccount = {
   accountId: string;
@@ -39,7 +41,13 @@ type Access = {
   deploymentAllowed: boolean;
   canConnect: boolean;
 };
-type FeedState = { configured: boolean; access?: Access; items: FeedItem[] };
+type FeedState = {
+  configured: boolean;
+  access?: Access;
+  /** PLAID_REDIRECT_URI: what Stash sends Plaid, so exactly what to allow there. */
+  redirectUri?: string | null;
+  items: FeedItem[];
+};
 
 const SKIP = "__skip__";
 const NEW = "__new__";
@@ -318,6 +326,7 @@ export default function BankConnectionsPanel() {
       {state?.access && (
         <OwnKeys
           access={state.access}
+          redirectUri={state.redirectUri ?? null}
           hasOwnKeyConnections={state.items.some((i) => i.usesOwnKeys)}
           disabled={busy !== null}
           onSave={(body) =>
@@ -535,12 +544,15 @@ export default function BankConnectionsPanel() {
  */
 function OwnKeys({
   access,
+  redirectUri,
   hasOwnKeyConnections,
   disabled,
   onSave,
   onRemove,
 }: {
   access: Access;
+  /** What Stash sends Plaid; null when the deployment has none set. */
+  redirectUri: string | null;
   hasOwnKeyConnections: boolean;
   disabled: boolean;
   onSave: (body: { clientId: string; secret: string; env: "production" | "sandbox" }) => void;
@@ -550,12 +562,20 @@ function OwnKeys({
   const [clientId, setClientId] = useState("");
   const [secret, setSecret] = useState("");
   const [env, setEnv] = useState<"production" | "sandbox">("production");
-  const [copied, setCopied] = useState(false);
-  // Set after mount: the server render has no origin, and a mismatch would
-  // break hydration.
+  // A bank returns to the redirect URI's host. Signed in on another host for
+  // the same deployment (a vercel.app address vs. the custom domain), the
+  // session isn't there and the return trip fails. Read after mount: the
+  // server render has no origin.
   const [origin, setOrigin] = useState("");
   useEffect(() => setOrigin(window.location.origin), []);
-  const redirect = `${origin}/plaid/oauth`;
+  const redirectHost = (() => {
+    try {
+      return redirectUri ? new URL(redirectUri).origin : "";
+    } catch {
+      return "";
+    }
+  })();
+  const otherHost = origin !== "" && redirectHost !== "" && redirectHost !== origin;
 
   // Saved (or replaced): close the form and drop the secret from memory.
   const savedAt = access.own?.updatedAt ?? null;
@@ -598,15 +618,8 @@ function OwnKeys({
     );
   }
 
-  const copyRedirect = async () => {
-    try {
-      await navigator.clipboard.writeText(redirect);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // The address is on screen to copy by hand.
-    }
-  };
+  const plaidButton =
+    "inline-flex items-center px-2.5 py-1 rounded-md bg-[#50C878] text-black text-xs font-medium hover:brightness-110";
 
   return (
     <div className="rounded-lg border border-charcoal-dark bg-[#2C2C2C] p-3 space-y-3 text-sm">
@@ -620,32 +633,53 @@ function OwnKeys({
         </p>
       )}
       <ol className="list-decimal pl-5 space-y-2 text-gray-300">
-        <li>
-          Sign up at{" "}
-          <a href="https://dashboard.plaid.com/signup" target="_blank" rel="noreferrer" className="text-[#50C878] hover:brightness-110">
-            dashboard.plaid.com/signup
-          </a>{" "}
-          and verify your email.
-        </li>
-        <li>
-          Apply for the free <strong>Trial</strong> plan at{" "}
-          <a href="https://dashboard.plaid.com/trial-plan" target="_blank" rel="noreferrer" className="text-[#50C878] hover:brightness-110">
-            dashboard.plaid.com/trial-plan
-          </a>{" "}
-          (real bank data, up to 10 bank connections). Plaid reviews each request and emails you when it&apos;s approved.
-        </li>
-        <li>
-          In{" "}
-          <a href="https://dashboard.plaid.com/developers/api" target="_blank" rel="noreferrer" className="text-[#50C878] hover:brightness-110">
-            Developers → API
-          </a>
-          , under <strong>Allowed redirect URIs</strong>, add:
-          <span className="mt-1 flex items-center gap-2">
-            <code className="px-2 py-1 rounded bg-[#1A1A1A] text-gray-200 break-all">{redirect}</code>
-            <button type="button" onClick={copyRedirect} className="text-xs text-[#50C878] hover:brightness-110 shrink-0">
-              {copied ? "Copied" : "Copy"}
-            </button>
+        <li className="space-y-1">
+          <span className="block">
+            <a href="https://dashboard.plaid.com/signup" target="_blank" rel="noreferrer" className={plaidButton}>
+              Create a Plaid account
+            </a>{" "}
+            and verify your email.
           </span>
+          <span className="block text-gray-400">
+            How you&apos;ll use Plaid: <strong className="text-gray-200">Personal</strong> (not App user, which gives no
+            keys). Team name: anything you&apos;ll recognize, such as &quot;Jordan&apos;s Personal Finances&quot;; only
+            you see it.
+          </span>
+        </li>
+        <li className="space-y-1">
+          <span className="block">
+            <a href="https://dashboard.plaid.com/trial-plan" target="_blank" rel="noreferrer" className={plaidButton}>
+              Apply for the free Trial
+            </a>{" "}
+            once you&apos;re signed in to Plaid: real bank data, up to 10 bank connections.
+          </span>
+          <span className="block text-gray-400">
+            For the link it asks for (website, GitHub, LinkedIn or project), give this Stash&apos;s address, or your own
+            LinkedIn:
+          </span>
+          <CopyValue path="" />
+          <span className="block text-gray-400">If it asks what you&apos;re building:</span>
+          <CopyValue text={PLAID_USE_CASE} />
+          <span className="block text-gray-400">
+            Products, if it asks: Transactions. Most applications are approved right after Plaid checks your identity;
+            otherwise Plaid emails you within 2–3 business days.
+          </span>
+        </li>
+        <li className="space-y-1">
+          <span className="block">
+            In{" "}
+            <a href="https://dashboard.plaid.com/developers/api" target="_blank" rel="noreferrer" className="text-[#50C878] hover:brightness-110">
+              Developers → API
+            </a>
+            , under <strong>Allowed redirect URIs</strong>, add exactly this and press <strong>Save</strong>:
+          </span>
+          {redirectUri ? <CopyValue text={redirectUri} /> : <CopyValue path="/plaid/oauth" />}
+          {otherHost && (
+            <span className="block text-xs text-amber-300">
+              You&apos;re on {origin}, but banks return you to {redirectHost}. Open Stash at {redirectHost} and sign in
+              there before you connect a bank.
+            </span>
+          )}
         </li>
         <li>
           In{" "}

@@ -41,11 +41,24 @@ export function redirectUri(): string | null {
   return v || null;
 }
 
-/** A Plaid failure as a response: its code only, never a body. */
-export function plaidErrorResponse(err: unknown, fallback: string): NextResponse {
+/**
+ * A Plaid failure as a response: its code only, never a body. A SETUP call
+ * (`showPlaidMessage`, opening Link) also shows Plaid's own sentence: it names
+ * the setting to fix, and that request carries no bank data. It is never logged.
+ */
+export function plaidErrorResponse(err: unknown, fallback: string, opts: { showPlaidMessage?: boolean } = {}): NextResponse {
   if (err instanceof PlaidApiError) {
     console.error("plaid:", fallback, err.errorCode, err.requestId);
-    return NextResponse.json({ error: `${fallback} (${err.errorCode ?? `HTTP ${err.status}`})`, code: err.errorCode }, { status: 502 });
+    const said = opts.showPlaidMessage && err.plaidMessage ? ` Plaid says: "${err.plaidMessage}"` : "";
+    const redirect = redirectUri();
+    const hint =
+      said && redirect && /redirect/i.test(err.plaidMessage ?? "")
+        ? ` Check that ${redirect} is under Developers → API → Allowed redirect URIs in the Plaid Dashboard, saved.`
+        : "";
+    return NextResponse.json(
+      { error: `${fallback} (${err.errorCode ?? `HTTP ${err.status}`}).${said}${hint}`, code: err.errorCode },
+      { status: 502 },
+    );
   }
   console.error("plaid:", fallback, err instanceof Error ? err.message : "unknown error");
   return NextResponse.json({ error: fallback }, { status: 500 });

@@ -138,10 +138,14 @@ balances, give them **`/guide/bank-feed`** on your deployment (they sign in to
 Stash first, then land on it):
 
 1. Sign up at [dashboard.plaid.com/signup](https://dashboard.plaid.com/signup)
-   and apply for the free Trial plan at
+   (use: **Personal**, not App user; the team name is any label, since Link
+   shows `client_name` "Stash") and apply for the free Trial plan at
    [dashboard.plaid.com/trial-plan](https://dashboard.plaid.com/trial-plan).
-   Plaid offers it to new teams in the US and Canada and reviews each
-   request.
+   Plaid offers it to new teams in the US and Canada. For the link it asks
+   for, the deployment's own address works; the use-case sentence and
+   "Transactions" as the product are in `lib/plaidSignup.ts`. Most
+   applications are approved right after identity verification, and the
+   rest within 2–3 business days.
 2. Add this Stash's `/plaid/oauth` address (shown, with a Copy button) under
    [Developers → API](https://dashboard.plaid.com/developers/api) → *Allowed
    redirect URIs* in **their** Plaid Dashboard.

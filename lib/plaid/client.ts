@@ -32,6 +32,14 @@ export class PlaidApiError extends Error {
     readonly errorType: string | null,
     readonly errorCode: string | null,
     readonly requestId: string | null,
+    /**
+     * Plaid's own sentence about what it refused ("redirect_uri must be …").
+     * Kept OUT of `message`, so `errorMessage(err)` never logs it. Only the
+     * setup checks show it, to the person whose keys or settings were just
+     * checked (/api/plaid/credentials, /api/plaid/link-token): there it names
+     * the field to fix, and there is no bank data in the request.
+     */
+    readonly plaidMessage: string | null = null,
   ) {
     super(`Plaid ${errorType ?? "error"}${errorCode ? `: ${errorCode}` : ""} (HTTP ${status})`);
     this.name = "PlaidApiError";
@@ -66,7 +74,13 @@ export async function plaidPost<T>(creds: PlaidCreds, path: string, body: Record
   }
   if (!res.ok) {
     const str = (v: unknown) => (typeof v === "string" ? v : null);
-    throw new PlaidApiError(res.status, str(json.error_type), str(json.error_code), str(json.request_id));
+    throw new PlaidApiError(
+      res.status,
+      str(json.error_type),
+      str(json.error_code),
+      str(json.request_id),
+      (str(json.error_message) ?? str(json.display_message))?.slice(0, 300) ?? null,
+    );
   }
   return json as T;
 }

@@ -60,18 +60,28 @@ export async function PUT(request: NextRequest) {
   }
 
   const creds: PlaidCreds = { clientId, secret, env, source: "own" };
+  const redirect = redirectUri();
   try {
-    await createLinkToken(creds, { clientUserId: actorId, webhook: null, redirectUri: redirectUri() });
+    await createLinkToken(creds, { clientUserId: actorId, webhook: null, redirectUri: redirect });
   } catch (err) {
-    const code = err instanceof PlaidApiError ? err.errorCode : null;
+    const plaid = err instanceof PlaidApiError ? err : null;
+    const code = plaid?.errorCode ?? null;
+    // Code and request id only (Plaid support can look a request id up);
+    // never the secret, never Plaid's message.
+    console.error("plaid: key check failed", code ?? "unknown", plaid?.requestId ?? "");
+    // Plaid's own sentence names the field it refused. Without it, every
+    // INVALID_FIELD read as "the redirect URI" even when that was right.
+    const said = plaid?.plaidMessage ? ` Plaid says: "${plaid.plaidMessage}"` : "";
+    const aboutRedirect = !plaid?.plaidMessage || /redirect/i.test(plaid.plaidMessage);
     const message =
       code === "INVALID_API_KEYS"
-        ? `Plaid didn't accept those keys. Use the client ID and the ${env === "production" ? "Production" : "Sandbox"} secret from Developers → Keys.`
-        : code === "INVALID_FIELD"
-          ? `Plaid refused a setting — most likely the redirect URI. In your Plaid Dashboard, add ${redirectUri() ?? "this Stash's /plaid/oauth address"} under Developers → API → Allowed redirect URIs.`
+        ? `Plaid didn't accept those keys. Use the client ID and the ${env === "production" ? "Production" : "Sandbox"} secret from Developers → Keys.${said}`
+        : code === "INVALID_FIELD" && aboutRedirect
+          ? `Plaid refused the redirect URI.${said} In your Plaid Dashboard, under Developers → API → Allowed redirect URIs, ` +
+            `add exactly ${redirect ?? "this Stash's /plaid/oauth address"} and press Save, then try again.`
           : code === "INVALID_PRODUCT" || code === "PRODUCTS_NOT_SUPPORTED" || code === "PRODUCT_NOT_ENABLED"
-            ? "Your Plaid account doesn't have Transactions enabled yet. Check your plan in the Plaid Dashboard."
-            : `Plaid couldn't check those keys${code ? ` (${code})` : ""}. Try again in a minute.`;
+            ? `Your Plaid account doesn't have Transactions enabled yet. Check that your Trial plan is approved in the Plaid Dashboard.${said}`
+            : `Plaid couldn't check those keys${code ? ` (${code})` : ""}.${said || " Try again in a minute."}`;
     return NextResponse.json({ error: message, code }, { status: 400 });
   }
 
