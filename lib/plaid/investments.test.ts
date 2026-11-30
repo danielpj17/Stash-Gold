@@ -359,13 +359,37 @@ describe("summarizeInvestments", () => {
     expect(roth.value).toBe(1530.5 + (520 - 500.5));
     expect(roth.baseValue).toBe(1530.5);
     expect(roth.live).toBe(true);
-    // The mutual fund keeps its brokerage price; cash stays $30.
-    expect(roth.holdings.find((h) => h.ticker === "EXTMF")).toMatchObject({ price: 100, priceSource: "brokerage", dayChange: 20 });
+    // The mutual fund keeps its brokerage price (unchanged for the live
+    // session until its NAV is out); cash stays $30.
+    expect(roth.holdings.find((h) => h.ticker === "EXTMF")).toMatchObject({ price: 100, priceSource: "brokerage", dayChange: 0 });
     expect(roth.holdings.find((h) => h.securityId === CASH_LINE_ID)?.value).toBe(30);
-    expect(roth.dayChange).toBe(30); // fund +20, ETF +10
+    expect(roth.dayChange).toBe(10);
     // Linked to a Stash account, so not added to net worth again.
     expect(s.totals.unlinkedValue).toBe(200);
     expect(s.accounts.find((a) => a.accountId === "acct-hsa")?.live).toBe(false);
+  });
+
+  it("shows a mutual fund not yet priced for the live session as unchanged today, not an older day's move", () => {
+    // The fund's brokerage price is from 11-27 (with an 11-26 price before it);
+    // the ETF trades live in the 12-01 session.
+    const prices: StoredPrice[] = [...read.prices, { securityId: "sec-fund", priceDate: "2026-11-26", price: 98 }];
+    const live = {
+      EXGR: {
+        symbol: "EXGR",
+        price: 260,
+        priceAsOf: "2026-12-01T15:00:00Z",
+        source: "iex" as const,
+        sessionDate: "2026-12-01",
+        prevClose: 255,
+        prevSessionDate: "2026-11-30",
+      },
+    };
+    const s = summarizeInvestments({ accounts, holdings: read.holdings, securities, prices, live });
+    const roth = s.accounts.find((a) => a.accountId === "acct-roth")!;
+    expect(roth.holdings.find((h) => h.ticker === "EXTMF")).toMatchObject({ dayChange: 0, pendingToday: true, changeSince: null });
+    expect(roth.dayChange).toBe(10); // the ETF's move alone
+    // An account with nothing live keeps its own (brokerage) day.
+    expect(s.accounts.find((a) => a.accountId === "acct-hsa")?.dayChange).toBe(4);
   });
 
   it("leaves today unknown when a live quote has no previous close", () => {

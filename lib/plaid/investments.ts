@@ -329,6 +329,8 @@ export type HoldingView = {
   priceSource: "brokerage" | LiveQuote["source"];
   /** When a live price traded (null for a close or the brokerage's price). */
   priceAsOf: string | null;
+  /** Live session, but this holding's price for it isn't out yet (a mutual fund before its NAV): today is $0. */
+  pendingToday?: boolean;
 };
 
 export type AccountView = Omit<StoredInvestmentAccount, "balance" | "balanceAsOf"> & {
@@ -505,11 +507,21 @@ export function summarizeInvestments(input: {
 
   const accounts: AccountView[] = input.accounts.map((a) => {
     const stored = input.holdings.filter((h) => h.accountId === a.accountId);
-    const listed = stored.map((h) => {
+    const priced = stored.map((h) => {
       const security = securityById.get(h.securityId);
       const ticker = security?.ticker?.trim().toUpperCase();
       return holdingView(h, security, input.prices, ticker ? input.live?.[ticker] : undefined);
     });
+    // With live quotes, "today" is their session. A holding the brokerage
+    // hasn't priced for that session yet — a mutual fund, whose NAV comes
+    // once a day after the close — is unchanged for it, as brokerages show
+    // it, rather than carrying an older session's move into today's.
+    const session = maxDate(priced.filter((h) => h.priceSource !== "brokerage").map((h) => h.priceDate));
+    const listed = priced.map((h) =>
+      session && !h.isCash && h.priceSource === "brokerage" && (h.priceDate === null || h.priceDate < session)
+        ? { ...h, dayChange: 0, dayChangePct: 0, changeSince: null, pendingToday: true }
+        : h,
+    );
 
     // The brokerage's own figures: what its listed holdings were worth.
     const listedValue = stored.length > 0 && stored.every((h) => h.value !== null)

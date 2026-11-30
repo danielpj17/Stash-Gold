@@ -187,7 +187,13 @@ function HoldingsTable({ holdings, day }: { holdings: HoldingView[]; day: string
                     value={h.dayChange}
                     pct={h.dayChangePct}
                     unknown={NO_TODAY}
-                    title={h.changeSince ? `Since the ${shortDate(h.changeSince)} close` : undefined}
+                    title={
+                      h.pendingToday
+                        ? "Priced once a day, after the close: today's price isn't out yet"
+                        : h.changeSince
+                          ? `Since the ${shortDate(h.changeSince)} close`
+                          : undefined
+                    }
                   />
                 )}
               </td>
