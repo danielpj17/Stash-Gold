@@ -856,6 +856,22 @@ CREATE TABLE plaid_investment_values (
   PRIMARY KEY (user_id, account_id, value_date)
 );
 
+-- Live prices (migration 016, lib/quotes/). One row per household: the latest
+-- quotes for its stocks and ETFs and Alpaca's market clock, so both people
+-- share one fetch a minute at most, and nothing is fetched while closed.
+CREATE TABLE live_quote_cache (
+  user_id       UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  quotes        JSONB NOT NULL DEFAULT '{}'::jsonb,   -- ticker → LiveQuote (lib/quotes/live.ts)
+  symbols       TEXT[] NOT NULL DEFAULT '{}',
+  clock         JSONB,                                -- open now? next open / close
+  fetched_at    TIMESTAMPTZ,
+  fetched_open  BOOLEAN NOT NULL DEFAULT false,
+  failures      INTEGER NOT NULL DEFAULT 0,
+  backoff_until TIMESTAMPTZ,
+  last_error    TEXT,
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 
 -- ---------------------------------------------------------------------
 -- Net worth — manual assets / liabilities. `id` is client-generated text,

@@ -24,6 +24,8 @@
  * in the account; everything else is largest first.
  */
 
+import type { LiveQuote } from "@/lib/quotes/live";
+
 // ---- Plaid's response (the fields Stash reads) -----------------------------
 
 export type PlaidHolding = {
@@ -320,6 +322,13 @@ export type HoldingView = {
   dayChangePct: number | null;
   /** The date of the price `dayChange` is measured from. */
   changeSince: string | null;
+  /**
+   * Where `price` came from: the brokerage via Plaid (daily), or a live quote
+   * (lib/quotes/live.ts): iex real time, delayed 15 minutes, or a session close.
+   */
+  priceSource: "brokerage" | LiveQuote["source"];
+  /** When a live price traded (null for a close or the brokerage's price). */
+  priceAsOf: string | null;
 };
 
 export type AccountView = Omit<StoredInvestmentAccount, "balance" | "balanceAsOf"> & {
@@ -335,6 +344,10 @@ export type AccountView = Omit<StoredInvestmentAccount, "balance" | "balanceAsOf
   changeSince: string | null;
   /** The latest price date among its holdings ("prices as of"). */
   priceDate: string | null;
+  /** Some holding is priced from a live quote, so `value` has moved off the brokerage's balance. */
+  live: boolean;
+  /** The value before live quotes moved it: the brokerage's balance (or listed holdings). */
+  baseValue: number | null;
   holdings: HoldingView[];
 };
 
@@ -374,6 +387,8 @@ function cashLine(value: number, tickers: string[]): HoldingView {
     dayChange: 0,
     dayChangePct: 0,
     changeSince: null,
+    priceSource: "brokerage",
+    priceAsOf: null,
   };
 }
 
@@ -397,8 +412,40 @@ function maxDate(dates: Array<string | null>): string | null {
   return best;
 }
 
-export function holdingView(h: StoredHolding, security: StoredSecurity | undefined, prices: StoredPrice[]): HoldingView {
+export function holdingView(
+  h: StoredHolding,
+  security: StoredSecurity | undefined,
+  prices: StoredPrice[],
+  live?: LiveQuote,
+): HoldingView {
   const isCash = security?.isCash === true;
+  // A live quote replaces the brokerage's price, and "today" is then measured
+  // from the previous session's close the quote carries.
+  if (!isCash && live && live.price !== null) {
+    const value = cents(h.quantity * live.price);
+    const costBasis = h.costBasis;
+    const gain = costBasis !== null ? cents(value - costBasis) : null;
+    const dayChange = live.prevClose !== null ? cents(h.quantity * (live.price - live.prevClose)) : null;
+    return {
+      securityId: h.securityId,
+      ticker: security?.ticker ?? null,
+      name: security?.name ?? security?.ticker ?? "Unknown security",
+      type: security?.type ?? null,
+      isCash,
+      quantity: h.quantity,
+      price: live.price,
+      priceDate: live.sessionDate,
+      value,
+      costBasis,
+      gain,
+      gainPct: gain !== null && costBasis !== null ? pct(gain, costBasis) : null,
+      dayChange,
+      dayChangePct: live.prevClose !== null ? pct(live.price - live.prevClose, live.prevClose) : null,
+      changeSince: dayChange !== null ? live.prevSessionDate : null,
+      priceSource: live.source,
+      priceAsOf: live.priceAsOf,
+    };
+  }
   let dayChange: number | null = null;
   let dayChangePct: number | null = null;
   let changeSince: string | null = null;
@@ -431,6 +478,8 @@ export function holdingView(h: StoredHolding, security: StoredSecurity | undefin
     dayChange,
     dayChangePct,
     changeSince,
+    priceSource: "brokerage",
+    priceAsOf: null,
   };
 }
 
@@ -439,31 +488,46 @@ export function holdingView(h: StoredHolding, security: StoredSecurity | undefin
  * gain against cost basis, and its holdings, largest first with Cash last.
  *
  * An account's value is the bank's own balance — the same figure its linked
- * Stash account shows — falling back to the sum of its holdings. Its day's
- * change is known only when every non-cash holding's is; a partial sum would
- * understate a bad day as easily as a good one.
+ * Stash account shows — falling back to the sum of its holdings, then moved
+ * by however far live quotes (`live`, keyed by ticker) have moved its holdings
+ * off the brokerage's prices. Cash comes from the brokerage's own figures
+ * either way. Its day's change is known only when every non-cash holding's
+ * is; a partial sum would understate a bad day as easily as a good one.
  */
 export function summarizeInvestments(input: {
   accounts: StoredInvestmentAccount[];
   holdings: StoredHolding[];
   securities: StoredSecurity[];
   prices: StoredPrice[];
+  live?: Record<string, LiveQuote>;
 }): InvestmentsSummary {
   const securityById = new Map(input.securities.map((s) => [s.securityId, s]));
 
   const accounts: AccountView[] = input.accounts.map((a) => {
-    const listed = input.holdings
-      .filter((h) => h.accountId === a.accountId)
-      .map((h) => holdingView(h, securityById.get(h.securityId), input.prices));
+    const stored = input.holdings.filter((h) => h.accountId === a.accountId);
+    const listed = stored.map((h) => {
+      const security = securityById.get(h.securityId);
+      const ticker = security?.ticker?.trim().toUpperCase();
+      return holdingView(h, security, input.prices, ticker ? input.live?.[ticker] : undefined);
+    });
 
-    const listedValue = listed.length > 0 && listed.every((h) => h.value !== null)
-      ? cents(listed.reduce((s, h) => s + (h.value as number), 0))
+    // The brokerage's own figures: what its listed holdings were worth.
+    const listedValue = stored.length > 0 && stored.every((h) => h.value !== null)
+      ? cents(stored.reduce((s, h) => s + (h.value as number), 0))
       : null;
-    const value = a.balance ?? listedValue;
+    // How far live quotes have moved the listed holdings off those figures.
+    let liveMove = 0;
+    stored.forEach((h, i) => {
+      const view = listed[i];
+      if (view.priceSource !== "brokerage" && view.value !== null && h.value !== null) liveMove += view.value - h.value;
+    });
+    const base = a.balance ?? listedValue;
+    const value = base === null ? null : cents(base + liveMove);
     // Cash: what it lists as cash, plus the balance beyond everything it
     // lists (a core position it leaves out). One line, so the lines add up.
     const listedCash = listed.filter((h) => h.isCash);
-    const unlisted = value !== null && listedValue !== null && value - listedValue >= 0.01 ? value - listedValue : 0;
+    // From the brokerage's balance, never the live-moved value: a live gain isn't cash.
+    const unlisted = base !== null && listedValue !== null && base - listedValue >= 0.01 ? base - listedValue : 0;
     const cash = cents(listedCash.reduce((s, h) => s + (h.value ?? 0), 0) + unlisted);
     const cashTickers = listedCash
       .map((h) => h.ticker)
@@ -472,7 +536,6 @@ export function summarizeInvestments(input: {
       ...listed.filter((h) => !h.isCash).sort((x, y) => (y.value ?? 0) - (x.value ?? 0)),
       ...(cash >= 0.01 ? [cashLine(cash, cashTickers)] : []),
     ];
-    const holdingsValue = listedValue === null ? null : value;
 
     // Gain is the invested positions' (cash gains nothing), and its percent
     // is against what they cost — cash in the base would only dilute it.
@@ -484,7 +547,6 @@ export function summarizeInvestments(input: {
     const moving = holdings.filter((h) => !h.isCash && (h.value ?? 0) !== 0);
     const dayKnown = holdings.length > 0 && moving.every((h) => h.dayChange !== null);
     const dayChange = dayKnown ? cents(holdings.reduce((s, h) => s + (h.dayChange ?? 0), 0)) : null;
-    const base = holdingsValue ?? value;
 
     return {
       accountId: a.accountId,
@@ -501,9 +563,11 @@ export function summarizeInvestments(input: {
       gainPct: gain !== null && costBasis !== null ? pct(gain, costBasis) : null,
       gainComplete: invested.length > 0 && known.length === invested.length,
       dayChange,
-      dayChangePct: dayChange !== null && base !== null ? pct(dayChange, base - dayChange) : null,
+      dayChangePct: dayChange !== null && value !== null ? pct(dayChange, value - dayChange) : null,
       changeSince: dayKnown ? maxDate(holdings.map((h) => h.changeSince)) : null,
       priceDate: maxDate(holdings.map((h) => h.priceDate)),
+      live: listed.some((h) => h.priceSource !== "brokerage"),
+      baseValue: base === null ? null : cents(base),
       holdings,
     };
   });

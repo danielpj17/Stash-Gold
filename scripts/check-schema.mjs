@@ -69,6 +69,8 @@ const USER_SCOPED = [
   "plaid_holdings",
   "plaid_security_prices",
   "plaid_investment_values",
+  // Live prices (016).
+  "live_quote_cache",
 ];
 
 /**
@@ -122,6 +124,7 @@ const EXPECTED_CONSTRAINTS = [
   ["plaid_holdings", ["user_id", "account_id", "security_id"]],
   ["plaid_security_prices", ["user_id", "security_id", "price_date"]],
   ["plaid_investment_values", ["user_id", "account_id", "value_date"]],
+  ["live_quote_cache", ["user_id"]],
   // financial_accounts' name uniqueness is a PARTIAL index (live rows only),
   // which doesn't appear in information_schema — checked separately below.
 ];
@@ -223,6 +226,7 @@ async function main() {
     plaid_holdings: "014-plaid-investments.sql",
     plaid_security_prices: "014-plaid-investments.sql",
     plaid_investment_values: "014-plaid-investments.sql",
+    live_quote_cache: "016-live-quotes.sql",
   };
   for (const t of [...AUTH_TABLES, ...USER_SCOPED, ...ACTOR_SCOPED, ...OTHER_TABLES]) {
     if (tables.has(t)) continue;

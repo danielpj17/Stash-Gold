@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, TrendingUp } from "lucide-react";
-import type { InvestmentConnection } from "@/lib/plaid/holdings";
+import type { InvestmentConnection, LiveState } from "@/lib/plaid/holdings";
+import { nyDate } from "@/lib/quotes/live";
 import {
   CASH_LINE_ID,
   holdingLabel,
@@ -14,7 +15,12 @@ import {
 } from "@/lib/plaid/investments";
 
 /** What `/api/investments` returns once migration 014 is in. */
-export type InvestmentsData = InvestmentsSummary & { available: true; connections: InvestmentConnection[] };
+export type InvestmentsData = InvestmentsSummary & {
+  available: true;
+  connections: InvestmentConnection[];
+  /** Live prices' state when Net Worth asked for them (lib/quotes/); null without. */
+  live: LiveState | null;
+};
 
 const GAIN = "text-[#50C878]";
 const LOSS = "text-[#FF5C5C]";
@@ -42,6 +48,31 @@ function shortDate(d: string | null): string {
   if (!d) return "";
   const [y, m, day] = d.split("-").map(Number);
   return new Date(y, m - 1, day).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/** "Today" when the prices are today's (New York), else the day they belong to: "Fri, Nov 27". */
+function dayLabel(sessionDate: string | null): string {
+  if (!sessionDate || sessionDate === nyDate(new Date().toISOString())) return "Today";
+  const [y, m, d] = sessionDate.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+
+function clockTime(isoTime: string): string {
+  return new Date(isoTime).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+}
+
+/** Where a holding's price came from, for its tooltip. */
+function priceOrigin(h: HoldingView): string {
+  switch (h.priceSource) {
+    case "iex":
+      return `Live (IEX, real time)${h.priceAsOf ? `, ${clockTime(h.priceAsOf)}` : ""}`;
+    case "delayed":
+      return `All exchanges, 15 minutes delayed${h.priceAsOf ? `, ${clockTime(h.priceAsOf)}` : ""}`;
+    case "close":
+      return `Close${h.priceDate ? `, ${shortDate(h.priceDate)}` : ""}`;
+    default:
+      return `The brokerage's price${h.priceDate ? `, ${shortDate(h.priceDate)}` : ""} (updated daily)`;
+  }
 }
 
 function quantity(n: number): string {
@@ -109,7 +140,7 @@ function connectionNote(c: InvestmentConnection): ReactNode | null {
   }
 }
 
-function HoldingsTable({ holdings }: { holdings: HoldingView[] }) {
+function HoldingsTable({ holdings, day }: { holdings: HoldingView[]; day: string }) {
   if (holdings.length === 0) {
     return <p className="px-4 pb-3 text-xs text-gray-500">No holdings read yet — only the balance.</p>;
   }
@@ -122,7 +153,7 @@ function HoldingsTable({ holdings }: { holdings: HoldingView[] }) {
             <th className="py-1.5 px-2 font-medium text-right hidden sm:table-cell">Shares</th>
             <th className="py-1.5 px-2 font-medium text-right hidden sm:table-cell">Price</th>
             <th className="py-1.5 px-2 font-medium text-right">Value</th>
-            <th className="py-1.5 px-2 font-medium text-right">Today</th>
+            <th className="py-1.5 px-2 font-medium text-right">{day}</th>
             <th className="py-1.5 px-2 font-medium text-right">Total</th>
           </tr>
         </thead>
@@ -138,8 +169,14 @@ function HoldingsTable({ holdings }: { holdings: HoldingView[] }) {
               <td className="py-1.5 px-2 text-right text-gray-300 tabular-nums hidden sm:table-cell">
                 {h.isCash ? "" : quantity(h.quantity)}
               </td>
-              <td className="py-1.5 px-2 text-right text-gray-300 tabular-nums hidden sm:table-cell">
+              <td
+                className="py-1.5 px-2 text-right text-gray-300 tabular-nums hidden sm:table-cell"
+                title={h.isCash ? undefined : priceOrigin(h)}
+              >
                 {h.isCash || h.price === null ? "" : price(h.price)}
+                {h.priceSource === "iex" || h.priceSource === "delayed" ? (
+                  <span className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-[#50C878] align-middle" aria-label="live" />
+                ) : null}
               </td>
               <td className="py-1.5 px-2 text-right text-white tabular-nums">{h.value === null ? "—" : money(h.value)}</td>
               <td className="py-1.5 px-2 text-right whitespace-nowrap">
@@ -165,7 +202,7 @@ function HoldingsTable({ holdings }: { holdings: HoldingView[] }) {
   );
 }
 
-function AccountRow({ account: a, labelFor }: { account: AccountView; labelFor: (id: string) => string }) {
+function AccountRow({ account: a, labelFor, day }: { account: AccountView; labelFor: (id: string) => string; day: string }) {
   const [open, setOpen] = useState(false);
   return (
     <li>
@@ -194,7 +231,7 @@ function AccountRow({ account: a, labelFor }: { account: AccountView; labelFor: 
         <span className="text-right shrink-0 text-xs">
           <span className="block text-sm text-white font-semibold tabular-nums">{a.value === null ? "—" : money(a.value)}</span>
           <span className="block">
-            <span className="text-gray-500">Today </span>
+            <span className="text-gray-500">{day} </span>
             <Delta value={a.dayChange} pct={a.dayChangePct} unknown={NO_TODAY} />
           </span>
           <span className="block">
@@ -210,8 +247,8 @@ function AccountRow({ account: a, labelFor }: { account: AccountView; labelFor: 
       </button>
       {open && (
         <div className="bg-[#1F1F1F] border-t border-charcoal-dark">
-          {a.priceDate && <p className="px-4 pt-2 text-xs text-gray-500">Prices as of {shortDate(a.priceDate)}</p>}
-          <HoldingsTable holdings={a.holdings} />
+          {a.priceDate && !a.live && <p className="px-4 pt-2 text-xs text-gray-500">Prices as of {shortDate(a.priceDate)}</p>}
+          <HoldingsTable holdings={a.holdings} day={day} />
         </div>
       )}
     </li>
@@ -228,6 +265,20 @@ export default function InvestmentsSection({ data, labelFor }: { data: Investmen
   if (data.accounts.length === 0 && notes.length === 0) return null;
   const { totals } = data;
   const linked = data.accounts.filter((a) => a.linkedAccountId);
+  const day = dayLabel(totals.priceDate);
+  const anyLive = data.accounts.some((a) => a.live);
+  const market = data.live?.market ?? null;
+  let status: ReactNode = totals.priceDate ? `Prices as of ${shortDate(totals.priceDate)}` : null;
+  if (anyLive && market?.open) {
+    status = (
+      <span className="inline-flex items-center gap-1.5">
+        <span className="w-2 h-2 rounded-full bg-[#50C878] animate-pulse" aria-hidden />
+        Live{data.live?.fetchedAt ? ` · ${clockTime(data.live.fetchedAt)}` : ""}
+      </span>
+    );
+  } else if (anyLive && market) {
+    status = `Market closed${totals.priceDate ? ` · ${shortDate(totals.priceDate)} close` : ""}`;
+  }
 
   return (
     <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
@@ -236,7 +287,14 @@ export default function InvestmentsSection({ data, labelFor }: { data: Investmen
           <TrendingUp className="w-4 h-4 text-[#50C878]" aria-hidden />
           Investments
         </h2>
-        {totals.priceDate && <span className="text-xs text-gray-400">Prices as of {shortDate(totals.priceDate)}</span>}
+        <span className="text-xs text-gray-400 flex items-center gap-2">
+          {status}
+          {data.live?.stale && (
+            <span className="text-amber-300" title="The last price check failed; Stash tries again on its own.">
+              · may be out of date
+            </span>
+          )}
+        </span>
       </div>
 
       <div className="p-4 space-y-4">
@@ -255,7 +313,8 @@ export default function InvestmentsSection({ data, labelFor }: { data: Investmen
               </div>
               <div>
                 <p className="text-xs text-gray-400">
-                  Today{totals.changeSince ? ` (since the ${shortDate(totals.changeSince)} close)` : ""}
+                  {day}
+                  {totals.changeSince ? ` (since the ${shortDate(totals.changeSince)} close)` : ""}
                 </p>
                 <p className="text-xl font-semibold">
                   <Delta value={totals.dayChange} pct={totals.dayChangePct} unknown={NO_TODAY} />
@@ -271,7 +330,7 @@ export default function InvestmentsSection({ data, labelFor }: { data: Investmen
 
             <ul className="rounded-lg border border-charcoal-dark divide-y divide-charcoal-dark overflow-hidden">
               {data.accounts.map((a) => (
-                <AccountRow key={a.accountId} account={a} labelFor={labelFor} />
+                <AccountRow key={a.accountId} account={a} labelFor={labelFor} day={day} />
               ))}
             </ul>
 
@@ -281,8 +340,11 @@ export default function InvestmentsSection({ data, labelFor }: { data: Investmen
                 : linked.length === data.accounts.length
                   ? "Counted once, through the Stash account each feeds (Account Balances). "
                   : "Accounts that feed a Stash account count there; the rest are added to Total Net Worth. "}
-              Today is price movement since the previous close; Total is against what was paid. Plaid updates holdings a
-              few times a day at most, not live. Nothing here touches your budget.
+              {day} is price movement since the previous close; Total is against what was paid.{" "}
+              {anyLive
+                ? "Stocks and ETFs are priced live while this page is open and the market is; mutual funds price once a day after the close. Shares and cost basis update daily."
+                : "Prices update daily, from the brokerage."}{" "}
+              Nothing here touches your budget.
             </p>
           </>
         )}

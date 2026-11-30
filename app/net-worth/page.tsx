@@ -311,9 +311,34 @@ export default function NetWorthPage() {
     return totals.length ? sum / totals.length : 0;
   }, [allRows, trendData]);
 
+  // How far live prices have moved each investment account off the
+  // brokerage's daily balance. Added on display, so a price tick doesn't
+  // refetch the whole summary: `byLinked` per Stash account (only where that
+  // account's balance is the brokerage's, fresh), `linked` in total — inside
+  // Account Balances, so liquid as well — and `unlinked` for the rest.
+  const liveMoves = useMemo(() => {
+    const byLinked: Record<string, number> = {};
+    let linked = 0;
+    let unlinked = 0;
+    for (const a of investments?.accounts ?? []) {
+      if (!a.live || a.value === null || a.baseValue === null) continue;
+      const move = a.value - a.baseValue;
+      if (!a.linkedAccountId) {
+        unlinked += move;
+        continue;
+      }
+      const bank = bankBalanceFor(statementInputs, a.linkedAccountId);
+      if (!bank || bank.stale) continue;
+      byLinked[a.linkedAccountId] = (byLinked[a.linkedAccountId] ?? 0) + move;
+      linked += move;
+    }
+    return { byLinked, linked, unlinked };
+  }, [investments, statementInputs]);
+
   // Investment accounts no Stash account counts: added to total net worth
-  // once (a linked one is already inside the account balances).
-  const unlinkedInvestments = investments?.totals.unlinkedValue ?? 0;
+  // once (a linked one is already inside the account balances). The
+  // brokerage's figure, so it only changes once a day.
+  const unlinkedInvestments = Math.round(((investments?.totals.unlinkedValue ?? 0) - liveMoves.unlinked) * 100) / 100;
 
   const loadSummary = useCallback(async () => {
     const reqId = ++summaryReqRef.current;
@@ -335,7 +360,9 @@ export default function NetWorthPage() {
   const loadInvestments = useCallback(async () => {
     const reqId = ++investmentsReqRef.current;
     try {
-      const res = await fetch("/api/investments", { cache: "no-store" });
+      // live=1: stocks and ETFs at live prices (lib/quotes/), from a cache
+      // the household shares, so asking every minute costs Alpaca nothing extra.
+      const res = await fetch("/api/investments?live=1", { cache: "no-store" });
       const data = res.ok ? await res.json() : null;
       if (reqId !== investmentsReqRef.current) return;
       setInvestments(data?.available ? (data as InvestmentsData) : null);
@@ -349,6 +376,31 @@ export default function NetWorthPage() {
   useEffect(() => {
     loadInvestments();
   }, [loadInvestments]);
+
+  // Live prices: every minute while the market is open and this page is in
+  // view; at once on coming back into view. Nothing while hidden or closed.
+  const marketOpen = investments?.live?.market?.open === true;
+  const nextOpen = investments?.live?.market && !marketOpen ? investments.live.market.nextOpen : null;
+  useEffect(() => {
+    if (!marketOpen) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") void loadInvestments();
+    };
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [marketOpen, loadInvestments]);
+  // Left open before the bell: start when the market opens.
+  useEffect(() => {
+    if (!nextOpen) return;
+    const wait = Date.parse(nextOpen) - Date.now() + 30_000;
+    if (!Number.isFinite(wait) || wait <= 0 || wait > 12 * 3_600_000) return;
+    const timer = window.setTimeout(() => void loadInvestments(), wait);
+    return () => window.clearTimeout(timer);
+  }, [nextOpen, loadInvestments]);
 
   const loadManualTables = useCallback(async () => {
     const reqId = ++tableReqRef.current;
@@ -419,13 +471,14 @@ export default function NetWorthPage() {
 
   // Liquid assets are already the computed account-balance total (see
   // getNetWorthSummary), so these need no further adjustment.
-  const adjustedLiquidNetWorth = summary?.liquidNetWorth ?? 0;
-  const adjustedTotalNetWorth = summary?.totalNetWorth ?? 0;
+  // Plus live prices' move since the brokerage's daily figures.
+  const adjustedLiquidNetWorth = (summary?.liquidNetWorth ?? 0) + liveMoves.linked;
+  const adjustedTotalNetWorth = (summary?.totalNetWorth ?? 0) + liveMoves.linked + liveMoves.unlinked;
 
   const liquidityRatio = useMemo(() => {
     if (!summary || averageMonthlyExpenses <= 0) return 0;
-    return allAccountBalancesTotal / averageMonthlyExpenses;
-  }, [summary, allAccountBalancesTotal, averageMonthlyExpenses]);
+    return (allAccountBalancesTotal + liveMoves.linked) / averageMonthlyExpenses;
+  }, [summary, allAccountBalancesTotal, averageMonthlyExpenses, liveMoves.linked]);
 
   const runwayMonths = useMemo(() => {
     if (!summary || summary.spending <= 0) return 0;
@@ -774,10 +827,20 @@ export default function NetWorthPage() {
                   .map(([name, value, accountId]) => {
                     // The bank's own figure via Plaid (computeAccountBalances).
                     const bank = bankBalanceFor(statementInputs, accountId);
+                    // An investment account priced live: the brokerage's figure moved by live prices.
+                    const liveMove = liveMoves.byLinked[accountId];
                     return (
                       <p key={name} className="text-gray-300">
-                        {name}: <span className="text-white font-semibold">{fmtCurrency(Number(value ?? 0))}</span>
-                        {bank && !bank.stale && (
+                        {name}:{" "}
+                        <span className="text-white font-semibold">{fmtCurrency(Number(value ?? 0) + (liveMove ?? 0))}</span>
+                        {liveMove !== undefined ? (
+                          <span
+                            className="ml-1.5 text-[11px] text-[#50C878]"
+                            title={`${bank?.institution ?? "The brokerage"}'s balance, moved by live prices (see Investments)`}
+                          >
+                            live
+                          </span>
+                        ) : bank && !bank.stale && (
                           <span
                             className="ml-1.5 text-[11px] text-gray-500"
                             title={`What ${bank.institution ?? "the bank"} says, as of ${new Date(bank.asOf).toLocaleString()}`}

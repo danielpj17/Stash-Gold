@@ -329,6 +329,54 @@ describe("summarizeInvestments", () => {
     expect(hsa).toMatchObject({ gain: 50, gainComplete: true });
   });
 
+  it("reprices a live-quoted ETF: value, today from its previous close, total — cash and mutual funds untouched", () => {
+    const prices: StoredPrice[] = [...read.prices, { securityId: "sec-fund", priceDate: "2026-11-26", price: 98 }];
+    const live = {
+      EXGR: {
+        symbol: "EXGR",
+        price: 260,
+        priceAsOf: "2026-12-01T15:00:00Z",
+        source: "iex" as const,
+        sessionDate: "2026-12-01",
+        prevClose: 255,
+        prevSessionDate: "2026-11-30",
+      },
+    };
+    const s = summarizeInvestments({ accounts, holdings: read.holdings, securities, prices, live });
+    const roth = s.accounts.find((a) => a.accountId === "acct-roth")!;
+    const etf = roth.holdings.find((h) => h.ticker === "EXGR")!;
+    expect(etf).toMatchObject({
+      price: 260,
+      value: 520,
+      dayChange: 10, // 2 × (260 − 255)
+      changeSince: "2026-11-30",
+      priceSource: "iex",
+      priceAsOf: "2026-12-01T15:00:00Z",
+      priceDate: "2026-12-01",
+    });
+    expect(etf.dayChangePct).toBeCloseTo((5 / 255) * 100, 2);
+    // The balance moves by exactly the ETF's move off the brokerage's price.
+    expect(roth.value).toBe(1530.5 + (520 - 500.5));
+    expect(roth.baseValue).toBe(1530.5);
+    expect(roth.live).toBe(true);
+    // The mutual fund keeps its brokerage price; cash stays $30.
+    expect(roth.holdings.find((h) => h.ticker === "EXTMF")).toMatchObject({ price: 100, priceSource: "brokerage", dayChange: 20 });
+    expect(roth.holdings.find((h) => h.securityId === CASH_LINE_ID)?.value).toBe(30);
+    expect(roth.dayChange).toBe(30); // fund +20, ETF +10
+    // Linked to a Stash account, so not added to net worth again.
+    expect(s.totals.unlinkedValue).toBe(200);
+    expect(s.accounts.find((a) => a.accountId === "acct-hsa")?.live).toBe(false);
+  });
+
+  it("leaves today unknown when a live quote has no previous close", () => {
+    const live = {
+      EXGR: { symbol: "EXGR", price: 260, priceAsOf: null, source: "close" as const, sessionDate: "2026-11-30", prevClose: null, prevSessionDate: null },
+    };
+    const s = summarizeInvestments({ accounts, holdings: read.holdings, securities, prices: read.prices, live });
+    const etf = s.accounts.find((a) => a.accountId === "acct-roth")!.holdings.find((h) => h.ticker === "EXGR")!;
+    expect(etf).toMatchObject({ value: 520, dayChange: null, changeSince: null, priceSource: "close" });
+  });
+
   it("sums gain over holdings with a cost basis, and says when that's partial", () => {
     const s = summarizeInvestments({ accounts, holdings: read.holdings, securities, prices: read.prices });
     const roth = s.accounts.find((a) => a.accountId === "acct-roth")!;

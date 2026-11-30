@@ -285,11 +285,31 @@ brokerage, …) show on **Net worth → Investments**:
 - its holdings: ticker, shares, price, value, and gain against cost basis
   where the brokerage reports one;
 - **the day's change**: per holding, shares × (today's price − the previous
-  price Stash stored for that security). It's market movement only, so money
-  paid in or taken out isn't counted as a gain. Plaid updates holdings at
-  least once each market day, mostly overnight, so the first day shows no
-  change: there's no previous price yet. It isn't live; live prices would
-  need a separate market-data service.
+  close), the way brokerages count "today". It's market movement only, so
+  money paid in or taken out isn't counted as a gain. From Plaid alone this is
+  the last full session's move: Plaid updates holdings at least once each
+  market day, mostly overnight. With live prices (below) it's today's.
+
+### Live prices (optional)
+
+With Alpaca keys set (`ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY`: a free
+paper-trading account's), Net Worth prices **stocks and ETFs** live while
+it's open and the market is, checking every minute (lib/quotes/). The price
+is IEX's real-time trade, or every exchange's 15-minute-delayed trade when
+IEX's is over 5 minutes old; "today" is measured from the official previous
+close. Mutual funds have no live price anywhere (one NAV a day, after the
+close) and money markets stay $1.00, so both keep the brokerage's price.
+Shares and cost basis still come from Plaid daily, so a trade made today
+shows tomorrow.
+
+One cache row per household (`live_quote_cache`, migration 016): both
+people share one fetch a minute, and nothing is fetched while the market is
+closed or nobody is looking. Account Balances and the net worth totals on
+that page move with the live prices; elsewhere balances stay the
+brokerage's daily figure. Check the keys and feeds with
+`node --env-file=.env.local scripts/verify-alpaca.mjs`. Alpaca's free data is
+for the account holder's personal use: fine for one household's own Stash,
+not for serving other people.
 
 Holdings are fetched hourly at most (lib/plaid/holdings.ts), on Plaid's
 `HOLDINGS` webhook and on **Sync now**. A connection made for transactions

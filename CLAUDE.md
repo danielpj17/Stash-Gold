@@ -9,6 +9,7 @@ npm run dev      # Start dev server at http://localhost:3000
 npm run build    # Production build (also runs typecheck)
 npm run start    # Run production build
 node scripts/check-schema.mjs   # Verify the DB matches docs/neon-setup.sql
+node --env-file=.env.local scripts/verify-alpaca.mjs [SYMBOLS]   # live-price feeds (needs ALPACA_* keys)
 ```
 
 ```bash
@@ -20,7 +21,7 @@ npm run email:reparse -- --parser <id> [--apply]  # dry-run current parsers over
 
 `npm test` covers only the pure email-sync modules (`lib/email/**/*.test.ts`),
 the bank feed's mapping, decisions, balances and investment holdings
-(`lib/plaid/*.test.ts`), Sync
+(`lib/plaid/*.test.ts`), live prices (`lib/quotes/*.test.ts`), Sync
 status's tallies (`lib/syncStatus.test.ts`) and the dashboard's budget-load
 retry rule (`lib/budgetLoad.test.ts`);
 everything else is verified manually in the browser. `npm run lint` is present
@@ -544,6 +545,21 @@ rationale: `docs/plaid-setup.md`.
   don't compare an investment balance with Stash's own count (the gap is
   market movement). `plaid_investment_values` keeps each account's daily
   value from now on, since Plaid has no history to backfill.
+- **Live prices** (`lib/quotes/`, migration 016, optional: `ALPACA_API_KEY_ID`
+  / `ALPACA_API_SECRET_KEY`, a free paper account's). `/api/investments?live=1`
+  reprices held stocks and ETFs (`quotesLive`: Plaid type equity/etf, never
+  mutual funds or cash) through `summarizeInvestments`' `live` input — one
+  math path. Rules are PURE in `lib/quotes/live.ts`: IEX real time, the
+  delayed consolidated trade when IEX's is >5 min old, never a pre-market or
+  after-hours trade; "today" from the provider's PREVIOUS SESSION CLOSE (never
+  Plaid's, which can lag a session); closed → the last session's close and
+  move, labelled with its day, never a fake $0. One cache row per scope
+  (`live_quote_cache`, keyed `user_id` like every table): ≤1 Alpaca refresh a
+  minute per household while open, once after the close, then every 6 h at
+  most while anyone looks; failures back off and serve stale. Net Worth polls
+  every 60 s only while the market is open and the page visible, and adds the
+  live move on display (`baseValue` vs `value`) rather than refetching the
+  summary. Alpaca Basic is personal-use: one household's own Stash only.
 - **Sync status** (`/sync-status`, linked from Settings and from a
   Reconcile balance gap): per account, alerts vs bank-feed lines over 30 days
   and who reported each transaction — both, email only, bank feed only (what
@@ -758,6 +774,7 @@ statement row moves a balance (see "Balances").
 | `lib/plaid/refresh.ts`, `.github/workflows/plaid-tick.yml` | Checking each bank every 15 min and on app open; the per-connection throttle |
 | `lib/plaid/holdings.ts`, `lib/plaid/investments.ts` | Brokerage holdings: fetch/store/load; PURE day's change, gain and labels |
 | `components/InvestmentsSection.tsx`, `app/api/investments/route.ts` | Net Worth → Investments |
+| `lib/quotes/live.ts`, `lib/quotes/service.ts`, `lib/quotes/alpaca.ts` | Live prices: PURE rules; the household cache; the Alpaca calls |
 | `app/sync-status/page.tsx`, `lib/syncStatus.ts` | Sync status: email vs bank feed, per account |
 | `lib/statementBalances.ts` | Server-side statement summaries for balances; shared duplicate rule with `/dedupe` |
 | `docs/neon-setup.sql` | The schema. Single source of truth |

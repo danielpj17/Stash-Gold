@@ -15,6 +15,8 @@ import {
   type PlaidHoldingsResponse,
 } from "@/lib/plaid/investments";
 import { decryptToken } from "@/lib/plaid/tokenCrypto";
+import { quotesLive } from "@/lib/quotes/live";
+import { getLiveQuotes, type MarketState } from "@/lib/quotes/service";
 
 /**
  * Investment holdings: fetched from Plaid, stored, and loaded for Net Worth
@@ -220,7 +222,10 @@ export type InvestmentConnection = {
   syncedAt: string | null;
 };
 
-export type InvestmentsPayload = InvestmentsSummary & { connections: InvestmentConnection[] };
+/** Live prices' state, when they were asked for and are configured (lib/quotes/service.ts). */
+export type LiveState = { market: MarketState | null; fetchedAt: string | null; stale: boolean };
+
+export type InvestmentsPayload = InvestmentsSummary & { connections: InvestmentConnection[]; live: LiveState | null };
 
 const num = (v: unknown): number | null => {
   if (v === null || v === undefined) return null;
@@ -235,8 +240,12 @@ const iso = (v: unknown): string | null =>
  * Every investment account of a live connection that isn't "Don't import",
  * whether or not it feeds a Stash account (`linkedAccountId` says which, so
  * Net Worth counts each dollar once). Throws before migration 014.
+ *
+ * `live`: also price the stocks and ETFs held from live quotes (Net Worth,
+ * while open). Mutual funds and cash keep the brokerage's price. Without
+ * Alpaca configured, or on any quote failure, the brokerage's prices stand.
  */
-export async function loadInvestments(sql: Sql, userId: string): Promise<InvestmentsPayload> {
+export async function loadInvestments(sql: Sql, userId: string, opts: { live?: boolean } = {}): Promise<InvestmentsPayload> {
   const [accounts, holdings, securities, prices, items] = (await Promise.all([
     sql`
       SELECT pa.account_id, pa.plaid_item_id, i.institution_name,
@@ -269,7 +278,27 @@ export async function loadInvestments(sql: Sql, userId: string): Promise<Investm
     `,
   ])) as Array<Array<Record<string, unknown>>>;
 
+  const storedSecurities = securities.map((s) => ({
+    securityId: String(s.security_id),
+    ticker: (s.ticker as string | null) ?? null,
+    name: (s.name as string | null) ?? null,
+    type: (s.type as string | null) ?? null,
+    isCash: s.is_cash === true,
+  }));
+
+  // Live quotes for the stocks and ETFs this household holds, from the shared cache.
+  let live: Awaited<ReturnType<typeof getLiveQuotes>> = null;
+  if (opts.live) {
+    const accountIds = new Set(accounts.map((a) => String(a.account_id)));
+    const held = new Set(holdings.filter((h) => accountIds.has(String(h.account_id))).map((h) => String(h.security_id)));
+    const tickers = storedSecurities
+      .filter((s) => held.has(s.securityId) && quotesLive(s))
+      .map((s) => (s.ticker as string).trim().toUpperCase());
+    live = await getLiveQuotes(sql, userId, tickers);
+  }
+
   const summary = summarizeInvestments({
+    live: live?.quotes,
     accounts: accounts.map((a) => {
       // Stash has no currency conversion: a non-USD balance isn't summed.
       const usd = !a.balance_currency || a.balance_currency === "USD";
@@ -296,13 +325,7 @@ export async function loadInvestments(sql: Sql, userId: string): Promise<Investm
         value: num(h.value),
         costBasis: num(h.cost_basis),
       })),
-    securities: securities.map((s) => ({
-      securityId: String(s.security_id),
-      ticker: (s.ticker as string | null) ?? null,
-      name: (s.name as string | null) ?? null,
-      type: (s.type as string | null) ?? null,
-      isCash: s.is_cash === true,
-    })),
+    securities: storedSecurities,
     prices: prices
       .filter((p) => num(p.price) !== null)
       .map((p) => ({ securityId: String(p.security_id), priceDate: String(p.price_date), price: num(p.price) as number })),
@@ -317,5 +340,6 @@ export async function loadInvestments(sql: Sql, userId: string): Promise<Investm
       detail: (i.investments_detail as string | null) ?? null,
       syncedAt: iso(i.investments_synced_at),
     })),
+    live: live ? { market: live.market, fetchedAt: live.fetchedAt, stale: live.stale } : null,
   };
 }
