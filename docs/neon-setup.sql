@@ -744,6 +744,12 @@ CREATE TABLE plaid_items (
   -- Which keys made this connection (the scope's own, or this deployment's).
   -- Its access token only works with that client_id.
   uses_own_keys      BOOLEAN NOT NULL DEFAULT false,
+  -- Checking the bank on a schedule (013, lib/plaid/refresh.ts).
+  auto_refresh           BOOLEAN NOT NULL DEFAULT true,
+  refresh_requested_at   TIMESTAMPTZ,       -- the throttle: when Stash last asked Plaid to check
+  refresh_unsupported_at TIMESTAMPTZ,       -- the bank refused on-demand checks; retried weekly
+  refresh_detail         TEXT,              -- the error code it refused with
+  bank_updated_at        TIMESTAMPTZ,       -- when Plaid last got data from the bank itself
   PRIMARY KEY (user_id, id),
   UNIQUE (user_id, item_id)
 );

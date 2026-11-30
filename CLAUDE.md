@@ -152,7 +152,10 @@ silent and expensive.
 - `/api/plaid/*` — bank connections (Plaid). Session only, `userId`; a
   connection feeds the household's data, like an account. **`/api/plaid/webhook`
   is public** and is a hint, never data: it takes only Plaid's `item_id` and
-  then pulls from Plaid with Stash's own secret, throttled. See "Bank feed"
+  then pulls from Plaid with Stash's own secret, throttled. **`/api/plaid/tick`**
+  (the scheduler) is public the same way — it takes nothing from the request
+  and every connection is throttled in the database — and bearer-checked
+  once `PLAID_TICK_SECRET` is set. See "Bank feed"
 - `/api/email-sync/*`, `/api/categorize`, `/api/merchants` — email-sync
   status, the To categorize queue and merchant rules. Session only, `userId`
 - `/api/push/*`, `/api/notifications/prefs` — devices and per-account
@@ -515,11 +518,26 @@ rationale: `docs/plaid-setup.md`.
   alerts missed), and alerts the feed never confirmed after
   `POSTING_GRACE_DAYS`. A shadow event counts as what it would have done.
   Tallies are pure (`lib/syncStatus.ts`).
-- **Triggers**: Plaid's webhook (public, hint-only, 30s throttle), **Sync now**
-  (which also calls `/transactions/refresh` so Plaid checks the bank now),
-  and the Gmail poller's heartbeat (one connection not synced in 6 h). There is
-  still no cron. A lease (`sync_started_at`, 5 min) keeps two runs from
-  processing the same line.
+- **Triggers**: Plaid's webhook (public, hint-only, 30s throttle), **Sync now**,
+  and the Gmail poller's heartbeat (one connection not synced in 6 h). A lease
+  (`sync_started_at`, 5 min) keeps two runs from processing the same line.
+- **Checking the bank more often** (`lib/plaid/refresh.ts`, migration 013).
+  Bank → Plaid is the whole delay (Plaid's own 1–4 checks a day); once
+  Plaid has a line its webhook reaches Stash in about a second. So Stash asks
+  Plaid to check now (`/transactions/refresh`, free on the Trial) from three
+  places: GitHub Actions every 15 min (`.github/workflows/plaid-tick.yml` →
+  `/api/plaid/tick`, all scopes — the only clock for someone with no Gmail
+  poller; Vercel Hobby's cron runs once a day), opening the app
+  (`PlaidRefreshOnOpen` → `/api/plaid/refresh`, this scope, 10 min), and
+  Sync now. All three go through `claimDue`, an atomic per-connection throttle
+  on `refresh_requested_at` (Plaid allows 2 a minute per connection), and
+  skip a connection whose `auto_refresh` is off (a paid plan bills each
+  check). A bank that refuses (Capital One credit cards:
+  `PRODUCTS_NOT_SUPPORTED`) gets `refresh_unsupported_at` and is retried
+  weekly. Each claimed connection also refreshes its balances and
+  `bank_updated_at` (Plaid's last successful update from the bank: each
+  bank's real rhythm, on Sync status). The tick also syncs any connection
+  not synced in 3 h.
 - Rows it creates are `source = 'email'` so every alert-row behavior applies;
   the event's `feed` says where a row came from.
 - Bank sign-in that leaves for the bank's own site returns to `/plaid/oauth`
@@ -705,6 +723,7 @@ statement row moves a balance (see "Balances").
 | `services/reconciliationService.ts` | Match algorithm and hashing — **frozen**, see above |
 | `services/accountBalancesService.ts` | Balances: the bank's (via Plaid), else anchors + statements (or logged entries where there are none) |
 | `lib/plaid/balances.ts` | Bank balances: stored per sync, signed for Stash, stale after 3 days |
+| `lib/plaid/refresh.ts`, `.github/workflows/plaid-tick.yml` | Checking each bank every 15 min and on app open; the per-connection throttle |
 | `app/sync-status/page.tsx`, `lib/syncStatus.ts` | Sync status: email vs bank feed, per account |
 | `lib/statementBalances.ts` | Server-side statement summaries for balances; shared duplicate rule with `/dedupe` |
 | `docs/neon-setup.sql` | The schema. Single source of truth |

@@ -16,6 +16,7 @@ relies on, so a later change doesn't quietly undo one.
 | `PLAID_TOKEN_KEY` | Vercel env, `.env.local` | AES-256-GCM key for Plaid access tokens at rest (`plaid_items.access_token_enc`) |
 | Plaid access tokens | Neon, encrypted under `PLAID_TOKEN_KEY` | Read one bank login's transactions. Useless without the client ID + secret that made them; never sent to a browser |
 | Other people's own Plaid secrets | Neon (`plaid_credentials`), encrypted under `PLAID_TOKEN_KEY` | Bring-your-own Plaid keys for users not in `PLAID_ALLOWED_EMAILS`. Never returned by any route |
+| `PLAID_TICK_SECRET` (optional) | Vercel env + GitHub repository secret | When set, the only caller `/api/plaid/tick` accepts. Unset, the endpoint is public but can do no more than the schedule does: each connection is checked at most once per 14 minutes, never one switched off |
 
 `NEXT_PUBLIC_SHORTCUT_ICLOUD_URL` is public by design and isn't a secret.
 

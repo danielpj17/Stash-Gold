@@ -21,6 +21,9 @@ const PUBLIC_PREFIXES = [
   // Plaid's webhook carries no cookie or token. It is a hint only: the route
   // takes nothing from it but Plaid's item_id and fetches the data from Plaid.
   "/api/plaid/webhook",
+  // The scheduler's tick: a hint too, throttled per connection in the
+  // database, and bearer-checked once PLAID_TICK_SECRET is set.
+  "/api/plaid/tick",
 ];
 
 export function middleware(req: NextRequest) {

@@ -166,12 +166,20 @@ while banks are still connected with them.
 
 - **Purchase → pending at the bank:** at once. A card alert email arrives
   within minutes, so it's still the fastest notice.
-- **Bank → Plaid:** Plaid checks each bank 1–4 times a day, depending on
-  the bank. **Sync now** also asks Plaid to check right away
-  (`/transactions/refresh`, included in the Trial plan); what it finds
-  arrives a few minutes later.
-- **Plaid → Stash:** seconds. Plaid's webhook triggers a sync, and the Gmail
-  poller's check-in catches any connection quiet for 6 hours.
+- **Bank → Plaid:** this is the delay. On its own, Plaid checks each bank
+  1–4 times a day. Stash asks it to check **now** every 15 minutes, whenever
+  Stash is opened, and on **Sync now** (`/transactions/refresh`, free on the
+  Trial plan). What Plaid finds arrives a minute or two later.
+  - Some banks refuse these checks. **Capital One credit cards** do, so they
+    update only on Plaid's own schedule; keep Capital One's alert emails on
+    for those.
+  - *Settings → Bank connections* shows each bank's state, and *Sync status*
+    shows when Plaid last actually got data from each bank.
+  - The switch is **Check the bank every 15 minutes**, on each connection.
+    Turn it off only on a Plaid plan that bills each check.
+- **Plaid → Stash:** about a second. Plaid's webhook triggers a sync. The
+  15-minute schedule also syncs any connection quiet for 3 hours, and so
+  does the Gmail poller's check-in for one quiet 6 hours.
 - **Pending → posted:** 1–5 business days.
 
 So a charge no alert email covers reaches To categorize, and your phone,
@@ -274,6 +282,22 @@ working exactly as before: statements and logged entries.
   cancelled hold, something recorded twice, or a line the feed missed.
 - **Latest activity**: every email and bank line as it arrives, with what
   happened to it. In Shadow, it shows what *would* have happened.
+
+### The 15-minute schedule
+
+Vercel's free plan runs a scheduled job only once a day, so the schedule is
+a GitHub Actions workflow in this repository (`.github/workflows/plaid-tick.yml`,
+"Bank feed check"). It calls `https://stash-gold.vercel.app/api/plaid/tick`;
+a copy deployed elsewhere sets the repository **variable** `STASH_URL`.
+
+- It needs nothing else to run. The endpoint takes nothing from the request
+  and checks each connection at most once per 14 minutes, however often it's
+  called.
+- To accept only this job, put the same random value in the repository
+  **secret** `PLAID_TICK_SECRET` and in Vercel's `PLAID_TICK_SECRET`.
+- GitHub can start a scheduled run several minutes late. It pauses the
+  schedule after 60 days without a commit; re-enable it under
+  *Actions → Bank feed check*.
 
 ## Day to day
 

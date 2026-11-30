@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { notConfigured, UUID_RE } from "@/lib/plaid/api";
-import { PlaidApiError, refreshTransactions } from "@/lib/plaid/client";
 import { credentialsForItem } from "@/lib/plaid/credentials";
+import { requestRefresh, type CheckOutcome } from "@/lib/plaid/refresh";
 import { syncItem } from "@/lib/plaid/sync";
 import { decryptToken } from "@/lib/plaid/tokenCrypto";
 
@@ -28,23 +28,28 @@ export async function POST(_request: NextRequest, context: { params: { id: strin
   if (!UUID_RE.test(id)) return NextResponse.json({ error: "id is invalid" }, { status: 400 });
 
   let refreshed = false;
+  let check: CheckOutcome | null = null;
   const rows = (await sql`
     SELECT access_token_enc, uses_own_keys FROM plaid_items
      WHERE user_id = ${userId} AND id = ${id}::uuid AND removed_at IS NULL AND access_token_enc <> ''
   `) as Array<{ access_token_enc: string; uses_own_keys: boolean }>;
   if (rows[0]) {
-    try {
-      const creds = await credentialsForItem(sql, userId, rows[0].uses_own_keys === true);
-      if (creds) {
-        await refreshTransactions(creds, decryptToken(rows[0].access_token_enc));
-        refreshed = true;
+    // Not offered on every bank (Capital One credit cards) or plan; the sync
+    // below still runs. requestRefresh records which, for Sync status.
+    const creds = await credentialsForItem(sql, userId, rows[0].uses_own_keys === true);
+    if (creds) {
+      try {
+        check = await requestRefresh(sql, userId, id, creds, decryptToken(rows[0].access_token_enc));
+        refreshed = check === "asked";
+      } catch {
+        check = "failed"; // an unreadable token; the sync reports it
       }
-    } catch (err) {
-      // Not offered on every plan or bank; the sync below still runs.
-      console.error("plaid: refresh failed", err instanceof PlaidApiError ? err.errorCode : "unknown error");
     }
   }
 
   const result = await syncItem(sql, userId, id);
-  return NextResponse.json({ ...result, refreshed }, { status: result.status === "error" ? 502 : 200 });
+  return NextResponse.json(
+    { ...result, refreshed, refreshUnsupported: check === "unsupported" },
+    { status: result.status === "error" ? 502 : 200 },
+  );
 }

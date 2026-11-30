@@ -88,6 +88,7 @@ export async function GET() {
         sql`
           SELECT i.id, i.institution_name, i.status, i.status_detail, i.mode, i.last_synced_at,
                  to_char(i.start_date, 'YYYY-MM-DD') AS start_date,
+                 i.auto_refresh, i.refresh_requested_at, i.refresh_unsupported_at, i.bank_updated_at,
                  (SELECT count(*)::int FROM email_events e
                    WHERE e.user_id = i.user_id AND e.feed_item_id = i.id AND e.status = 'received') AS waiting
             FROM plaid_items i
@@ -102,6 +103,10 @@ export async function GET() {
             mode: string;
             last_synced_at: string | null;
             start_date: string;
+            auto_refresh: boolean;
+            refresh_requested_at: string | null;
+            refresh_unsupported_at: string | null;
+            bank_updated_at: string | null;
             waiting: number;
           }>
         >,
@@ -199,6 +204,11 @@ export async function GET() {
           lastSyncedAt: c.last_synced_at,
           startDate: c.start_date,
           waiting: Number(c.waiting ?? 0),
+          // Checking the bank on a schedule (lib/plaid/refresh.ts).
+          autoRefresh: c.auto_refresh !== false,
+          refreshRequestedAt: c.refresh_requested_at,
+          refreshUnsupported: c.refresh_unsupported_at !== null,
+          bankUpdatedAt: c.bank_updated_at,
         })),
         unassigned: events.unassigned.plaid,
       },

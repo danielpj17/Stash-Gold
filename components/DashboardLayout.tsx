@@ -3,6 +3,7 @@
 import { Menu } from "lucide-react";
 import Sidebar from "./Sidebar";
 import BottomNav from "./BottomNav";
+import PlaidRefreshOnOpen from "./PlaidRefreshOnOpen";
 import { SidebarProvider, useSidebar } from "@/contexts/SidebarContext";
 function DashboardContent({ children }: { children: React.ReactNode }) {
   const { collapsed, toggleMobile } = useSidebar();
@@ -26,6 +27,8 @@ function DashboardContent({ children }: { children: React.ReactNode }) {
         <div className="flex-1 p-4 md:p-6 overflow-auto standalone:pb-24">{children}</div>
       </main>
       <BottomNav />
+      {/* Opening Stash asks Plaid to check the banks now. */}
+      <PlaidRefreshOnOpen />
     </div>
   );
 }

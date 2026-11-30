@@ -191,10 +191,37 @@ export async function getItemError(creds: PlaidCreds, accessToken: string): Prom
 }
 
 /**
+ * A connection's state at Plaid: its error, if any, and when Plaid last got
+ * transactions from the bank itself — each bank's real update rhythm.
+ */
+export async function getItemStatus(
+  creds: PlaidCreds,
+  accessToken: string,
+): Promise<{ errorCode: string | null; lastSuccessfulUpdate: string | null }> {
+  const res = await plaidPost<{
+    item: { error?: { error_code?: string } | null };
+    status?: { transactions?: { last_successful_update?: string | null } | null } | null;
+  }>(creds, "/item/get", { access_token: accessToken });
+  return {
+    errorCode: res.item?.error?.error_code ?? null,
+    lastSuccessfulUpdate: res.status?.transactions?.last_successful_update ?? null,
+  };
+}
+
+/** Error codes meaning "this bank (or plan) doesn't allow on-demand checks" — not a broken connection. */
+export const REFRESH_UNSUPPORTED_CODES = new Set([
+  "PRODUCTS_NOT_SUPPORTED", // Capital One credit cards
+  "PRODUCT_NOT_ENABLED",
+  "INVALID_PRODUCT",
+  "ADDITION_LIMIT_EXCEEDED",
+]);
+
+/**
  * Ask Plaid to check the bank NOW instead of on its schedule (1–4 times a
  * day). Asynchronous: new lines arrive through the SYNC_UPDATES_AVAILABLE
- * webhook when Plaid has them. Included in the Trial plan; billed per call on
- * paid plans — which is why only "Sync now" uses it.
+ * webhook when Plaid has them. Free on the Trial plan; billed per call on
+ * paid plans, so each connection has an off switch (`auto_refresh`). Plaid
+ * allows 2 a minute per connection. lib/plaid/refresh.ts paces it.
  */
 export async function refreshTransactions(creds: PlaidCreds, accessToken: string): Promise<void> {
   await plaidPost(creds, "/transactions/refresh", { access_token: accessToken });

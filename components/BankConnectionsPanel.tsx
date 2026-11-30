@@ -31,6 +31,13 @@ type FeedItem = {
   connectedByName: string | null;
   connectorInScope: boolean;
   usesOwnKeys: boolean;
+  /** Stash asks Plaid to check this bank every 15 minutes and on app open. */
+  autoRefresh: boolean;
+  refreshRequestedAt: string | null;
+  /** The bank refuses on-demand checks (Capital One credit cards). */
+  refreshUnsupported: boolean;
+  /** When Plaid last got data from the bank itself. */
+  bankUpdatedAt: string | null;
   counts: Record<string, number>;
   accounts: FeedAccount[];
 };
@@ -217,7 +224,15 @@ export default function BankConnectionsPanel() {
       const now =
         (r.stored ? `${r.stored} new line${r.stored === 1 ? "" : "s"} from ${item.institutionName}.` : `Nothing new from ${item.institutionName} yet.`) +
         (r.cancelled ? ` ${r.cancelled} cancelled pending charge${r.cancelled === 1 ? "" : "s"} removed.` : "");
+      if (r.refreshUnsupported) {
+        return `${now} ${item.institutionName} doesn't let Plaid check it on demand, so Plaid checks it on its own schedule (a few times a day).`;
+      }
       return r.refreshed ? `${now} Plaid is also checking the bank now; anything it finds arrives in a few minutes.` : now;
+    });
+
+  const setAutoRefresh = (item: FeedItem, on: boolean) =>
+    run(`auto:${item.id}`, async () => {
+      await post(`/api/plaid/items/${item.id}`, { autoRefresh: on }, "PATCH");
     });
 
   const remove = (item: FeedItem) => {
@@ -400,6 +415,28 @@ export default function BankConnectionsPanel() {
             {item.connectedByName ? ` · connected by ${item.connectedByName}` : ""}
           </p>
           <p className="text-xs text-gray-500">{countLine(item.counts)}</p>
+
+          {/* Checking the bank on a schedule (lib/plaid/refresh.ts). */}
+          <div className="space-y-1">
+            <label className="flex items-center gap-2 text-sm text-gray-200">
+              <input
+                type="checkbox"
+                checked={item.autoRefresh}
+                disabled={busy !== null}
+                onChange={(e) => void setAutoRefresh(item, e.target.checked)}
+                className="accent-[#50C878]"
+              />
+              Check the bank every 15 minutes
+            </label>
+            <p className="text-xs text-gray-500 pl-6">
+              {item.refreshUnsupported
+                ? `${item.institutionName} doesn't let Plaid check it on demand, so Plaid checks it on its own schedule (a few times a day).`
+                : item.autoRefresh
+                  ? `Plaid is asked to check now and then, and whenever Stash is opened${item.refreshRequestedAt ? ` · last asked ${ago(item.refreshRequestedAt)}` : ""}.`
+                  : "Off: Plaid checks on its own schedule (a few times a day). Turn this off only if your Plaid plan bills each check."}
+              {item.bankUpdatedAt ? ` Plaid last got data from the bank ${ago(item.bankUpdatedAt)}.` : ""}
+            </p>
+          </div>
 
           <div className="space-y-2">
             {item.accounts.map((a) => {

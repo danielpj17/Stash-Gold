@@ -165,6 +165,11 @@ const EXPECTED_COLUMNS = [
   ["plaid_accounts", "balance_limit", "012-plaid-balances.sql"],
   ["plaid_accounts", "balance_currency", "012-plaid-balances.sql"],
   ["plaid_accounts", "balance_as_of", "012-plaid-balances.sql"],
+  ["plaid_items", "auto_refresh", "013-plaid-auto-refresh.sql"],
+  ["plaid_items", "refresh_requested_at", "013-plaid-auto-refresh.sql"],
+  ["plaid_items", "refresh_unsupported_at", "013-plaid-auto-refresh.sql"],
+  ["plaid_items", "refresh_detail", "013-plaid-auto-refresh.sql"],
+  ["plaid_items", "bank_updated_at", "013-plaid-auto-refresh.sql"],
 ];
 
 async function main() {

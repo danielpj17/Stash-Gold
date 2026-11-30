@@ -24,6 +24,7 @@ export async function GET() {
       accessSummary(sql, userId),
       sql`
         SELECT i.id, i.institution_name, i.mode, i.status, i.status_detail, i.uses_own_keys,
+               i.auto_refresh, i.refresh_requested_at, i.refresh_unsupported_at, i.refresh_detail, i.bank_updated_at,
                to_char(i.start_date, 'YYYY-MM-DD') AS start_date, i.last_synced_at, i.created_at,
                u.name AS connected_by_name,
                (u.id IS NOT NULL AND COALESCE(u.data_owner_id, u.id) = i.user_id) AS connector_in_scope
@@ -70,6 +71,11 @@ export async function GET() {
         connectedByName: i.connected_by_name ?? null,
         connectorInScope: i.connector_in_scope === true,
         usesOwnKeys: i.uses_own_keys === true,
+        // Checking the bank on a schedule (lib/plaid/refresh.ts).
+        autoRefresh: i.auto_refresh !== false,
+        refreshRequestedAt: i.refresh_requested_at ?? null,
+        refreshUnsupported: i.refresh_unsupported_at != null,
+        bankUpdatedAt: i.bank_updated_at ?? null,
         counts: Object.fromEntries(counts.filter((c) => c.feed_item_id === i.id).map((c) => [c.status, c.n])),
         accounts: accounts
           .filter((a) => a.plaid_item_id === i.id)

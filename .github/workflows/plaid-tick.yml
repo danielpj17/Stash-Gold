@@ -1,0 +1,34 @@
+# Every 15 minutes, ask Stash to have Plaid check each connected bank now
+# (lib/plaid/refresh.ts), and to sync any connection the webhook has left
+# alone. Stash has no cron of its own: Vercel's Hobby plan runs one only
+# once a day.
+#
+# GitHub may start a scheduled run several minutes late, and pauses the
+# schedule after 60 days with no commits to the repository (re-enable it
+# under Actions → "Bank feed check").
+#
+# Optional: set a repository secret PLAID_TICK_SECRET and the same value as
+# PLAID_TICK_SECRET in Vercel, and the endpoint accepts only this job. A
+# fork that deploys elsewhere sets the repository variable STASH_URL.
+name: Bank feed check
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Ask Stash to check each bank
+        env:
+          STASH_URL: ${{ vars.STASH_URL || 'https://stash-gold.vercel.app' }}
+          TICK_SECRET: ${{ secrets.PLAID_TICK_SECRET }}
+        run: |
+          args=()
+          if [ -n "$TICK_SECRET" ]; then args=(-H "Authorization: Bearer $TICK_SECRET"); fi
+          curl -fsS -X POST --max-time 300 "${args[@]}" "$STASH_URL/api/plaid/tick"

@@ -9,9 +9,12 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * PATCH `{ mode: "shadow" | "live" }` — one bank connection's switch.
- * Going live never backfills: lines that arrived in shadow stay shadow
- * (each remembers `mode_at_receipt`), exactly like email sync.
+ * PATCH `{ mode?: "shadow" | "live", autoRefresh?: boolean }` — one bank
+ * connection's switches. Going live never backfills: lines that arrived in
+ * shadow stay shadow (each remembers `mode_at_receipt`), exactly like email
+ * sync. `autoRefresh` is whether Stash asks Plaid to check this bank every 15
+ * minutes and on app open (lib/plaid/refresh.ts): off for a Plaid plan that
+ * bills each check.
  */
 export async function PATCH(request: NextRequest, context: { params: { id: string } }) {
   const ctx = await requireUser();
@@ -26,18 +29,27 @@ export async function PATCH(request: NextRequest, context: { params: { id: strin
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
-  const mode = body.mode;
-  if (mode !== "shadow" && mode !== "live") {
+  const mode = body.mode === undefined ? null : body.mode;
+  if (mode !== null && mode !== "shadow" && mode !== "live") {
     return NextResponse.json({ error: 'mode must be "shadow" or "live"' }, { status: 400 });
+  }
+  const autoRefresh = body.autoRefresh === undefined ? null : body.autoRefresh;
+  if (autoRefresh !== null && typeof autoRefresh !== "boolean") {
+    return NextResponse.json({ error: "autoRefresh must be true or false" }, { status: 400 });
+  }
+  if (mode === null && autoRefresh === null) {
+    return NextResponse.json({ error: "Nothing to change" }, { status: 400 });
   }
 
   const rows = (await sql`
-    UPDATE plaid_items SET mode = ${mode}
+    UPDATE plaid_items
+       SET mode = COALESCE(${mode}, mode),
+           auto_refresh = COALESCE(${autoRefresh}::boolean, auto_refresh)
      WHERE user_id = ${userId} AND id = ${id}::uuid AND removed_at IS NULL
-    RETURNING id
-  `) as Array<{ id: string }>;
+    RETURNING id, mode, auto_refresh
+  `) as Array<{ id: string; mode: string; auto_refresh: boolean }>;
   if (!rows[0]) return NextResponse.json({ error: "Connection not found" }, { status: 404 });
-  return NextResponse.json({ ok: true, mode });
+  return NextResponse.json({ ok: true, mode: rows[0].mode, autoRefresh: rows[0].auto_refresh });
 }
 
 /**

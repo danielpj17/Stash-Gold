@@ -56,6 +56,10 @@ type Status = {
       lastSyncedAt: string | null;
       startDate: string;
       waiting: number;
+      autoRefresh: boolean;
+      refreshRequestedAt: string | null;
+      refreshUnsupported: boolean;
+      bankUpdatedAt: string | null;
     }>;
   };
   accounts: AccountStatus[];
@@ -251,6 +255,15 @@ export default function SyncStatusPage() {
                           {c.waiting > 0 && (
                             <span className="text-amber-300/90"> · {plural(c.waiting, "line")} waiting for an account pick</span>
                           )}
+                        </span>
+                        {/* How fresh this bank can be: whether Plaid may check it on demand. */}
+                        <span className="block text-xs text-gray-500">
+                          {c.refreshUnsupported
+                            ? "The bank doesn't allow on-demand checks: Plaid's own schedule only (a few times a day)."
+                            : c.autoRefresh
+                              ? `Checked every 15 min${c.refreshRequestedAt ? ` · last ${fmtWhen(c.refreshRequestedAt)}` : ""}`
+                              : "Scheduled checks off"}
+                          {c.bankUpdatedAt ? ` · Plaid last got data from the bank ${fmtWhen(c.bankUpdatedAt)}` : ""}
                         </span>
                       </li>
                     ))}
