@@ -345,7 +345,10 @@ type EmailCandidate = {
  * the alert"). Both write routes call this; `insertTransaction` stays a plain
  * insert.
  *
- * Runs only when this scope's email sync is LIVE. Kinds must match: an expense
+ * Runs only when something is writing alert rows for this scope: email sync
+ * LIVE, or a LIVE bank connection (its rows are `source = 'email'` too, so
+ * with email sync off a hand-logged purchase still answers the bank feed's
+ * row instead of doubling it). Kinds must match: an expense
  * pairs with an expense and income with income (so a hand-logged paycheck
  * isn't doubled by its deposit alert), and transfers with transfers (D4).
  *
@@ -357,6 +360,25 @@ type EmailCandidate = {
  *   - already confirmed → save the manual row too, flagged as a possible
  *     duplicate for To categorize.
  */
+/** Email sync live, or any live bank connection. Each check fails closed on its own. */
+async function alertRowsLive(sql: Sql, userId: string): Promise<boolean> {
+  try {
+    if (await isEmailSyncLive(sql, userId)) return true;
+  } catch {
+    // email sync not set up (migration 004 not applied)
+  }
+  try {
+    const rows = (await sql`
+      SELECT 1 FROM plaid_items
+       WHERE user_id = ${userId} AND mode = 'live' AND removed_at IS NULL
+       LIMIT 1
+    `) as unknown[];
+    return rows.length > 0;
+  } catch {
+    return false; // no bank feed (migration 011 not applied): behave exactly as before
+  }
+}
+
 export async function insertOrLinkTransaction(
   sql: Sql,
   userId: string,
@@ -371,13 +393,7 @@ export async function insertOrLinkTransaction(
   });
   if (opts.keepSeparate) return plain();
 
-  let live = false;
-  try {
-    live = await isEmailSyncLive(sql, userId);
-  } catch {
-    live = false; // email sync not set up (migration 004 not applied): behave exactly as before
-  }
-  if (!live) return plain();
+  if (!(await alertRowsLive(sql, userId))) return plain();
 
   const [rows, defaultAccountId, timeZone] = await Promise.all([
     sql`

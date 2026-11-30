@@ -327,6 +327,19 @@ async function main() {
     }
   }
 
+  // Email sync's "Off" (015). Without it switching email sync off fails with
+  // a check violation.
+  if (tables.has("email_sync_settings")) {
+    const syncModeCheck = await sql`
+      SELECT pg_get_constraintdef(c.oid) AS def
+        FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+       WHERE t.relname = 'email_sync_settings' AND c.conname = 'email_sync_settings_mode_check'
+    `;
+    if (!syncModeCheck[0] || !String(syncModeCheck[0].def).includes("'off'")) {
+      problems.push(`email_sync_settings: mode check doesn't allow 'off' — run docs/migrations/015-email-sync-off.sql`);
+    }
+  }
+
   if (problems.length > 0) {
     console.error("Schema check FAILED:\n");
     for (const p of problems) console.error(`  - ${p}`);

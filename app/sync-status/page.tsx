@@ -37,7 +37,7 @@ type AccountStatus = {
 type Status = {
   windowDays: number;
   email: {
-    mode: "shadow" | "live";
+    mode: "shadow" | "live" | "off";
     lastHeartbeatAt: string | null;
     heartbeatStale: boolean;
     heartbeatError: string | null;
@@ -197,7 +197,11 @@ export default function SyncStatusPage() {
                   <Mail className="w-4 h-4 text-gray-400" /> Alert emails <Dot tone={emailTone} />
                 </h2>
                 <p className="text-sm text-gray-300">
-                  {email.mode === "live" ? "Live" : "Shadow (records nothing yet)"}
+                  {email.mode === "live"
+                    ? "Live"
+                    : email.mode === "off"
+                      ? "Off (new alert emails are ignored and won't appear here)"
+                      : "Shadow (records nothing yet)"}
                 </p>
                 <p className={`text-xs ${email.heartbeatStale ? "text-red-300" : "text-gray-400"}`}>
                   Gmail poller checked in {fmtWhen(email.lastHeartbeatAt)}

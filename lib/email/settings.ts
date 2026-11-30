@@ -1,12 +1,23 @@
 import type { Sql } from "@/lib/db";
 
 /**
+ * Shadow reads every alert and stores what it would have done; live records;
+ * off (migration 015) stores nothing at all — /api/ingest/email answers the
+ * poller 200 and drops the email, so turning it back on never backfills.
+ */
+export type EmailSyncMode = "shadow" | "live" | "off";
+
+export function isEmailSyncMode(value: unknown): value is EmailSyncMode {
+  return value === "shadow" || value === "live" || value === "off";
+}
+
+/**
  * Email sync settings for a data SCOPE (the household owner's id). A missing
  * row means every default — notably `shadow` mode, so nothing is ever written
  * from email until a person switches it on.
  */
 export type EmailSyncSettings = {
-  mode: "shadow" | "live";
+  mode: EmailSyncMode;
   answerTimeoutHours: number;
   internalCounterparties: string[];
   lastHeartbeatAt: string | null;
@@ -58,7 +69,7 @@ export async function getEmailSyncSettings(sql: Sql, userId: string): Promise<Em
   const row = rows[0];
   if (!row) return { ...DEFAULT_EMAIL_SYNC_SETTINGS };
   return {
-    mode: row.mode === "live" ? "live" : "shadow",
+    mode: row.mode === "live" || row.mode === "off" ? row.mode : "shadow",
     answerTimeoutHours: Number(row.answer_timeout_hours ?? 24),
     internalCounterparties: Array.isArray(row.internal_counterparties) ? row.internal_counterparties : [],
     lastHeartbeatAt: iso(row.last_heartbeat_at),
@@ -72,7 +83,8 @@ export async function getEmailSyncSettings(sql: Sql, userId: string): Promise<Em
 
 /**
  * Is email sync writing real rows for this scope? The manual-entry dedupe in
- * `insertOrLinkTransaction` only runs when it is.
+ * `insertOrLinkTransaction` runs when it is — or when a bank connection is
+ * (its rows are alert rows too).
  */
 export async function isEmailSyncLive(sql: Sql, userId: string): Promise<boolean> {
   const rows = (await sql`

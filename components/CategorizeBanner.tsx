@@ -13,7 +13,7 @@ type Summary = {
   unreadable: number;
   pollerStale: boolean;
   pollerFailureAt: string | null;
-  mode: "shadow" | "live";
+  mode: "shadow" | "live" | "off";
 };
 
 /**

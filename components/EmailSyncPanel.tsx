@@ -5,9 +5,21 @@ import Link from "next/link";
 import { AlertTriangle, Ban, Check, Copy, KeyRound, Loader2, Plus } from "lucide-react";
 import { fmtWhen, statusLabel } from "@/lib/emailSyncLabels";
 
+type Mode = "shadow" | "live" | "off";
+
+const MODE_LABEL: Record<Mode, string> = { shadow: "Shadow", live: "Live", off: "Off" };
+
+const MODE_HELP: Record<Mode, string> = {
+  shadow: "Shadow: alerts are read and checked, but nothing is added. Compare the shadow report with what you log by hand.",
+  live: "Live: alerts create transactions, and purchases you also log by hand are matched instead of doubled.",
+  off:
+    "Off: alert emails are ignored and not kept, and ones that arrive while off are never added later. " +
+    "Bank connections aren't affected. Leave the poller running: its check-ins still do upkeep.",
+};
+
 type Status = {
   settings: {
-    mode: "shadow" | "live";
+    mode: Mode;
     answerTimeoutHours: number;
     internalCounterparties: string[];
     lastHeartbeatAt: string | null;
@@ -136,13 +148,24 @@ export default function EmailSyncPanel() {
   );
 
   const switchMode = useCallback(
-    async (mode: "shadow" | "live") => {
+    async (mode: Mode, from: Mode) => {
+      const missed = from === "off" ? "while it was off" : "during shadow";
       if (
         mode === "live" &&
         !window.confirm(
           "Switch email sync to LIVE?\n\nCard alerts will start creating real transactions. Check the shadow report " +
-            "first: a week of it matching what you logged by hand is the go-ahead.\n\nEmails that arrived during shadow " +
+            `first: a week of it matching what you logged by hand is the go-ahead.\n\nEmails that arrived ${missed} ` +
             "are never added — you logged those by hand.",
+        )
+      ) {
+        return;
+      }
+      if (
+        mode === "off" &&
+        !window.confirm(
+          "Turn email sync OFF?\n\nAlert emails will be ignored and not kept: nothing is added, checked or shown in " +
+            "the shadow report. Emails that arrive while it's off are never added, even after you turn it back on.\n\n" +
+            "Transactions already added stay, and bank connections keep working.",
         )
       ) {
         return;
@@ -265,26 +288,22 @@ export default function EmailSyncPanel() {
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm text-gray-200">Mode</span>
             <div className="flex rounded-lg border border-charcoal-dark overflow-hidden text-xs">
-              {(["shadow", "live"] as const).map((m) => (
+              {(["shadow", "live", "off"] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
                   disabled={busy || s.mode === m}
-                  onClick={() => void switchMode(m)}
+                  onClick={() => void switchMode(m, s.mode)}
                   className={`px-3 py-1.5 transition ${
                     s.mode === m ? "bg-[#50C878]/20 text-[#50C878]" : "text-gray-300 hover:bg-[#2f2f2f]"
                   }`}
                 >
-                  {m === "shadow" ? "Shadow" : "Live"}
+                  {MODE_LABEL[m]}
                 </button>
               ))}
             </div>
           </div>
-          <p className="text-xs text-gray-500">
-            {s.mode === "shadow"
-              ? "Shadow: alerts are read and checked, but nothing is added. Compare the shadow report with what you log by hand."
-              : "Live: alerts create transactions, and purchases you also log by hand are matched instead of doubled."}
-          </p>
+          <p className="text-xs text-gray-500">{MODE_HELP[s.mode]}</p>
         </div>
       )}
 

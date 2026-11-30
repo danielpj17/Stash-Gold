@@ -123,6 +123,11 @@ export default function EmailSyncGuidePage() {
             </li>
           </ul>
           <Note>Emails that arrived during Shadow are never added later — you logged those by hand.</Note>
+          <p>
+            <B>Mode → Off</B> pauses email sync entirely, for example to try Stash on bank connections alone. Alert
+            emails are ignored and not kept, and ones that arrive while it&apos;s off are never added later. Leave the
+            Apps Script running; switch back to Shadow or Live any time.
+          </p>
         </Section>
 
         <Section id="notifications" title="6. Notifications (optional, per person)">

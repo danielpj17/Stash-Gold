@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { EMAIL_SYNC_CONFIG } from "@/lib/email/config";
 import { parserOptions } from "@/lib/email/registry";
-import { getEmailSyncSettings, normalizeCounterparty } from "@/lib/email/settings";
+import { getEmailSyncSettings, isEmailSyncMode, normalizeCounterparty } from "@/lib/email/settings";
 import { pushConfigured } from "@/lib/push";
 
 export const runtime = "nodejs";
@@ -64,6 +64,8 @@ export async function GET() {
  *
  * Switching to live never backfills: every event remembers the mode it
  * arrived under, so mail that came in during shadow stays shadow forever.
+ * Mail that came in while `off` was never stored, so there is nothing to
+ * backfill from either.
  */
 export async function PATCH(request: NextRequest) {
   const ctx = await requireUser();
@@ -78,7 +80,7 @@ export async function PATCH(request: NextRequest) {
   }
 
   const current = await getEmailSyncSettings(sql, userId);
-  const mode = body.mode === "live" || body.mode === "shadow" ? body.mode : current.mode;
+  const mode = isEmailSyncMode(body.mode) ? body.mode : current.mode;
 
   let timeout = current.answerTimeoutHours;
   if (body.answerTimeoutHours !== undefined) {
@@ -115,9 +117,13 @@ export async function PATCH(request: NextRequest) {
     `;
     return NextResponse.json({ settings: await getEmailSyncSettings(sql, userId) });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to save settings" },
-      { status: 502 },
-    );
+    const message = err instanceof Error ? err.message : "";
+    if (mode === "off" && message.includes("email_sync_settings_mode_check")) {
+      return NextResponse.json(
+        { error: "Turning email sync off needs a database update first: docs/migrations/015-email-sync-off.sql." },
+        { status: 409 },
+      );
+    }
+    return NextResponse.json({ error: message || "Failed to save settings" }, { status: 502 });
   }
 }

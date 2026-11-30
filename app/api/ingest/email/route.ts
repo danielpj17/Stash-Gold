@@ -22,7 +22,8 @@ export const dynamic = "force-dynamic";
  *
  * So a 5xx is reserved for errors a retry can fix (the database). A parser bug
  * becomes `unparsed` with a 200, because retrying it would fail identically
- * every minute for a week.
+ * every minute for a week. With email sync OFF every email gets a 200 and is
+ * not stored.
  *
  * NEVER log the request body: it would put bank email into the Vercel logs.
  */
@@ -63,6 +64,15 @@ export async function POST(request: NextRequest) {
   if ("error" in payload) return NextResponse.json({ error: payload.error }, { status: 400 });
 
   try {
+    const settings = await getEmailSyncSettings(sql, userId);
+
+    // Email sync is OFF: answer 2xx so the poller labels the message and moves
+    // on, but store nothing — no body, no event, no plan. The email stays in
+    // Gmail; turning sync back on never backfills it (as with shadow).
+    if (settings.mode === "off") {
+      return NextResponse.json({ eventId: null, status: "off", reason: "email_sync_off", transactionId: null, duplicate: false });
+    }
+
     const recent = (await sql`
       SELECT count(*)::int AS n FROM email_events
        WHERE user_id = ${userId} AND created_at > now() - interval '1 minute'
@@ -70,8 +80,6 @@ export async function POST(request: NextRequest) {
     if (Number(recent[0]?.n ?? 0) >= EMAIL_SYNC_CONFIG.maxEventsPerMinute) {
       return NextResponse.json({ error: "Too many emails in the last minute" }, { status: 429 });
     }
-
-    const settings = await getEmailSyncSettings(sql, userId);
 
     // 2. Store first, then process. A repeat is a no-op only once the event
     //    is TERMINAL; one still in `received` (a request that died half-way)

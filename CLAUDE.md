@@ -299,6 +299,11 @@ and rationale: `docs/email-sync-plan.md`. Setup: `docs/email-sync-setup.md`.
 - **Shadow mode** (`email_sync_settings.mode`, default) runs `decide` and stores
   the plan without writing. Each event remembers `mode_at_receipt`, so
   switching to live never backfills mail that arrived during shadow.
+  **Off** (migration 015) is the one exception to store-then-process: ingest
+  answers the poller 200 and stores nothing, so the message is labelled and
+  never returns. Only the setting has it — `mode_at_receipt` stays
+  shadow/live. The heartbeat (retention, unattended settle, Plaid triggers)
+  runs as before, and the bank feed is unaffected: its mode is per connection.
 - **DKIM gate** (`lib/email/dkim.ts`): only Gmail's own Authentication-Results
   verdict counts, and it must be a pass for the parser's domain.
 - **Account routing** is `financial_accounts.alert_source` + `alert_last4` (or
@@ -365,7 +370,8 @@ and rationale: `docs/email-sync-plan.md`. Setup: `docs/email-sync-setup.md`.
   `ignored` (`dismissed_by_person`); nothing is deleted. Google's own mail to
   the Stash inbox (`@*.google.com`) is on the ignore list.
 - **Manual entries** go through `insertOrLinkTransaction` (`lib/transactions.ts`)
-  in both write routes: when email sync is live, a hand-logged purchase answers
+  in both write routes: when email sync is live or any bank connection is (its
+  rows are alert rows too), a hand-logged purchase answers
   a waiting alert row instead of doubling it — amount included, so a tipped
   total replaces the alert's pre-tip amount (Keep both restores it). Reconcile's Quick Add sends
   `source: "csv"` and is always a plain insert.

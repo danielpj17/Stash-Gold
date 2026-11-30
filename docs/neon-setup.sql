@@ -576,7 +576,8 @@ CREATE INDEX idx_activity_log_csv
 -- One row per data SCOPE (the owner's id). A missing row = all defaults.
 CREATE TABLE email_sync_settings (
   user_id                 UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-  mode                    TEXT NOT NULL DEFAULT 'shadow' CHECK (mode IN ('shadow', 'live')),
+  -- 'off' (015): the poller's emails are answered 200 and never stored.
+  mode                    TEXT NOT NULL DEFAULT 'shadow' CHECK (mode IN ('shadow', 'live', 'off')),
   answer_timeout_hours    INTEGER NOT NULL DEFAULT 24 CHECK (answer_timeout_hours BETWEEN 1 AND 168),
   internal_counterparties TEXT[] NOT NULL DEFAULT '{}',   -- Venmo names that mean "us"; lowercased
   last_heartbeat_at       TIMESTAMPTZ,
