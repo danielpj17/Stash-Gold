@@ -10,6 +10,7 @@ import {
   type PlaidCreds,
 } from "@/lib/plaid/client";
 import { credentialsForItem } from "@/lib/plaid/credentials";
+import { refreshHoldings } from "@/lib/plaid/holdings";
 import { syncItem } from "@/lib/plaid/sync";
 import { decryptToken } from "@/lib/plaid/tokenCrypto";
 
@@ -177,6 +178,8 @@ export async function refreshDue(
       }
       await refreshBalances(sql, userId, creds, token);
       await recordBankUpdate(sql, userId, id, creds, token);
+      // A brokerage's holdings, hourly at most (its own throttle).
+      await refreshHoldings(sql, userId, id, { creds });
     } catch (err) {
       console.error("plaid: scheduled check failed", errorMessage(err));
     }

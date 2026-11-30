@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { notConfigured, UUID_RE } from "@/lib/plaid/api";
 import { credentialsForItem } from "@/lib/plaid/credentials";
+import { refreshHoldings } from "@/lib/plaid/holdings";
 import { requestRefresh, type CheckOutcome } from "@/lib/plaid/refresh";
 import { syncItem } from "@/lib/plaid/sync";
 import { decryptToken } from "@/lib/plaid/tokenCrypto";
@@ -47,9 +48,14 @@ export async function POST(_request: NextRequest, context: { params: { id: strin
     }
   }
 
+  // A brokerage's holdings, now rather than on the hourly throttle — before
+  // the sync, whose own (throttled) holdings call then has nothing to do.
+  // "skipped" for a connection with no investment account.
+  const holdings = await refreshHoldings(sql, userId, id, { force: true });
+
   const result = await syncItem(sql, userId, id);
   return NextResponse.json(
-    { ...result, refreshed, refreshUnsupported: check === "unsupported" },
+    { ...result, refreshed, refreshUnsupported: check === "unsupported", holdings },
     { status: result.status === "error" ? 502 : 200 },
   );
 }

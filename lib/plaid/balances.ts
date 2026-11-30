@@ -41,6 +41,9 @@ export function toStashSign(type: string | null, current: number): number {
 
 export type StoredBalanceRow = {
   financial_account_id: string | null;
+  /** The connection (plaid_items.id) and Plaid account the figure is for. */
+  plaid_item_id?: string | null;
+  account_id?: string | null;
   type: string | null;
   balance_current: string | number | null;
   balance_available: string | number | null;
@@ -58,30 +61,63 @@ function num(v: string | number | null): number | null {
 }
 
 /**
- * PURE. Stored rows → one balance per Stash account. The same card through
- * two logins feeds one account twice; the fresher figure wins. Non-USD
- * balances are left out (Stash has no currency conversion).
+ * PURE. Stored rows → one balance per Stash account. Several Plaid accounts
+ * can feed one Stash account, for two different reasons:
+ *
+ *   - ONE connection, several accounts — a brokerage's Roth IRA, HSA and
+ *     brokerage account all picked for one "Fidelity" account. They are
+ *     different money, so they are ADDED, and the total is only as fresh as
+ *     its oldest part.
+ *   - TWO connections, one account — the same card through two logins. The
+ *     same money twice, so the fresher connection's figure wins.
+ *
+ * A row without its connection id counts as a connection of its own (the
+ * fresher-wins rule). Non-USD balances are left out (Stash has no currency
+ * conversion).
  */
 export function pickBankBalances(rows: StoredBalanceRow[], now = Date.now()): Record<string, BankBalance> {
-  const out: Record<string, BankBalance> = {};
-  for (const r of rows) {
+  // Stash account → connection → that connection's rows.
+  const groups = new Map<string, Map<string, Array<{ row: StoredBalanceRow; current: number; asOf: string }>>>();
+  rows.forEach((r, index) => {
     const current = num(r.balance_current);
-    if (!r.financial_account_id || current === null || !r.balance_as_of) continue;
-    if (r.balance_currency && r.balance_currency !== "USD") continue;
+    if (!r.financial_account_id || current === null || !r.balance_as_of) return;
+    if (r.balance_currency && r.balance_currency !== "USD") return;
     const asOf = (r.balance_as_of instanceof Date ? r.balance_as_of : new Date(r.balance_as_of)).toISOString();
     const id = String(r.financial_account_id);
-    if (out[id] && out[id].asOf >= asOf) continue;
-    out[id] = {
-      balance: toStashSign(r.type, current),
-      current,
-      available: num(r.balance_available),
-      limit: num(r.balance_limit),
-      type: r.type,
-      asOf,
-      institution: r.institution_name,
-      mask: r.mask,
-      stale: now - Date.parse(asOf) > BANK_BALANCE_STALE_DAYS * 86_400_000,
-    };
+    const connection = r.plaid_item_id ? `item:${r.plaid_item_id}` : `row:${index}`;
+    const byConnection = groups.get(id) ?? new Map();
+    groups.set(id, byConnection);
+    const list = byConnection.get(connection) ?? [];
+    // The same Plaid account twice in one connection is one figure, not two.
+    if (r.account_id && list.some((e: { row: StoredBalanceRow }) => e.row.account_id === r.account_id)) return;
+    list.push({ row: r, current, asOf });
+    byConnection.set(connection, list);
+  });
+
+  const out: Record<string, BankBalance> = {};
+  for (const [id, byConnection] of groups) {
+    for (const parts of byConnection.values()) {
+      const asOf = parts.reduce((oldest, p) => (p.asOf < oldest ? p.asOf : oldest), parts[0].asOf);
+      if (out[id] && out[id].asOf >= asOf) continue;
+      const first = parts[0].row;
+      const oneType = parts.every((p) => p.row.type === first.type);
+      const sumOrNull = (pick: (r: StoredBalanceRow) => number | null) => {
+        const values = parts.map((p) => pick(p.row));
+        return values.every((v) => v !== null) ? Math.round(values.reduce((s, v) => s + (v as number), 0) * 100) / 100 : null;
+      };
+      const balance = Math.round(parts.reduce((s, p) => s + toStashSign(p.row.type, p.current), 0) * 100) / 100;
+      out[id] = {
+        balance,
+        current: oneType ? Math.round(parts.reduce((s, p) => s + p.current, 0) * 100) / 100 : balance,
+        available: sumOrNull((r) => num(r.balance_available)),
+        limit: sumOrNull((r) => num(r.balance_limit)),
+        type: oneType ? first.type : null,
+        asOf,
+        institution: first.institution_name,
+        mask: parts.length === 1 ? first.mask : null,
+        stale: now - Date.parse(asOf) > BANK_BALANCE_STALE_DAYS * 86_400_000,
+      };
+    }
   }
   return out;
 }
@@ -94,7 +130,8 @@ export function pickBankBalances(rows: StoredBalanceRow[], now = Date.now()): Re
 export async function loadBankBalances(sql: Sql, userId: string): Promise<Record<string, BankBalance>> {
   try {
     const rows = (await sql`
-      SELECT pa.financial_account_id, pa.type, pa.balance_current, pa.balance_available, pa.balance_limit,
+      SELECT pa.financial_account_id, pa.plaid_item_id, pa.account_id, pa.type,
+             pa.balance_current, pa.balance_available, pa.balance_limit,
              pa.balance_currency, pa.balance_as_of, i.institution_name, pa.mask
         FROM plaid_accounts pa
         JOIN plaid_items i ON i.user_id = pa.user_id AND i.id = pa.plaid_item_id

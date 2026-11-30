@@ -5,6 +5,7 @@ import DashboardLayout from "@/components/DashboardLayout";
 import MonthDropdown from "@/components/MonthDropdown";
 import DateField from "@/components/DateField";
 import NumberField from "@/components/NumberField";
+import InvestmentsSection, { type InvestmentsData } from "@/components/InvestmentsSection";
 import { backdropDismissProps, handleModalEnterKey, modalDragHandleProps } from "@/lib/modalBehavior";
 import { useMonth } from "@/contexts/MonthContext";
 import { useRefresh } from "@/contexts/RefreshContext";
@@ -214,10 +215,15 @@ export default function NetWorthPage() {
   const [goalTarget, setGoalTarget] = useState<number>(100000);
   const [accountAnchors, setAccountAnchors] = useState<AccountAnchor[]>([]);
   const [statementInputs, setStatementInputs] = useState<StatementBalanceInputs | null>(null);
+  // Brokerage accounts a bank connection feeds (/api/investments). Null until
+  // loaded, and stays null before migration 014 or on any failure: the
+  // section is then simply absent.
+  const [investments, setInvestments] = useState<InvestmentsData | null>(null);
 
   const summaryReqRef = useRef(0);
   const tableReqRef = useRef(0);
   const anchorsReqRef = useRef(0);
+  const investmentsReqRef = useRef(0);
 
   const filteredRows = useMemo(
     () => allRows.filter((row) => rowMatchesMonth(row, selectedMonth)),
@@ -305,12 +311,16 @@ export default function NetWorthPage() {
     return totals.length ? sum / totals.length : 0;
   }, [allRows, trendData]);
 
+  // Investment accounts no Stash account counts: added to total net worth
+  // once (a linked one is already inside the account balances).
+  const unlinkedInvestments = investments?.totals.unlinkedValue ?? 0;
+
   const loadSummary = useCallback(async () => {
     const reqId = ++summaryReqRef.current;
     setSummaryLoading(true);
     setSummaryError(null);
     try {
-      const data = await getNetWorthSummary(selectedMonth, allAccountBalancesTotal);
+      const data = await getNetWorthSummary(selectedMonth, allAccountBalancesTotal, unlinkedInvestments);
       if (reqId !== summaryReqRef.current) return;
       setSummary(data);
     } catch (err) {
@@ -320,7 +330,25 @@ export default function NetWorthPage() {
       if (reqId !== summaryReqRef.current) return;
       setSummaryLoading(false);
     }
-  }, [selectedMonth, allAccountBalancesTotal]);
+  }, [selectedMonth, allAccountBalancesTotal, unlinkedInvestments]);
+
+  const loadInvestments = useCallback(async () => {
+    const reqId = ++investmentsReqRef.current;
+    try {
+      const res = await fetch("/api/investments", { cache: "no-store" });
+      const data = res.ok ? await res.json() : null;
+      if (reqId !== investmentsReqRef.current) return;
+      setInvestments(data?.available ? (data as InvestmentsData) : null);
+    } catch (err) {
+      if (reqId !== investmentsReqRef.current) return;
+      console.error("Failed to load investments:", err);
+      setInvestments(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadInvestments();
+  }, [loadInvestments]);
 
   const loadManualTables = useCallback(async () => {
     const reqId = ++tableReqRef.current;
@@ -379,11 +407,11 @@ export default function NetWorthPage() {
     setTableError(null);
     triggerRefresh();
     try {
-      await Promise.all([loadSummary(), loadManualTables(), loadAccountAnchors()]);
+      await Promise.all([loadSummary(), loadManualTables(), loadAccountAnchors(), loadInvestments()]);
     } finally {
       setIsRefreshing(false);
     }
-  }, [triggerRefresh, loadSummary, loadManualTables, loadAccountAnchors]);
+  }, [triggerRefresh, loadSummary, loadManualTables, loadAccountAnchors, loadInvestments]);
 
   useEffect(() => {
     loadAccountAnchors();
@@ -555,6 +583,8 @@ export default function NetWorthPage() {
             </p>
           </div>
         </div>
+
+        {investments && <InvestmentsSection data={investments} labelFor={labelFor} />}
 
         <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
           <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between">

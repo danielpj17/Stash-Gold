@@ -19,7 +19,8 @@ npm run email:reparse -- --parser <id> [--apply]  # dry-run current parsers over
 ```
 
 `npm test` covers only the pure email-sync modules (`lib/email/**/*.test.ts`),
-the bank feed's mapping, decisions and balances (`lib/plaid/*.test.ts`), Sync
+the bank feed's mapping, decisions, balances and investment holdings
+(`lib/plaid/*.test.ts`), Sync
 status's tallies (`lib/syncStatus.test.ts`) and the dashboard's budget-load
 retry rule (`lib/budgetLoad.test.ts`);
 everything else is verified manually in the browser. `npm run lint` is present
@@ -511,7 +512,32 @@ rationale: `docs/plaid-setup.md`.
   card's or loan's is what's owed → negative). Older than
   `BANK_BALANCE_STALE_DAYS` (a connection needing sign-in) → Stash's own count
   again, said so in Reconcile. Every read and write degrades to "no bank
-  balance" if 012 isn't applied yet.
+  balance" if 012 isn't applied yet. Several Plaid accounts of ONE
+  connection picked for one Stash account are SUMMED (a brokerage's Roth IRA +
+  HSA → one "Fidelity"); the same account through two connections is the same
+  money twice, so the fresher wins (`pickBankBalances`).
+- **Investments** (`lib/plaid/holdings.ts`, PURE math in
+  `lib/plaid/investments.ts`, migration 014). A brokerage connects with the
+  ordinary bank button; its `type = 'investment'` accounts show on Net Worth
+  with holdings, gain vs cost basis and the day's change, via
+  `/api/investments`. **An investment account never feeds the budget**: the
+  sync skips its lines (dividends, trades, the brokerage's side of a
+  contribution), and it never waits for an account pick. Holdings come from
+  `/investments/holdings/get` (which adds the product to a transactions-only
+  connection) hourly at most, through an atomic per-connection throttle
+  (`investments_requested_at`, by last state: `HOLDINGS_RETRY_MINUTES`), from
+  every sync and scheduled check, the `HOLDINGS` webhook and Sync now. Its
+  failures are its own state (`investments_status`), never the connection's
+  `status`; `consent_required` offers **Allow holdings** (update mode with
+  `additional_consented_products`). The day's change is market movement only:
+  shares × (price − the security's previous stored price,
+  `plaid_security_prices`), unknown (null) until a second price date exists,
+  never guessed. Net Worth counts each dollar once: an account picked for a
+  Stash account is in Account Balances (liquid, as before); an unpicked one
+  joins Total net worth only (`unlinkedValue`). Reconcile and Sync status
+  don't compare an investment balance with Stash's own count (the gap is
+  market movement). `plaid_investment_values` keeps each account's daily
+  value from now on, since Plaid has no history to backfill.
 - **Sync status** (`/sync-status`, linked from Settings and from a
   Reconcile balance gap): per account, alerts vs bank-feed lines over 30 days
   and who reported each transaction — both, email only, bank feed only (what
@@ -724,6 +750,8 @@ statement row moves a balance (see "Balances").
 | `services/accountBalancesService.ts` | Balances: the bank's (via Plaid), else anchors + statements (or logged entries where there are none) |
 | `lib/plaid/balances.ts` | Bank balances: stored per sync, signed for Stash, stale after 3 days |
 | `lib/plaid/refresh.ts`, `.github/workflows/plaid-tick.yml` | Checking each bank every 15 min and on app open; the per-connection throttle |
+| `lib/plaid/holdings.ts`, `lib/plaid/investments.ts` | Brokerage holdings: fetch/store/load; PURE day's change, gain and labels |
+| `components/InvestmentsSection.tsx`, `app/api/investments/route.ts` | Net Worth → Investments |
 | `app/sync-status/page.tsx`, `lib/syncStatus.ts` | Sync status: email vs bank feed, per account |
 | `lib/statementBalances.ts` | Server-side statement summaries for balances; shared duplicate rule with `/dedupe` |
 | `docs/neon-setup.sql` | The schema. Single source of truth |

@@ -13,7 +13,10 @@ export const dynamic = "force-dynamic";
  * the browser. The bank password goes to Plaid and the bank — never to Stash.
  *
  * Body: `{}` to connect a new bank, or `{ itemId }` (a plaid_items.id in this
- * scope) to sign in again to one that needs it ("update mode").
+ * scope) to sign in again to one that needs it ("update mode"). `{ itemId,
+ * investments: true }` is update mode that also asks the person to share
+ * holdings — for a brokerage connected for transactions whose holdings Plaid
+ * refused for lack of consent (lib/plaid/holdings.ts).
  *
  * Plaid's end-user id is the PERSON (`actorId`): an opaque UUID, no personal data.
  *
@@ -58,6 +61,7 @@ export async function POST(request: NextRequest) {
       webhook: webhookUrl(request),
       redirectUri: redirectUri(),
       accessToken,
+      additionalConsentedProducts: accessToken && body.investments === true ? ["investments"] : undefined,
     });
     return NextResponse.json({ linkToken });
   } catch (err) {

@@ -5196,7 +5196,9 @@ export default function ReconcilePage() {
                   Set balance
                 </button>
               )}
-              {fromBank && Number.isFinite(ownCount) && (
+              {/* A brokerage's figure moves with the market: a gap with Stash's
+                  count is gains, not something missing. */}
+              {fromBank && Number.isFinite(ownCount) && bank.type !== "investment" && (
                 <p className="basis-full text-xs text-gray-500">
                   Stash&apos;s own count: {ownCount < 0 ? `(${fmtMoney(Math.abs(ownCount))})` : fmtMoney(ownCount)}
                   {Math.abs(gap) >= 0.01 ? (

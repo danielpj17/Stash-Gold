@@ -11,6 +11,8 @@
  * error's message can quote it. Errors carry Plaid's code and request id only.
  */
 
+import type { PlaidHoldingsResponse } from "@/lib/plaid/investments";
+
 const BASE_URLS: Record<PlaidEnv, string> = {
   production: "https://production.plaid.com",
   sandbox: "https://sandbox.plaid.com",
@@ -105,6 +107,12 @@ export async function createLinkToken(
     redirectUri: string | null;
     /** Set for update mode (re-sign-in to an existing connection). */
     accessToken?: string;
+    /**
+     * Update mode only: products the person is asked to share on top of what
+     * the connection already shares — `["investments"]` when a brokerage
+     * connected for transactions hasn't shared its holdings.
+     */
+    additionalConsentedProducts?: string[];
   },
 ): Promise<string> {
   const body: Record<string, unknown> = {
@@ -117,6 +125,7 @@ export async function createLinkToken(
   if (input.redirectUri) body.redirect_uri = input.redirectUri;
   if (input.accessToken) {
     body.access_token = input.accessToken;
+    if (input.additionalConsentedProducts?.length) body.additional_consented_products = input.additionalConsentedProducts;
   } else {
     body.products = ["transactions"];
     // Only lines posted from the connection day on are recorded, so a short
@@ -225,6 +234,17 @@ export const REFRESH_UNSUPPORTED_CODES = new Set([
  */
 export async function refreshTransactions(creds: PlaidCreds, accessToken: string): Promise<void> {
   await plaidPost(creds, "/transactions/refresh", { access_token: accessToken });
+}
+
+/**
+ * What a connection's investment accounts hold (/investments/holdings/get).
+ * Plaid's figures as of its last update from the brokerage — at least once
+ * each market day, mostly overnight. Calling it on a connection made for
+ * transactions adds Investments to it, if the person's consent covers that
+ * (else ADDITIONAL_CONSENT_REQUIRED: see lib/plaid/investments.ts).
+ */
+export async function getInvestmentHoldings(creds: PlaidCreds, accessToken: string): Promise<PlaidHoldingsResponse> {
+  return plaidPost<PlaidHoldingsResponse>(creds, "/investments/holdings/get", { access_token: accessToken });
 }
 
 export async function removeItem(creds: PlaidCreds, accessToken: string): Promise<void> {

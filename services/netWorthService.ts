@@ -69,10 +69,17 @@ function sumValues(items: Array<{ value: number }>): number {
  * (see `computeAccountBalances`) and stands in for liquid assets. It is passed
  * in rather than fetched here because the caller already derives it from the
  * cached transaction/transfer data.
+ *
+ * `investmentsTotal` is the value of investment accounts a bank connection
+ * feeds that NO Stash account counts (`/api/investments` `unlinkedValue`).
+ * One that feeds a Stash account is already inside `accountBalancesTotal`, so
+ * each dollar is counted once. It joins total net worth, not liquid: a
+ * retirement account isn't cash on hand.
  */
 export async function getNetWorthSummary(
   month?: string,
-  accountBalancesTotal = 0
+  accountBalancesTotal = 0,
+  investmentsTotal = 0
 ): Promise<NetWorthSummary> {
   const [manualAssets, manualLiabilities, expenses, transfers] = await Promise.all([
     fetchJson<ManualAsset[]>(ASSETS_API),
@@ -114,7 +121,7 @@ export async function getNetWorthSummary(
   const saving = earning - (spending + investing);
 
   return {
-    totalNetWorth: liquidAssetsTotal + fixedAssetsTotal - liabilitiesTotal,
+    totalNetWorth: liquidAssetsTotal + asFiniteNumber(investmentsTotal) + fixedAssetsTotal - liabilitiesTotal,
     liquidNetWorth: liquidAssetsTotal - liabilitiesTotal,
     earning,
     spending,

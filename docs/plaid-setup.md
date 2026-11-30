@@ -268,6 +268,50 @@ back to Stash's own count until you reconnect, and Reconcile says so.
 Accounts with no bank connection (cash, an account Plaid doesn't cover) keep
 working exactly as before: statements and logged entries.
 
+When several accounts from **one** bank login feed the same Stash account,
+their balances are added together. A single "Fidelity" account in Stash can
+take a Roth IRA, an HSA and a brokerage account this way. The same account
+seen through **two** logins is the same money twice, so only the fresher
+figure counts.
+
+## Investments (brokerages)
+
+A brokerage such as Fidelity connects with the same **Connect a bank**
+button. Plaid offers it if it supports transactions there; nothing needs
+requesting in the Plaid Dashboard first. Its accounts (IRA, Roth IRA, HSA,
+brokerage, …) show on **Net worth → Investments**:
+
+- each account's value (the brokerage's own figure, like any bank balance);
+- its holdings: ticker, shares, price, value, and gain against cost basis
+  where the brokerage reports one;
+- **the day's change**: per holding, shares × (today's price − the previous
+  price Stash stored for that security). It's market movement only, so money
+  paid in or taken out isn't counted as a gain. Plaid updates holdings at
+  least once each market day, mostly overnight, so the first day shows no
+  change: there's no previous price yet. It isn't live; live prices would
+  need a separate market-data service.
+
+Holdings are fetched hourly at most (lib/plaid/holdings.ts), on Plaid's
+`HOLDINGS` webhook and on **Sync now**. A connection made for transactions
+gains Plaid's Investments product the first time Stash asks. If Plaid
+answers that the person never agreed to share holdings,
+*Settings → Bank connections* shows **Allow holdings**, a one-time sign-in
+that asks for exactly that.
+
+**An investment account never touches the budget.** Its dividends, trades
+and contributions as the brokerage sees them are skipped by the sync. The
+checking side of a contribution still arrives like any other line. Pick a
+Stash account for it or not:
+
+- **Net Worth only** (the default): its value is added to Total net worth.
+  It isn't added to Liquid net worth, because a retirement account isn't cash
+  on hand.
+- **A Stash account** (say, one you log transfers into): that account's
+  balance becomes the brokerage's figure, summed over every account picked
+  for it, and Net worth counts it there, once. Reconcile and Sync status
+  don't compare it with Stash's own count, because the gap would just be
+  market movement.
+
 ## Sync status
 
 *Settings → Sync status* shows, for the last 30 days:

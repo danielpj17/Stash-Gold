@@ -750,6 +750,12 @@ CREATE TABLE plaid_items (
   refresh_unsupported_at TIMESTAMPTZ,       -- the bank refused on-demand checks; retried weekly
   refresh_detail         TEXT,              -- the error code it refused with
   bank_updated_at        TIMESTAMPTZ,       -- when Plaid last got data from the bank itself
+  -- Investment holdings (014, lib/plaid/holdings.ts). Status: NULL (never
+  -- tried) | ok | not_ready | consent_required | unavailable | login_required | error.
+  investments_status       TEXT,
+  investments_detail       TEXT,            -- the Plaid error code behind that status
+  investments_requested_at TIMESTAMPTZ,     -- the throttle: when Stash last asked
+  investments_synced_at    TIMESTAMPTZ,     -- when holdings were last stored
   PRIMARY KEY (user_id, id),
   UNIQUE (user_id, item_id)
 );
@@ -795,6 +801,59 @@ CREATE TABLE plaid_accounts (
   PRIMARY KEY (user_id, account_id)
 );
 CREATE INDEX idx_plaid_accounts_item ON plaid_accounts (user_id, plaid_item_id);
+
+-- Investment holdings (migration 014). A brokerage's accounts show their
+-- holdings on Net Worth; investment accounts never feed the budget.
+CREATE TABLE plaid_securities (
+  user_id           UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  security_id       TEXT NOT NULL,          -- Plaid's security_id
+  ticker            TEXT,
+  name              TEXT,
+  type              TEXT,                   -- equity, etf, mutual fund, cash, …
+  is_cash           BOOLEAN NOT NULL DEFAULT false,
+  close_price       NUMERIC(20,6),
+  close_price_as_of DATE,
+  currency          TEXT,
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, security_id)
+);
+
+-- What each account holds now; replaced on every fetch.
+CREATE TABLE plaid_holdings (
+  user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  account_id  TEXT NOT NULL,                -- plaid_accounts.account_id
+  security_id TEXT NOT NULL,
+  quantity    NUMERIC(24,8) NOT NULL,
+  price       NUMERIC(20,6),
+  price_date  DATE,
+  value       NUMERIC(14,2),
+  cost_basis  NUMERIC(14,2),
+  currency    TEXT,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, account_id, security_id)
+);
+
+-- One price per security per price date: what the day's change is measured against.
+CREATE TABLE plaid_security_prices (
+  user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  security_id TEXT NOT NULL,
+  price_date  DATE NOT NULL,
+  price       NUMERIC(20,6) NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, security_id, price_date)
+);
+
+-- Each investment account's value per day, collected from the connection day
+-- on (Plaid keeps no history of it to backfill).
+CREATE TABLE plaid_investment_values (
+  user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  account_id TEXT NOT NULL,
+  value_date DATE NOT NULL,
+  value      NUMERIC(14,2) NOT NULL,
+  cost_basis NUMERIC(14,2),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, account_id, value_date)
+);
 
 
 -- ---------------------------------------------------------------------

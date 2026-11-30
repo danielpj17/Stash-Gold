@@ -20,7 +20,7 @@ export async function GET() {
   if (!tokenKeyConfigured()) return NextResponse.json({ configured: false, items: [] });
 
   try {
-    const [access, items, accounts, counts] = await Promise.all([
+    const [access, items, accounts, counts, investments] = await Promise.all([
       accessSummary(sql, userId),
       sql`
         SELECT i.id, i.institution_name, i.mode, i.status, i.status_detail, i.uses_own_keys,
@@ -49,7 +49,16 @@ export async function GET() {
          WHERE user_id = ${userId} AND feed = 'plaid' AND created_at > now() - interval '30 days'
          GROUP BY feed_item_id, status
       ` as unknown as Promise<Array<{ feed_item_id: string; status: string; n: number }>>,
+      // Holdings (014), on their own so this page still loads before that
+      // migration runs: every connection then simply has no holdings state.
+      (
+        sql`
+          SELECT id, investments_status, investments_detail, investments_synced_at
+            FROM plaid_items WHERE user_id = ${userId} AND removed_at IS NULL
+        ` as unknown as Promise<Array<Record<string, unknown>>>
+      ).catch(() => [] as Array<Record<string, unknown>>),
     ]);
+    const holdingsById = new Map(investments.map((r) => [String(r.id), r]));
 
     return NextResponse.json({
       configured: true,
@@ -76,6 +85,10 @@ export async function GET() {
         refreshRequestedAt: i.refresh_requested_at ?? null,
         refreshUnsupported: i.refresh_unsupported_at != null,
         bankUpdatedAt: i.bank_updated_at ?? null,
+        // A brokerage's holdings (lib/plaid/holdings.ts): null = never fetched.
+        holdingsStatus: holdingsById.get(String(i.id))?.investments_status ?? null,
+        holdingsDetail: holdingsById.get(String(i.id))?.investments_detail ?? null,
+        holdingsSyncedAt: holdingsById.get(String(i.id))?.investments_synced_at ?? null,
         counts: Object.fromEntries(counts.filter((c) => c.feed_item_id === i.id).map((c) => [c.status, c.n])),
         accounts: accounts
           .filter((a) => a.plaid_item_id === i.id)

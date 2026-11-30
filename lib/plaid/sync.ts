@@ -10,6 +10,7 @@ import {
 } from "@/lib/plaid/client";
 import { refreshBalances } from "@/lib/plaid/balances";
 import { credentialsForItem } from "@/lib/plaid/credentials";
+import { refreshHoldings } from "@/lib/plaid/holdings";
 import { decryptToken } from "@/lib/plaid/tokenCrypto";
 import type { PlaidTransaction } from "@/lib/plaid/toAlert";
 
@@ -263,14 +264,15 @@ async function syncLeased(sql: Sql, userId: string, itemRowId: string, item: Lea
     }
 
     if (accounts.length) await upsertPlaidAccounts(sql, userId, itemRowId, accounts);
-    const accountNames = new Map(
-      (
-        (await sql`
-          SELECT account_id, COALESCE(name, official_name, '') AS name, mask FROM plaid_accounts
-           WHERE user_id = ${userId} AND plaid_item_id = ${itemRowId}::uuid
-        `) as Array<{ account_id: string; name: string; mask: string | null }>
-      ).map((a) => [a.account_id, a.mask ? `${a.name} ••${a.mask}` : a.name]),
-    );
+    const itemAccounts = (await sql`
+      SELECT account_id, COALESCE(name, official_name, '') AS name, mask, type FROM plaid_accounts
+       WHERE user_id = ${userId} AND plaid_item_id = ${itemRowId}::uuid
+    `) as Array<{ account_id: string; name: string; mask: string | null; type: string | null }>;
+    const accountNames = new Map(itemAccounts.map((a) => [a.account_id, a.mask ? `${a.name} ••${a.mask}` : a.name]));
+    // An investment account's activity — dividends, trades, contributions
+    // seen from the brokerage's side — is never a budget event. Its balance
+    // and holdings come through lib/plaid/holdings.ts instead.
+    const investmentAccounts = new Set(itemAccounts.filter((a) => a.type === "investment").map((a) => a.account_id));
 
     // Store, then process. Lines dated before the connection's start day are
     // history Reconcile already covers. New lines first, then modifications
@@ -286,6 +288,7 @@ async function syncLeased(sql: Sql, userId: string, itemRowId: string, item: Lea
     ];
     for (const { t, gmailId } of lines) {
       if (typeof t.date !== "string" || t.date < item.start_date) continue;
+      if (investmentAccounts.has(t.account_id)) continue;
       const subject = `${item.institution_name ?? "Bank"} · ${accountNames.get(t.account_id) ?? "account"}`.slice(0, 200);
       const inserted = (await sql`
         INSERT INTO email_events (
@@ -311,9 +314,11 @@ async function syncLeased(sql: Sql, userId: string, itemRowId: string, item: Lea
              status_detail = NULL
        WHERE user_id = ${userId} AND id = ${itemRowId}::uuid
     `;
-    // The balances every page shows for these accounts (lib/plaid/balances.ts).
-    // Never fails the sync.
+    // The balances every page shows for these accounts (lib/plaid/balances.ts),
+    // and a brokerage's holdings when due (lib/plaid/holdings.ts — a no-op
+    // for a connection with no investment account). Neither fails the sync.
     await refreshBalances(sql, userId, creds, token);
+    await refreshHoldings(sql, userId, itemRowId, { creds });
   } catch (err) {
     return fail(sql, userId, itemRowId, err);
   }

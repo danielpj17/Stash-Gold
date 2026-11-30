@@ -64,6 +64,11 @@ const USER_SCOPED = [
   "plaid_items",
   "plaid_accounts",
   "plaid_credentials",
+  // Investment holdings (014).
+  "plaid_securities",
+  "plaid_holdings",
+  "plaid_security_prices",
+  "plaid_investment_values",
 ];
 
 /**
@@ -113,6 +118,10 @@ const EXPECTED_CONSTRAINTS = [
   ["plaid_items", ["user_id", "item_id"]],
   ["plaid_accounts", ["user_id", "account_id"]],
   ["plaid_credentials", ["user_id"]],
+  ["plaid_securities", ["user_id", "security_id"]],
+  ["plaid_holdings", ["user_id", "account_id", "security_id"]],
+  ["plaid_security_prices", ["user_id", "security_id", "price_date"]],
+  ["plaid_investment_values", ["user_id", "account_id", "value_date"]],
   // financial_accounts' name uniqueness is a PARTIAL index (live rows only),
   // which doesn't appear in information_schema — checked separately below.
 ];
@@ -170,6 +179,10 @@ const EXPECTED_COLUMNS = [
   ["plaid_items", "refresh_unsupported_at", "013-plaid-auto-refresh.sql"],
   ["plaid_items", "refresh_detail", "013-plaid-auto-refresh.sql"],
   ["plaid_items", "bank_updated_at", "013-plaid-auto-refresh.sql"],
+  ["plaid_items", "investments_status", "014-plaid-investments.sql"],
+  ["plaid_items", "investments_detail", "014-plaid-investments.sql"],
+  ["plaid_items", "investments_requested_at", "014-plaid-investments.sql"],
+  ["plaid_items", "investments_synced_at", "014-plaid-investments.sql"],
 ];
 
 async function main() {
@@ -206,6 +219,10 @@ async function main() {
     plaid_items: "011-plaid-bank-feed.sql",
     plaid_accounts: "011-plaid-bank-feed.sql",
     plaid_credentials: "011-plaid-bank-feed.sql",
+    plaid_securities: "014-plaid-investments.sql",
+    plaid_holdings: "014-plaid-investments.sql",
+    plaid_security_prices: "014-plaid-investments.sql",
+    plaid_investment_values: "014-plaid-investments.sql",
   };
   for (const t of [...AUTH_TABLES, ...USER_SCOPED, ...ACTOR_SCOPED, ...OTHER_TABLES]) {
     if (tables.has(t)) continue;

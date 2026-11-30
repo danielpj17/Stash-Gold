@@ -38,6 +38,10 @@ type FeedItem = {
   refreshUnsupported: boolean;
   /** When Plaid last got data from the bank itself. */
   bankUpdatedAt: string | null;
+  /** A brokerage's holdings (lib/plaid/holdings.ts); null = never fetched. */
+  holdingsStatus: "ok" | "not_ready" | "consent_required" | "unavailable" | "login_required" | "error" | null;
+  holdingsDetail: string | null;
+  holdingsSyncedAt: string | null;
   counts: Record<string, number>;
   accounts: FeedAccount[];
 };
@@ -59,8 +63,15 @@ type FeedState = {
 const SKIP = "__skip__";
 const NEW = "__new__";
 
-/** Not yet fed into Stash: no account picked and not "Don't import". */
-const undecided = (a: FeedAccount) => !a.skip && !a.financialAccountId;
+/**
+ * An investment account (a brokerage's Roth IRA, HSA, …): its value and
+ * holdings show on Net Worth whether or not it feeds a Stash account, and its
+ * activity never reaches the budget (lib/plaid/sync.ts skips its lines).
+ */
+const isInvestment = (a: FeedAccount) => a.type === "investment";
+
+/** Not yet fed into Stash: no account picked and not "Don't import". Investment accounts never wait. */
+const undecided = (a: FeedAccount) => !a.skip && !a.financialAccountId && !isInvestment(a);
 
 function bankAccountLabel(a: FeedAccount): string {
   return a.mask ? `${a.name} ••${a.mask}` : a.name;
@@ -90,6 +101,26 @@ function countLine(c: Record<string, number>): string {
   if (c.unparsed) parts.push(`${c.unparsed} couldn't read`);
   if (c.received) parts.push(`${c.received} waiting`);
   return parts.length ? `Last 30 days: ${parts.join(" · ")}` : "No lines yet — the first ones usually arrive within a few minutes to a day.";
+}
+
+/** A brokerage's holdings state, in words (lib/plaid/holdings.ts). Null when there's nothing to say. */
+function holdingsText(status: FeedItem["holdingsStatus"] | "skipped" | undefined, bank: string, detail?: string | null): string | null {
+  switch (status) {
+    case "ok":
+      return "Holdings updated.";
+    case "not_ready":
+      return `Plaid is still gathering ${bank}'s holdings; they usually arrive within minutes.`;
+    case "consent_required":
+      return `${bank} hasn't shared holdings with Stash yet. Press Allow holdings to share them.`;
+    case "unavailable":
+      return `Plaid doesn't offer holdings for this connection${detail ? ` (${detail})` : ""}. Balances still update.`;
+    case "login_required":
+      return `${bank} needs you to sign in again before Stash can read holdings.`;
+    case "error":
+      return `Couldn't read holdings${detail ? ` (${detail})` : ""}. Stash tries again on its own.`;
+    default:
+      return null;
+  }
 }
 
 /**
@@ -177,10 +208,16 @@ export default function BankConnectionsPanel() {
     return data;
   }
 
-  /** New connection (no itemId) or signing in again to one (itemId). */
-  const connect = (itemId: string | null) =>
+  /**
+   * New connection (no itemId), signing in again to one (itemId), or — with
+   * `investments` — asking a brokerage to share its holdings too.
+   */
+  const connect = (itemId: string | null, opts: { investments?: boolean } = {}) =>
     run(itemId ? `reconnect:${itemId}` : "connect", async () => {
-      const { linkToken } = await post("/api/plaid/link-token", itemId ? { itemId } : {});
+      const { linkToken } = await post(
+        "/api/plaid/link-token",
+        itemId ? { itemId, ...(opts.investments ? { investments: true } : {}) } : {},
+      );
       // Kept for the round trip if the bank signs in on its own site.
       savePendingLink({ userId, linkToken, itemId });
       const result = await openPlaidLink({ linkToken });
@@ -190,7 +227,12 @@ export default function BankConnectionsPanel() {
         return;
       }
       if (itemId) {
-        await post(`/api/plaid/items/${itemId}/sync`);
+        const r = await post(`/api/plaid/items/${itemId}/sync`);
+        if (opts.investments) {
+          return r.holdings === "ok"
+            ? "Holdings shared. They're on Net Worth now."
+            : "Holdings allowed. Plaid can take a few minutes to gather them; they'll appear on Net Worth.";
+        }
         return "Signed in again.";
       }
       const done = await post("/api/plaid/exchange", { publicToken: result.publicToken });
@@ -221,13 +263,17 @@ export default function BankConnectionsPanel() {
       const r = await post(`/api/plaid/items/${item.id}/sync`);
       if (r.status === "busy") return "A sync is already running — try again in a minute.";
       if (r.status === "login_required") throw new Error(`${item.institutionName} needs you to sign in again.`);
+      const holdings = holdingsText(r.holdings, item.institutionName);
+      // A brokerage alone has no lines to report — only its holdings.
+      if (item.accounts.length > 0 && item.accounts.every(isInvestment)) return holdings ?? "Balances updated.";
       const now =
         (r.stored ? `${r.stored} new line${r.stored === 1 ? "" : "s"} from ${item.institutionName}.` : `Nothing new from ${item.institutionName} yet.`) +
         (r.cancelled ? ` ${r.cancelled} cancelled pending charge${r.cancelled === 1 ? "" : "s"} removed.` : "");
       if (r.refreshUnsupported) {
         return `${now} ${item.institutionName} doesn't let Plaid check it on demand, so Plaid checks it on its own schedule (a few times a day).`;
       }
-      return r.refreshed ? `${now} Plaid is also checking the bank now; anything it finds arrives in a few minutes.` : now;
+      const done = r.refreshed ? `${now} Plaid is also checking the bank now; anything it finds arrives in a few minutes.` : now;
+      return holdings ? `${done} ${holdings}` : done;
     });
 
   const setAutoRefresh = (item: FeedItem, on: boolean) =>
@@ -359,13 +405,18 @@ export default function BankConnectionsPanel() {
         />
       )}
 
-      {state?.items.map((item) => (
+      {state?.items.map((item) => {
+        const investmentAccounts = item.accounts.filter(isInvestment);
+        // A brokerage alone: no lines, no shadow — values and holdings only.
+        const allInvestment = item.accounts.length > 0 && investmentAccounts.length === item.accounts.length;
+        return (
         <div key={item.id} className="rounded-lg border border-charcoal-dark bg-[#2C2C2C] p-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <Landmark className="w-4 h-4 text-gray-400 shrink-0" aria-hidden />
               <span className="text-white font-medium truncate">{item.institutionName}</span>
             </div>
+            {!allInvestment && (
             <div className="flex rounded-lg overflow-hidden border border-charcoal-dark text-xs">
               {(["shadow", "live"] as const).map((m) => (
                 <button
@@ -379,6 +430,7 @@ export default function BankConnectionsPanel() {
                 </button>
               ))}
             </div>
+            )}
           </div>
 
           {item.status !== "ok" && (
@@ -407,14 +459,56 @@ export default function BankConnectionsPanel() {
             </p>
           )}
 
-          <p className="text-xs text-gray-400">
-            {item.mode === "shadow"
-              ? "Shadow: lines are read and checked, but nothing is added. Compare the shadow report with what you log."
-              : "Live: lines nothing in Stash already shows are added — and asked about in To categorize."}{" "}
-            Lines that posted from {item.startDate} on · synced {ago(item.lastSyncedAt)}
-            {item.connectedByName ? ` · connected by ${item.connectedByName}` : ""}
-          </p>
-          <p className="text-xs text-gray-500">{countLine(item.counts)}</p>
+          {allInvestment ? (
+            <p className="text-xs text-gray-400">
+              Investment accounts: their values and holdings show on{" "}
+              <Link href="/net-worth" className="text-[#50C878] hover:brightness-110">
+                Net Worth
+              </Link>
+              , and nothing they do touches your budget. Synced {ago(item.lastSyncedAt)}
+              {item.connectedByName ? ` · connected by ${item.connectedByName}` : ""}
+            </p>
+          ) : (
+            <>
+              <p className="text-xs text-gray-400">
+                {item.mode === "shadow"
+                  ? "Shadow: lines are read and checked, but nothing is added. Compare the shadow report with what you log."
+                  : "Live: lines nothing in Stash already shows are added — and asked about in To categorize."}{" "}
+                Lines that posted from {item.startDate} on · synced {ago(item.lastSyncedAt)}
+                {item.connectedByName ? ` · connected by ${item.connectedByName}` : ""}
+              </p>
+              <p className="text-xs text-gray-500">{countLine(item.counts)}</p>
+            </>
+          )}
+
+          {/* A brokerage's holdings (lib/plaid/holdings.ts). */}
+          {investmentAccounts.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className={`flex-1 min-w-[12rem] ${item.holdingsStatus && item.holdingsStatus !== "ok" ? "text-amber-200" : "text-gray-400"}`}>
+                {item.holdingsStatus === "ok"
+                  ? `Holdings updated ${ago(item.holdingsSyncedAt)}. Plaid refreshes them after each market day.`
+                  : (holdingsText(item.holdingsStatus, item.institutionName, item.holdingsDetail) ??
+                    "Holdings haven't been read yet. They arrive within the hour, or press Sync now.")}
+              </span>
+              {item.holdingsStatus === "consent_required" && (
+                <button
+                  type="button"
+                  onClick={() => connect(item.id, { investments: true })}
+                  disabled={busy !== null}
+                  className="px-2.5 py-1 rounded-md bg-amber-400 text-black text-xs font-medium"
+                >
+                  Allow holdings
+                </button>
+              )}
+            </div>
+          )}
+          {investmentAccounts.some((a) => !a.skip && !a.financialAccountId) && (
+            <p className="text-xs text-gray-500">
+              Already track this money as a Stash account (say, one you log transfers into)? Pick it for each of these
+              accounts below: its balance becomes their total, counted once on Net Worth. Left as Net Worth only, they
+              are added to Net Worth on their own.
+            </p>
+          )}
 
           {/* Checking the bank on a schedule (lib/plaid/refresh.ts). */}
           <div className="space-y-1">
@@ -467,7 +561,7 @@ export default function BankConnectionsPanel() {
                     aria-label={`Stash account for ${a.name}`}
                     className="bg-[#1A1A1A] border border-charcoal-dark rounded-md px-2 py-1 text-sm text-gray-200 max-w-[14rem]"
                   >
-                    <option value="">Choose a Stash account…</option>
+                    <option value="">{isInvestment(a) ? "Net Worth only" : "Choose a Stash account…"}</option>
                     {activeAccounts.map((fa) => (
                       <option key={fa.id} value={fa.id}>
                         {fa.name}
@@ -531,7 +625,7 @@ export default function BankConnectionsPanel() {
               {busy === `sync:${item.id}` ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <RefreshCw className="w-4 h-4" aria-hidden />}
               Sync now
             </button>
-            {item.mode === "shadow" && (
+            {item.mode === "shadow" && !allInvestment && (
               <Link href="/settings/email-sync" className="text-sm text-[#50C878] hover:brightness-110">
                 Shadow report →
               </Link>
@@ -547,7 +641,8 @@ export default function BankConnectionsPanel() {
             </button>
           </div>
         </div>
-      ))}
+        );
+      })}
 
       {state?.access?.canConnect && (
         <div className="space-y-2">

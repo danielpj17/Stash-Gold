@@ -114,6 +114,38 @@ describe("bank balances", () => {
     expect(picked.checking).toMatchObject({ balance: 900, stale: true });
   });
 
+  it("adds up a connection's accounts that feed one Stash account, as fresh as the oldest", () => {
+    const brokerage = { ...base, type: "investment", plaid_item_id: "item-1", financial_account_id: "brokerage" };
+    const picked = pickBankBalances(
+      [
+        { ...brokerage, account_id: "roth", balance_current: "1000.10", balance_as_of: "2026-11-29T08:00:00Z" },
+        { ...brokerage, account_id: "hsa", balance_current: "250.25", balance_as_of: "2026-11-28T20:00:00Z" },
+        // The same account repeated is one figure, not two.
+        { ...brokerage, account_id: "hsa", balance_current: "250.25", balance_as_of: "2026-11-28T20:00:00Z" },
+      ],
+      NOW,
+    );
+    expect(picked.brokerage).toMatchObject({
+      balance: 1250.35,
+      current: 1250.35,
+      type: "investment",
+      asOf: "2026-11-28T20:00:00.000Z",
+      mask: null,
+      stale: false,
+    });
+  });
+
+  it("still keeps the fresher connection when one card comes through two logins", () => {
+    const picked = pickBankBalances(
+      [
+        { ...base, plaid_item_id: "login-a", account_id: "a1", balance_current: "400", balance_as_of: "2026-11-28T08:00:00Z" },
+        { ...base, plaid_item_id: "login-b", account_id: "b1", balance_current: "412.50", balance_as_of: "2026-11-29T08:00:00Z" },
+      ],
+      NOW,
+    );
+    expect(picked.card).toMatchObject({ balance: -412.5, mask: "4821" });
+  });
+
   it("leaves out an unpicked account, a missing figure and a foreign currency", () => {
     const picked = pickBankBalances(
       [

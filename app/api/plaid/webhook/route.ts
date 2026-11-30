@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSql } from "@/lib/db";
 import { tokenKeyConfigured } from "@/lib/plaid/credentials";
+import { refreshHoldingsForWebhook } from "@/lib/plaid/holdings";
 import { handleWebhookForItem } from "@/lib/plaid/sync";
 
 export const runtime = "nodejs";
@@ -50,11 +51,20 @@ export async function POST(request: NextRequest) {
   if (!itemId || itemId.length > 200) return NextResponse.json({ ok: true, ignored: "no_item" });
 
   const kind =
-    type === "TRANSACTIONS" && SYNC_CODES.has(code) ? "sync" : type === "ITEM" && STATUS_CODES.has(code) ? "status" : null;
+    type === "TRANSACTIONS" && SYNC_CODES.has(code)
+      ? "sync"
+      : type === "ITEM" && STATUS_CODES.has(code)
+        ? "status"
+        : type === "HOLDINGS" && code === "DEFAULT_UPDATE"
+          ? "holdings"
+          : null;
   if (!kind) return NextResponse.json({ ok: true, ignored: "not_handled" });
 
   try {
-    await handleWebhookForItem(getSql(), itemId, kind);
+    // Holdings changed (lib/plaid/holdings.ts): re-read them from Plaid, the
+    // same hint-only way, throttled per connection.
+    if (kind === "holdings") await refreshHoldingsForWebhook(getSql(), itemId);
+    else await handleWebhookForItem(getSql(), itemId, kind);
   } catch (err) {
     console.error("plaid: webhook handling failed", type, code, err instanceof Error ? err.message : "unknown error");
   }

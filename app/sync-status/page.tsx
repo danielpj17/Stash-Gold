@@ -326,11 +326,15 @@ function AccountCard({ account: a, ownCount }: { account: AccountStatus; ownCoun
   const feeds = a.plaid.feeds;
   const bank = a.bankBalance;
   const c = a.coverage;
-  const gap = bank && Number.isFinite(ownCount) ? Math.round(((ownCount as number) - bank.balance) * 100) / 100 : null;
+  // A brokerage's figure moves with the market and its activity is never
+  // recorded (lib/plaid/sync.ts), so neither a gap with Stash's count nor a
+  // quiet feed means anything is missing.
+  const investment = bank?.type === "investment";
+  const gap = bank && !investment && Number.isFinite(ownCount) ? Math.round(((ownCount as number) - bank.balance) * 100) / 100 : null;
   const hints: string[] = [];
   if (a.email.setUp && a.email.stats.total === 0) hints.push("Alert emails are set up, but none arrived in 30 days.");
-  if (feeds.length > 0 && !a.email.setUp) hints.push("No alert emails for this account, so the bank feed (hours, not instant) is its only source.");
-  if (feeds.some((f) => f.status === "ok") && a.plaid.stats.total === 0) {
+  if (feeds.length > 0 && !a.email.setUp && !investment) hints.push("No alert emails for this account, so the bank feed (hours, not instant) is its only source.");
+  if (feeds.some((f) => f.status === "ok") && a.plaid.stats.total === 0 && !investment) {
     const oldest = feeds.map((f) => f.startDate).sort()[0];
     if (oldest && Date.now() - Date.parse(`${oldest}T00:00:00Z`) > 3 * 86_400_000) hints.push("Connected, but no bank-feed lines in 30 days.");
   }
@@ -348,7 +352,7 @@ function AccountCard({ account: a, ownCount }: { account: AccountStatus; ownCoun
           <p className="text-xs text-gray-400">
             Bank says <span className="text-gray-100 tabular-nums">{fmtMoney(bank.balance)}</span>
             {bank.stale && <span className="text-amber-300/90"> (from {new Date(bank.asOf).toLocaleDateString()})</span>}
-            {Number.isFinite(ownCount) && (
+            {Number.isFinite(ownCount) && !investment && (
               <>
                 {" "}
                 · Stash&apos;s count <span className="text-gray-100 tabular-nums">{fmtMoney(ownCount as number)}</span>
