@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CASH_LINE_ID,
   holdingLabel,
   investmentAccountKind,
   investmentsStateForError,
@@ -117,6 +118,21 @@ describe("readHoldings", () => {
     expect(withClose(99.5)).toBe("2026-11-29");
   });
 
+  it("dates a price that IS Plaid's close by that close, over the pull date Plaid stamps on it", () => {
+    const stamped = { ...response.holdings[0], institution_price_as_of: "2026-11-30" }; // Monday's pull
+    const dated = (close: number) =>
+      readHoldings(
+        {
+          ...response,
+          holdings: [stamped],
+          securities: [{ ...response.securities[0], close_price: close, close_price_as_of: "2026-11-27" }],
+        },
+        { today: "2026-11-30", accountIds: known },
+      ).holdings[0].priceDate;
+    expect(dated(100)).toBe("2026-11-27"); // Friday's close, not Monday's price
+    expect(dated(101)).toBe("2026-11-30"); // a different price: the brokerage's own date
+  });
+
   it("stores one price per security and tidies tickers", () => {
     expect(read.prices.find((p) => p.securityId === "sec-fund")).toEqual({
       securityId: "sec-fund",
@@ -133,6 +149,33 @@ describe("readHoldings", () => {
       { accountId: "acct-roth", valueDate: "2026-11-28", value: 1530.5, costBasis: null },
       { accountId: "acct-hsa", valueDate: "2026-11-28", value: 200, costBasis: 150 },
     ]);
+  });
+
+  it("keeps Plaid's earlier dated close as a previous price, never a same-day or later one", () => {
+    const withCloses = readHoldings(
+      {
+        ...response,
+        securities: [
+          { ...response.securities[0], close_price: 98, close_price_as_of: "2026-11-26" }, // before 11-27: kept
+          { ...response.securities[1], close_price: 250.25, close_price_as_of: "2026-11-27" }, // same day: not an earlier price
+        ],
+      },
+      { today: "2026-11-28", accountIds: known },
+    );
+    expect(withCloses.closes).toEqual([{ securityId: "sec-fund", priceDate: "2026-11-26", price: 98 }]);
+    expect(read.closes).toEqual([]);
+  });
+
+  it("values an account by its balance when that covers cash the holdings leave out", () => {
+    const withCash = readHoldings(
+      {
+        ...response,
+        accounts: [{ ...response.accounts[1], balances: { ...response.accounts[1].balances, current: 260 } }],
+      },
+      { today: "2026-11-28", accountIds: known },
+    );
+    // 200 in holdings (basis 150) + 60 of cash (basis 60).
+    expect(withCash.values).toEqual([{ accountId: "acct-hsa", valueDate: "2026-11-28", value: 260, costBasis: 210 }]);
   });
 
   it("merges two lines for one security in one account", () => {
@@ -240,6 +283,52 @@ describe("summarizeInvestments", () => {
     expect(s.totals.unlinkedValue).toBe(200);
   });
 
+  it("makes a listed money market and the unlisted balance ONE Cash line, always last", () => {
+    // SPAXX listed as a plain mutual fund (not flagged), $40, and the balance
+    // is $50 more than everything listed.
+    const res: PlaidHoldingsResponse = {
+      accounts: [{ ...response.accounts[1], balances: { ...response.accounts[1].balances, current: 290 } }],
+      holdings: [
+        response.holdings[3], // EXTMF, $200
+        { account_id: "acct-hsa", security_id: "sec-mm", quantity: 40, institution_price: 1, institution_value: 40,
+          cost_basis: 40, iso_currency_code: "USD" },
+      ],
+      securities: [
+        response.securities[0],
+        { security_id: "sec-mm", name: "Example Government Money Market", ticker_symbol: "SPAXX", type: "mutual fund" },
+      ],
+    };
+    const r = readHoldings(res, { today: "2026-11-28", accountIds: known });
+    expect(r.securities.find((x) => x.securityId === "sec-mm")?.isCash).toBe(true);
+    const s = summarizeInvestments({ accounts: [{ ...accounts[1], balance: 290 }], holdings: r.holdings, securities: r.securities, prices: r.prices });
+    const lines = s.accounts[0].holdings;
+    expect(lines.map((h) => [holdingLabel(h), h.value])).toEqual([
+      ["EXTMF", 200],
+      ["Cash", 90],
+    ]);
+    expect(lines[1]).toMatchObject({ securityId: CASH_LINE_ID, ticker: "SPAXX" });
+  });
+
+  it("adds a Cash line for the balance the holdings don't list", () => {
+    const s = summarizeInvestments({
+      accounts: [{ ...accounts[1], balance: 260 }],
+      holdings: read.holdings,
+      securities,
+      prices: [...read.prices, { securityId: "sec-fund", priceDate: "2026-11-26", price: 98 }],
+    });
+    const hsa = s.accounts[0];
+    expect(hsa.value).toBe(260);
+    const cash = hsa.holdings.find((h) => h.securityId === CASH_LINE_ID);
+    expect(cash).toMatchObject({ value: 60, gain: 0, dayChange: 0, isCash: true, ticker: null });
+    expect(holdingLabel(cash!)).toBe("Cash");
+    expect(hsa.holdings.reduce((sum, h) => sum + (h.value ?? 0), 0)).toBe(260);
+    expect(hsa.holdings[hsa.holdings.length - 1].securityId).toBe(CASH_LINE_ID);
+    // Cash doesn't move: the day's change is the fund's alone, as a share of the whole.
+    expect(hsa.dayChange).toBe(4);
+    expect(hsa.dayChangePct).toBeCloseTo((4 / 256) * 100, 2);
+    expect(hsa).toMatchObject({ gain: 50, gainComplete: true });
+  });
+
   it("sums gain over holdings with a cost basis, and says when that's partial", () => {
     const s = summarizeInvestments({ accounts, holdings: read.holdings, securities, prices: read.prices });
     const roth = s.accounts.find((a) => a.accountId === "acct-roth")!;
@@ -250,8 +339,12 @@ describe("summarizeInvestments", () => {
     expect(hsa).toMatchObject({ gain: 50, gainComplete: true, costBasis: 150 });
     expect(hsa.gainPct).toBeCloseTo(33.33, 2);
     expect(s.totals.gain).toBe(250);
-    // Largest holding first.
-    expect(roth.holdings.map((h) => h.ticker)).toEqual(["EXTMF", "EXGR", "CUR:USD"]);
+    // Largest holding first, Cash last (a CUR:USD line isn't a ticker worth showing).
+    expect(roth.holdings.map((h) => holdingLabel(h))).toEqual(["EXTMF", "EXGR", "Cash"]);
+    expect(roth.holdings[2]).toMatchObject({ securityId: CASH_LINE_ID, ticker: null, value: 30 });
+    // Against what the invested positions cost: cash isn't in the base.
+    expect(roth.costBasis).toBe(800);
+    expect(s.totals.gainPct).toBeCloseTo((250 / (800 + 150)) * 100, 2);
   });
 });
 
@@ -276,7 +369,7 @@ describe("labels", () => {
     expect(investmentAccountKind("keogh")).toBe("Keogh");
     expect(investmentAccountKind(null)).toBe("Investment");
     expect(holdingLabel({ ticker: "CUR:USD", isCash: true, name: "U S Dollar" })).toBe("Cash");
-    expect(holdingLabel({ ticker: "SPAXX", isCash: true, name: "Money market" })).toBe("SPAXX");
+    expect(holdingLabel({ ticker: "SPAXX", isCash: true, name: "Money market" })).toBe("Cash");
     expect(holdingLabel({ ticker: null, isCash: false, name: "Example Bond" })).toBe("Example Bond");
   });
 });

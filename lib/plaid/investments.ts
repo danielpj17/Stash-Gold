@@ -13,8 +13,15 @@
  * price date (`plaid_security_prices`), so "previous" is the latest price
  * dated before the current one: yesterday's close on a normal day, Friday's
  * on a Monday. It is market movement only — money paid in or taken out
- * changes the value but is not a gain. The first day has no previous price,
- * so its change is unknown (null), never a guess.
+ * changes the value but is not a gain. Plaid's own dated close for each
+ * security is kept as an EARLIER price too (never over the brokerage's own
+ * price for that date), so the change is known from the first fetch. With no
+ * earlier price at all it is unknown (null), never a guess.
+ *
+ * A brokerage may leave uninvested cash out of its holdings (Fidelity's core
+ * position, SPAXX): the account's balance then exceeds what its holdings add
+ * up to. That difference and any cash it does list are ONE "Cash" line, last
+ * in the account; everything else is largest first.
  */
 
 // ---- Plaid's response (the fields Stash reads) -----------------------------
@@ -115,10 +122,26 @@ function trimmed(v: unknown): string | null {
   return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
 }
 
-/** Plaid writes cash as a security of type "cash" (ticker CUR:USD) or flags a money market fund. */
-function isCashSecurity(s: Pick<PlaidSecurity, "type" | "is_cash_equivalent" | "ticker_symbol"> | undefined): boolean {
+/** Fidelity's core money markets: cash in all but name, whatever type Plaid gives them. */
+const MONEY_MARKET_TICKERS = new Set(["SPAXX", "FDRXX", "FZFXX", "SPRXX", "FCASH", "FZDXX"]);
+
+/**
+ * Plaid writes cash as a security of type "cash" (ticker CUR:USD) or flags a
+ * money market fund; a money market it doesn't flag counts too. All of it is
+ * one "Cash" line on Net Worth.
+ */
+function isCashSecurity(
+  s: Pick<PlaidSecurity, "type" | "is_cash_equivalent" | "ticker_symbol" | "name"> | undefined,
+): boolean {
   if (!s) return false;
-  return s.is_cash_equivalent === true || s.type === "cash" || (s.ticker_symbol ?? "").toUpperCase().startsWith("CUR:");
+  const ticker = (s.ticker_symbol ?? "").trim().toUpperCase();
+  return (
+    s.is_cash_equivalent === true ||
+    s.type === "cash" ||
+    ticker.startsWith("CUR:") ||
+    MONEY_MARKET_TICKERS.has(ticker) ||
+    /money market/i.test(s.name ?? "")
+  );
 }
 
 /**
@@ -130,7 +153,7 @@ function isCashSecurity(s: Pick<PlaidSecurity, "type" | "is_cash_equivalent" | "
 export function readHoldings(
   res: PlaidHoldingsResponse,
   opts: { today: string; accountIds?: Set<string> },
-): { holdings: HoldingRow[]; securities: SecurityRow[]; prices: PriceRow[]; values: ValueRow[] } {
+): { holdings: HoldingRow[]; securities: SecurityRow[]; prices: PriceRow[]; closes: PriceRow[]; values: ValueRow[] } {
   const securityById = new Map<string, PlaidSecurity>();
   for (const s of res.securities ?? []) if (s?.security_id) securityById.set(s.security_id, s);
 
@@ -142,8 +165,10 @@ export function readHoldings(
     if (quantity === null) continue;
     const price = finite(h.institution_price);
     const value = finite(h.institution_value) ?? (price !== null ? cents(quantity * price) : null);
-    // The price's own date: the brokerage's, else Plaid's close for the same
-    // price, else the day it was fetched (which reads a weekend as a flat day).
+    // The market day the price belongs to. A price that IS Plaid's dated
+    // close for the security is that day's close: Plaid's own "as of" is when
+    // it last pulled from the brokerage (Monday's pull of Fidelity carries
+    // Friday's close, stamped Monday). Else that "as of", else the fetch day.
     const security = securityById.get(h.security_id);
     const closeDate = price !== null && finite(security?.close_price) === price ? dayOf(security?.close_price_as_of) : null;
     const row: HoldingRow = {
@@ -154,7 +179,7 @@ export function readHoldings(
       priceDate:
         price === null
           ? null
-          : (dayOf(h.institution_price_as_of) ?? dayOf(h.institution_price_datetime) ?? closeDate ?? opts.today),
+          : (closeDate ?? dayOf(h.institution_price_as_of) ?? dayOf(h.institution_price_datetime) ?? opts.today),
       value: value === null ? null : cents(value),
       costBasis: finite(h.cost_basis) === null ? null : cents(finite(h.cost_basis) as number),
       currency: trimmed(h.iso_currency_code) ?? trimmed(h.unofficial_currency_code),
@@ -196,7 +221,19 @@ export function readHoldings(
     }
   }
 
-  // Each investment account's value today: its holdings, else the balance.
+  // Plaid's own close for a security, when dated before the brokerage's
+  // price: a real earlier price, stored only where Stash has none of its own.
+  const closes: PriceRow[] = [];
+  for (const s of securities) {
+    const current = priceBySecurity.get(s.securityId);
+    if (!current || s.closePrice === null || s.closePriceAsOf === null) continue;
+    if (s.closePriceAsOf < current.priceDate) {
+      closes.push({ securityId: s.securityId, priceDate: s.closePriceAsOf, price: s.closePrice });
+    }
+  }
+
+  // Each investment account's value today: the balance (which includes cash
+  // a brokerage may not list as a holding), else its holdings.
   const values: ValueRow[] = [];
   for (const a of res.accounts ?? []) {
     if (!a?.account_id || (a.type && a.type !== "investment")) continue;
@@ -204,9 +241,12 @@ export function readHoldings(
     const own = holdings.filter((h) => h.accountId === a.account_id);
     let value: number | null = null;
     let costBasis: number | null = null;
+    const balance = finite(a.balances?.current);
     if (own.length > 0 && own.every((h) => h.value !== null)) {
-      value = cents(own.reduce((s, h) => s + (h.value as number), 0));
-      let basis = 0;
+      const held = cents(own.reduce((s, h) => s + (h.value as number), 0));
+      value = balance !== null ? cents(balance) : held;
+      // What the holdings don't cover is cash: its cost is its value.
+      let basis = value > held ? value - held : 0;
       for (const h of own) {
         const cash = isCashSecurity(securityById.get(h.securityId));
         const b = h.costBasis ?? (cash ? h.value : null);
@@ -218,13 +258,12 @@ export function readHoldings(
       }
       costBasis = Number.isFinite(basis) ? cents(basis) : null;
     } else {
-      const current = finite(a.balances?.current);
-      value = current === null ? null : cents(current);
+      value = balance === null ? null : cents(balance);
     }
     if (value !== null) values.push({ accountId: a.account_id, valueDate: opts.today, value, costBasis });
   }
 
-  return { holdings, securities, prices: [...priceBySecurity.values()], values };
+  return { holdings, securities, prices: [...priceBySecurity.values()], closes, values };
 }
 
 // ---- what Net Worth shows ----------------------------------------------------
@@ -306,12 +345,37 @@ export type InvestmentsSummary = {
     dayChange: number | null;
     dayChangePct: number | null;
     gain: number | null;
+    gainPct: number | null;
     /** Accounts no Stash account counts yet — what Net Worth adds on its own. */
     unlinkedValue: number;
     priceDate: string | null;
     changeSince: string | null;
   };
 };
+
+/** The id of each account's one "Cash" line (never a real Plaid security id). */
+export const CASH_LINE_ID = "__cash__";
+
+/** `tickers`: the money markets the brokerage did list, if any (SPAXX, …). */
+function cashLine(value: number, tickers: string[]): HoldingView {
+  return {
+    securityId: CASH_LINE_ID,
+    ticker: tickers.length > 0 ? tickers.join(", ") : null,
+    name: "Cash",
+    type: "cash",
+    isCash: true,
+    quantity: value,
+    price: 1,
+    priceDate: null,
+    value,
+    costBasis: value,
+    gain: 0,
+    gainPct: 0,
+    dayChange: 0,
+    dayChangePct: 0,
+    changeSince: null,
+  };
+}
 
 /** The latest stored price for a security dated strictly before `before`. */
 export function previousPrice(prices: StoredPrice[], securityId: string, before: string): StoredPrice | null {
@@ -372,7 +436,7 @@ export function holdingView(h: StoredHolding, security: StoredSecurity | undefin
 
 /**
  * Stored rows → what Net Worth shows: each account's value, the day's change,
- * gain against cost basis, and its holdings, largest first.
+ * gain against cost basis, and its holdings, largest first with Cash last.
  *
  * An account's value is the bank's own balance — the same figure its linked
  * Stash account shows — falling back to the sum of its holdings. Its day's
@@ -388,17 +452,32 @@ export function summarizeInvestments(input: {
   const securityById = new Map(input.securities.map((s) => [s.securityId, s]));
 
   const accounts: AccountView[] = input.accounts.map((a) => {
-    const holdings = input.holdings
+    const listed = input.holdings
       .filter((h) => h.accountId === a.accountId)
-      .map((h) => holdingView(h, securityById.get(h.securityId), input.prices))
-      .sort((x, y) => (y.value ?? 0) - (x.value ?? 0));
+      .map((h) => holdingView(h, securityById.get(h.securityId), input.prices));
 
-    const holdingsValue = holdings.length > 0 && holdings.every((h) => h.value !== null)
-      ? cents(holdings.reduce((s, h) => s + (h.value as number), 0))
+    const listedValue = listed.length > 0 && listed.every((h) => h.value !== null)
+      ? cents(listed.reduce((s, h) => s + (h.value as number), 0))
       : null;
-    const value = a.balance ?? holdingsValue;
+    const value = a.balance ?? listedValue;
+    // Cash: what it lists as cash, plus the balance beyond everything it
+    // lists (a core position it leaves out). One line, so the lines add up.
+    const listedCash = listed.filter((h) => h.isCash);
+    const unlisted = value !== null && listedValue !== null && value - listedValue >= 0.01 ? value - listedValue : 0;
+    const cash = cents(listedCash.reduce((s, h) => s + (h.value ?? 0), 0) + unlisted);
+    const cashTickers = listedCash
+      .map((h) => h.ticker)
+      .filter((t): t is string => !!t && !t.toUpperCase().startsWith("CUR:"));
+    const holdings = [
+      ...listed.filter((h) => !h.isCash).sort((x, y) => (y.value ?? 0) - (x.value ?? 0)),
+      ...(cash >= 0.01 ? [cashLine(cash, cashTickers)] : []),
+    ];
+    const holdingsValue = listedValue === null ? null : value;
 
-    const known = holdings.filter((h) => h.gain !== null);
+    // Gain is the invested positions' (cash gains nothing), and its percent
+    // is against what they cost — cash in the base would only dilute it.
+    const invested = holdings.filter((h) => !h.isCash);
+    const known = invested.filter((h) => h.gain !== null);
     const gain = known.length > 0 ? cents(known.reduce((s, h) => s + (h.gain as number), 0)) : null;
     const costBasis = known.length > 0 ? cents(known.reduce((s, h) => s + (h.costBasis as number), 0)) : null;
 
@@ -420,7 +499,7 @@ export function summarizeInvestments(input: {
       costBasis,
       gain,
       gainPct: gain !== null && costBasis !== null ? pct(gain, costBasis) : null,
-      gainComplete: holdings.length > 0 && known.length === holdings.length,
+      gainComplete: invested.length > 0 && known.length === invested.length,
       dayChange,
       dayChangePct: dayChange !== null && base !== null ? pct(dayChange, base - dayChange) : null,
       changeSince: dayKnown ? maxDate(holdings.map((h) => h.changeSince)) : null,
@@ -434,14 +513,17 @@ export function summarizeInvestments(input: {
   const withHoldings = accounts.filter((a) => a.holdings.length > 0);
   const dayKnown = withHoldings.length > 0 && withHoldings.every((a) => a.dayChange !== null);
   const dayChange = dayKnown ? cents(withHoldings.reduce((s, a) => s + (a.dayChange as number), 0)) : null;
-  const gains = accounts.filter((a) => a.gain !== null);
+  const gains = accounts.filter((a) => a.gain !== null && a.costBasis !== null);
+  const gainTotal = gains.length > 0 ? cents(gains.reduce((s, a) => s + (a.gain as number), 0)) : null;
+  const basisTotal = gains.reduce((s, a) => s + (a.costBasis as number), 0);
   return {
     accounts,
     totals: {
       value,
       dayChange,
       dayChangePct: dayChange !== null ? pct(dayChange, value - dayChange) : null,
-      gain: gains.length > 0 ? cents(gains.reduce((s, a) => s + (a.gain as number), 0)) : null,
+      gain: gainTotal,
+      gainPct: gainTotal !== null ? pct(gainTotal, basisTotal) : null,
       unlinkedValue: cents(accounts.filter((a) => !a.linkedAccountId).reduce((s, a) => s + (a.value ?? 0), 0)),
       priceDate: maxDate(accounts.map((a) => a.priceDate)),
       changeSince: dayKnown ? maxDate(accounts.map((a) => a.changeSince)) : null,
@@ -527,8 +609,8 @@ export function investmentAccountKind(subtype: string | null): string {
   return SUBTYPE_LABELS[s] ?? s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** What to call a holding in a list: its ticker, "Cash" for cash. */
+/** What to call a holding in a list: its ticker, "Cash" for any cash or money market. */
 export function holdingLabel(h: Pick<HoldingView, "ticker" | "isCash" | "name">): string {
-  if (h.isCash && (!h.ticker || h.ticker.toUpperCase().startsWith("CUR:"))) return "Cash";
+  if (h.isCash) return "Cash";
   return h.ticker ?? h.name;
 }

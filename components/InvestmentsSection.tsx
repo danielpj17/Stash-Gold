@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, TrendingUp } from "lucide-react";
 import type { InvestmentConnection } from "@/lib/plaid/holdings";
 import {
+  CASH_LINE_ID,
   holdingLabel,
   investmentAccountKind,
   type AccountView,
@@ -51,18 +52,32 @@ function price(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 });
 }
 
-const NOT_YET = "Shows after Plaid's next daily update: the day's change needs the previous price.";
+const NO_TODAY = "Shows once there's a previous price to compare with.";
+const NO_TOTAL = "The brokerage didn't report what was paid for this.";
 
-function Change({ value, pct, since, className = "" }: { value: number | null; pct: number | null; since?: string | null; className?: string }) {
+/** A signed amount and percent, green or red; "—" with a reason when unknown. */
+function Delta({
+  value,
+  pct,
+  unknown,
+  title,
+  className = "",
+}: {
+  value: number | null;
+  pct: number | null;
+  unknown: string;
+  title?: string;
+  className?: string;
+}) {
   if (value === null) {
     return (
-      <span className={`text-gray-500 ${className}`} title={NOT_YET}>
+      <span className={`text-gray-500 ${className}`} title={unknown}>
         —
       </span>
     );
   }
   return (
-    <span className={`${tone(value)} tabular-nums ${className}`} title={since ? `Since the ${shortDate(since)} price` : undefined}>
+    <span className={`${tone(value)} tabular-nums ${className}`} title={title}>
       {signedMoney(value)}
       {signedPct(pct)}
     </span>
@@ -107,16 +122,18 @@ function HoldingsTable({ holdings }: { holdings: HoldingView[] }) {
             <th className="py-1.5 px-2 font-medium text-right hidden sm:table-cell">Shares</th>
             <th className="py-1.5 px-2 font-medium text-right hidden sm:table-cell">Price</th>
             <th className="py-1.5 px-2 font-medium text-right">Value</th>
-            <th className="py-1.5 px-2 font-medium text-right">Day</th>
-            <th className="py-1.5 px-2 font-medium text-right hidden md:table-cell">Gain</th>
+            <th className="py-1.5 px-2 font-medium text-right">Today</th>
+            <th className="py-1.5 px-2 font-medium text-right">Total</th>
           </tr>
         </thead>
         <tbody>
           {holdings.map((h) => (
             <tr key={h.securityId} className="border-b border-charcoal-dark/60 last:border-0 align-top">
-              <td className="py-1.5 px-2 min-w-[8rem]">
+              <td className="py-1.5 px-2 min-w-[7rem]">
                 <span className="block text-white font-medium">{holdingLabel(h)}</span>
-                {!h.isCash && h.ticker && <span className="block text-xs text-gray-500 truncate max-w-[16rem]">{h.name}</span>}
+                <span className="block text-xs text-gray-500 truncate max-w-[16rem]">
+                  {h.securityId === CASH_LINE_ID ? (h.ticker ?? "Uninvested cash (core money market)") : h.name}
+                </span>
               </td>
               <td className="py-1.5 px-2 text-right text-gray-300 tabular-nums hidden sm:table-cell">
                 {h.isCash ? "" : quantity(h.quantity)}
@@ -126,19 +143,19 @@ function HoldingsTable({ holdings }: { holdings: HoldingView[] }) {
               </td>
               <td className="py-1.5 px-2 text-right text-white tabular-nums">{h.value === null ? "—" : money(h.value)}</td>
               <td className="py-1.5 px-2 text-right whitespace-nowrap">
-                {h.isCash ? "" : <Change value={h.dayChange} pct={h.dayChangePct} since={h.changeSince} />}
-              </td>
-              <td className="py-1.5 px-2 text-right whitespace-nowrap hidden md:table-cell">
                 {h.isCash ? (
                   ""
-                ) : h.gain === null ? (
-                  <span className="text-gray-500" title="The brokerage didn't report a cost basis for this holding.">—</span>
                 ) : (
-                  <span className={`${tone(h.gain)} tabular-nums`}>
-                    {signedMoney(h.gain)}
-                    {signedPct(h.gainPct)}
-                  </span>
+                  <Delta
+                    value={h.dayChange}
+                    pct={h.dayChangePct}
+                    unknown={NO_TODAY}
+                    title={h.changeSince ? `Since the ${shortDate(h.changeSince)} close` : undefined}
+                  />
                 )}
+              </td>
+              <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                {h.isCash ? "" : <Delta value={h.gain} pct={h.gainPct} unknown={NO_TOTAL} title="Since bought, against cost basis" />}
               </td>
             </tr>
           ))}
@@ -174,23 +191,26 @@ function AccountRow({ account: a, labelFor }: { account: AccountView; labelFor: 
             {a.linkedAccountId ? ` · in ${labelFor(a.linkedAccountId)}` : ""}
           </span>
         </span>
-        <span className="text-right shrink-0">
-          <span className="block text-white font-semibold tabular-nums">{a.value === null ? "—" : money(a.value)}</span>
-          <Change value={a.dayChange} pct={a.dayChangePct} since={a.changeSince} className="block text-xs" />
+        <span className="text-right shrink-0 text-xs">
+          <span className="block text-sm text-white font-semibold tabular-nums">{a.value === null ? "—" : money(a.value)}</span>
+          <span className="block">
+            <span className="text-gray-500">Today </span>
+            <Delta value={a.dayChange} pct={a.dayChangePct} unknown={NO_TODAY} />
+          </span>
+          <span className="block">
+            <span className="text-gray-500">Total </span>
+            <Delta
+              value={a.gain}
+              pct={a.gainPct}
+              unknown={NO_TOTAL}
+              title={a.gainComplete ? undefined : "Covers only the holdings with a cost basis"}
+            />
+          </span>
         </span>
       </button>
       {open && (
         <div className="bg-[#1F1F1F] border-t border-charcoal-dark">
-          {a.gain !== null && (
-            <p className="px-4 pt-2 text-xs text-gray-400">
-              Gain{a.gainComplete ? "" : " on holdings with a cost basis"}:{" "}
-              <span className={`${tone(a.gain)} tabular-nums`}>
-                {signedMoney(a.gain)}
-                {signedPct(a.gainPct)}
-              </span>
-              {a.priceDate ? ` · prices as of ${shortDate(a.priceDate)}` : ""}
-            </p>
-          )}
+          {a.priceDate && <p className="px-4 pt-2 text-xs text-gray-500">Prices as of {shortDate(a.priceDate)}</p>}
           <HoldingsTable holdings={a.holdings} />
         </div>
       )}
@@ -200,8 +220,8 @@ function AccountRow({ account: a, labelFor }: { account: AccountView; labelFor: 
 
 /**
  * Net Worth → Investments: each brokerage account a bank connection feeds,
- * with its holdings, the day's change and gain against cost basis. Figures
- * come from lib/plaid/investments.ts; this only lays them out.
+ * with its holdings, today's change and the total gain against cost basis.
+ * Figures come from lib/plaid/investments.ts; this only lays them out.
  */
 export default function InvestmentsSection({ data, labelFor }: { data: InvestmentsData; labelFor: (id: string) => string }) {
   const notes = data.connections.map((c) => ({ id: c.itemId, note: connectionNote(c) })).filter((n) => n.note !== null);
@@ -235,16 +255,16 @@ export default function InvestmentsSection({ data, labelFor }: { data: Investmen
               </div>
               <div>
                 <p className="text-xs text-gray-400">
-                  Day&apos;s change{totals.changeSince ? ` since ${shortDate(totals.changeSince)}` : ""}
+                  Today{totals.changeSince ? ` (since the ${shortDate(totals.changeSince)} close)` : ""}
                 </p>
                 <p className="text-xl font-semibold">
-                  <Change value={totals.dayChange} pct={totals.dayChangePct} />
+                  <Delta value={totals.dayChange} pct={totals.dayChangePct} unknown={NO_TODAY} />
                 </p>
               </div>
               <div>
                 <p className="text-xs text-gray-400">Total gain</p>
-                <p className={`text-xl font-semibold tabular-nums ${tone(totals.gain)}`}>
-                  {totals.gain === null ? <span className="text-gray-500">—</span> : signedMoney(totals.gain)}
+                <p className="text-xl font-semibold">
+                  <Delta value={totals.gain} pct={totals.gainPct} unknown={NO_TOTAL} />
                 </p>
               </div>
             </div>
@@ -261,7 +281,8 @@ export default function InvestmentsSection({ data, labelFor }: { data: Investmen
                 : linked.length === data.accounts.length
                   ? "Counted once, through the Stash account each feeds (Account Balances). "
                   : "Accounts that feed a Stash account count there; the rest are added to Total Net Worth. "}
-              Plaid updates holdings after each market day, not live. Nothing here touches your budget.
+              Today is price movement since the previous close; Total is against what was paid. Plaid updates holdings a
+              few times a day at most, not live. Nothing here touches your budget.
             </p>
           </>
         )}

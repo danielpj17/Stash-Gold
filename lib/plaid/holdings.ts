@@ -93,7 +93,7 @@ async function storeHoldings(sql: Sql, userId: string, itemRowId: string, res: P
   `) as Array<{ account_id: string }>;
   const accountIds = known.map((r) => String(r.account_id));
   const today = localDate(new Date().toISOString(), await loadScopeTimezone(sql, userId));
-  const { holdings, securities, prices, values } = readHoldings(res, { today, accountIds: new Set(accountIds) });
+  const { holdings, securities, prices, closes, values } = readHoldings(res, { today, accountIds: new Set(accountIds) });
 
   await sql.transaction([
     sql`
@@ -130,6 +130,17 @@ async function storeHoldings(sql: Sql, userId: string, itemRowId: string, res: P
           ${prices.map((p) => p.price)}::numeric[]
         ) AS p(security_id, price_date, price)
       ON CONFLICT (user_id, security_id, price_date) DO UPDATE SET price = EXCLUDED.price, updated_at = now()
+    `,
+    // Plaid's own earlier close: the day's change from the first fetch on.
+    // Never over a price the brokerage gave for that date.
+    sql`
+      INSERT INTO plaid_security_prices (user_id, security_id, price_date, price)
+      SELECT ${userId}::uuid, p.security_id, p.price_date, p.price
+        FROM unnest(
+          ${closes.map((p) => p.securityId)}::text[], ${closes.map((p) => p.priceDate)}::date[],
+          ${closes.map((p) => p.price)}::numeric[]
+        ) AS p(security_id, price_date, price)
+      ON CONFLICT (user_id, security_id, price_date) DO NOTHING
     `,
     sql`
       INSERT INTO plaid_investment_values (user_id, account_id, value_date, value, cost_basis)
