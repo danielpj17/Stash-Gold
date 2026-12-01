@@ -329,3 +329,62 @@ describe("a Plaid line through decide()", () => {
     expect(plan).toMatchObject({ action: "duplicate", transactionId: "tr-1" });
   });
 });
+
+describe("a transfer between two fed accounts, seen from both ends", () => {
+  // Plaid cuts Wells Fargo's text short: neither line carries a last four.
+  const SAVINGS: AccountRef = { ...CHECKING, id: "acct-savings", name: "Savings", kind: "savings", isDefault: false, alertLast4: null };
+  const ACCTS = [CARD, CHECKING, SAVINGS];
+  const out = plaid({
+    transaction_id: "tx_out",
+    account_id: "plaid_chk",
+    amount: 200,
+    authorized_date: null,
+    name: "ONLINE TRANSFER TO DOE J WAY2SAVE SAVINGS X",
+    merchant_name: null,
+    original_description: "ONLINE TRANSFER TO DOE J WAY2SAVE SAVINGS X",
+    personal_finance_category: { primary: "TRANSFER_OUT", detailed: "TRANSFER_OUT_SAVINGS" },
+  });
+  const into = plaid({
+    transaction_id: "tx_in",
+    account_id: "plaid_sav",
+    amount: -200,
+    authorized_date: null,
+    name: "ONLINE TRANSFER FROM DOE J EVERYDAY CHECKIN",
+    merchant_name: null,
+    original_description: "ONLINE TRANSFER FROM DOE J EVERYDAY CHECKIN",
+    personal_finance_category: { primary: "TRANSFER_IN", detailed: "TRANSFER_IN_ACCOUNT_TRANSFER" },
+  });
+  const halfRow = (over: Partial<CandidateRow>) =>
+    row({ id: "half", kind: "transfer", account: null, amountCents: 20000, isPending: false, eventKind: "transfer", occurredAt: `${POSTED_DAY}T12:00:00.000Z`, ...over });
+
+  it("checking's line first: Checking → ?, waiting", () => {
+    const plan = decideFeed(out, CHECKING, [], ACCTS);
+    expect(plan).toMatchObject({ action: "create", reason: "transfer_side_unknown" });
+    if (plan.action !== "create") return;
+    expect(plan.transactions[0]).toMatchObject({ kind: "transfer", transferFrom: CHECKING.id, transferTo: null });
+  });
+
+  it("savings' line completes it instead of adding ? → Savings", () => {
+    const waiting = halfRow({ transferFrom: CHECKING.id, eventGmailMessageId: "plaid:tx_out", eventFeedAccountId: "plaid_chk" });
+    expect(decideFeed(into, SAVINGS, [waiting], ACCTS)).toMatchObject({
+      action: "link",
+      reason: "completed_transfer_side",
+      transactionId: "half",
+      update: { id: "half", transferTo: SAVINGS.id, reviewStatus: "confirmed" },
+    });
+  });
+
+  it("in the other order too", () => {
+    const waiting = halfRow({ transferTo: SAVINGS.id, eventGmailMessageId: "plaid:tx_in", eventFeedAccountId: "plaid_sav" });
+    expect(decideFeed(out, CHECKING, [waiting], ACCTS)).toMatchObject({
+      action: "link",
+      transactionId: "half",
+      update: { id: "half", transferFrom: CHECKING.id, reviewStatus: "confirmed" },
+    });
+  });
+
+  it("once complete, a repeat of either line is already recorded", () => {
+    const done = halfRow({ transferFrom: CHECKING.id, transferTo: SAVINGS.id, reviewStatus: "confirmed", eventGmailMessageId: "plaid:tx_out", eventFeedAccountId: "plaid_chk" });
+    expect(decideFeed(into, SAVINGS, [done], ACCTS)).toMatchObject({ action: "duplicate", transactionId: "half" });
+  });
+});

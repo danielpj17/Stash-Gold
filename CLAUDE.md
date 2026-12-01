@@ -326,7 +326,10 @@ and rationale: `docs/email-sync-plan.md`. Setup: `docs/email-sync-setup.md`.
   rule, not a fallback. Likewise a card's "payment received" names no payer:
   the card's **Payments come from** (`payments_from_account_id`, 009) is the
   stated answer, used only when the email names nothing and that account is
-  live. The API checks it's another live account in the same scope.
+  live. The API checks it's another live account in the same scope. It is a
+  default, not evidence: `decideTransfer` first looks for a waiting half or
+  recorded payment as if the payer were unknown (`statedFrom`), so a payment
+  from a different account pairs instead of doubling.
 - **Parsers** live in `lib/email/parsers/`, registered in `lib/email/registry.ts`,
   each with fixtures under `__fixtures__/`. Bank parsers are added one at a
   time from real, scrubbed alerts (`npm run email:export`); the Venmo parser's
@@ -348,14 +351,19 @@ and rationale: `docs/email-sync-plan.md`. Setup: `docs/email-sync-setup.md`.
 - **Transfers between your own accounts** (card payments, checking → savings):
   a non-Venmo alert of kind `transfer` becomes ONE transfer row
   (`decideTransfer`, shared with Venmo legs). The other side is the account
-  the email names by last 4 (this parser's accounts first); unknown → waits as
-  "Which account?" in To categorize, never a guess. It links to a hand-logged
-  transfer and pairs with the other bank's email within
+  the email names by last 4 (this parser's accounts first) — its alert last 4
+  or the one its bank reports through the feed (`feedLast4s`, from
+  `plaid_accounts.mask`; routing an alert still uses `alert_last4` alone);
+  unknown → waits as "Which account?" in To categorize, never a guess. It
+  links to a hand-logged transfer and pairs with the other bank's email within
   `transferMatchWindowDays`; two emails of the *same* type are two transfers
   unless it's the same email again. Rollback: `enableAccountTransfers`.
-  A card payment seen from both ends, each naming only its own side (the
-  bank's "CAPITAL ONE ONLINE PMT", the card's "payment received"), pairs in
-  either order — `waitingOtherHalf`, into a credit card, one candidate only.
+  A transfer seen from both ends, each naming only its own side (the bank's
+  "CAPITAL ONE ONLINE PMT" and the card's "payment received"; checking's and
+  savings' Plaid lines, cut short with no last 4), pairs in either order —
+  `waitingOtherHalf`: any two of your accounts, opposite ends, exactly one
+  candidate. A Venmo side is left to `waitingVenmoHalf`, which also reads the
+  bank line's wording.
 - **Posted-activity summaries** (Wells Fargo "Your account update is here"):
   one email listing several posted deposits/withdrawals. Everything else is
   one transaction per event, so the pipeline **splits** it into child events

@@ -22,6 +22,7 @@ type AccountRow = {
   payments_from_account_id: string | null;
   unattended_action: string | null;
   venmo_feed: boolean;
+  feed_last4s: string[] | null;
 };
 
 /**
@@ -31,6 +32,12 @@ type AccountRow = {
  * `venmo_feed`: a live Venmo bank-feed connection feeds this account — the
  * institution Plaid names, not a guess from line text — so it is a Venmo
  * account even with no Venmo email set up (decide.ts `isVenmoAccount`).
+ *
+ * `feed_last4s`: the last four the BANK reports (`plaid_accounts.mask`) for
+ * each bank account a live connection feeds into this one. Only for naming
+ * the other side of a transfer (decide.ts `hasLast4`) — an account made with
+ * Add to Stash has no `alert_last4`. Alert routing still uses `alert_last4`
+ * alone (accountResolution.ts).
  */
 export async function loadAlertAccounts(sql: Sql, userId: string): Promise<AccountRef[]> {
   const rows = (await sql`
@@ -45,7 +52,17 @@ export async function loadAlertAccounts(sql: Sql, userId: string): Promise<Accou
                 AND NOT pa.skip
                 AND i.removed_at IS NULL
                 AND i.institution_name ILIKE '%venmo%'
-           ) AS venmo_feed
+           ) AS venmo_feed,
+           ARRAY(
+             SELECT DISTINCT right(regexp_replace(pa.mask, '[^0-9]', '', 'g'), 4)
+               FROM plaid_accounts pa
+               JOIN plaid_items i ON i.user_id = pa.user_id AND i.id = pa.plaid_item_id
+              WHERE pa.user_id = fa.user_id
+                AND pa.financial_account_id = fa.id
+                AND NOT pa.skip
+                AND i.removed_at IS NULL
+                AND length(regexp_replace(COALESCE(pa.mask, ''), '[^0-9]', '', 'g')) >= 4
+           ) AS feed_last4s
       FROM financial_accounts fa
      WHERE fa.user_id = ${userId} AND fa.deleted_at IS NULL
      ORDER BY fa.sort_order ASC, fa.created_at ASC
@@ -62,6 +79,7 @@ export async function loadAlertAccounts(sql: Sql, userId: string): Promise<Accou
     paymentsFrom: r.payments_from_account_id ? String(r.payments_from_account_id) : null,
     unattendedAction: r.unattended_action === "auto_guess" ? "auto_guess" : "keep_in_review",
     isVenmo: r.venmo_feed === true,
+    feedLast4s: Array.isArray(r.feed_last4s) ? r.feed_last4s.map(String) : [],
   }));
 }
 

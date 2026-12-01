@@ -42,6 +42,12 @@ export type AccountRef = {
    * with no Venmo email set up. See `isVenmoAccount`.
    */
   isVenmo?: boolean;
+  /**
+   * The last fours the bank itself reports for the bank accounts a live
+   * connection feeds into this one (`plaid_accounts.mask`, context.ts). See
+   * `hasLast4`.
+   */
+  feedLast4s?: string[];
 };
 
 /**
@@ -50,6 +56,16 @@ export type AccountRef = {
  */
 export function isVenmoAccount(a: AccountRef): boolean {
   return a.alertSource === "venmo" || a.isVenmo === true;
+}
+
+/**
+ * Does `last4` name this account, as the OTHER side of a transfer or a
+ * Venmo funding source? Its alert setting, or the number its bank reports
+ * through the feed — an account made with Add to Stash has only the latter.
+ * Never used to route an alert (that stays `alert_last4`, accountResolution.ts).
+ */
+function hasLast4(a: AccountRef, last4: string): boolean {
+  return a.alertLast4 === last4 || (a.feedLast4s ?? []).includes(last4);
 }
 
 export type CandidateRow = {
@@ -536,7 +552,8 @@ function venmoAccounts(ctx: DecideContext): AccountRef[] {
 
 function accountByLast4(ctx: DecideContext, hint: AccountHint | "balance" | undefined): AccountRef | null {
   if (!hint || hint === "balance" || !hint.last4) return null;
-  const hits = ctx.accounts.filter((a) => a.alertLast4 === hint.last4);
+  const last4 = hint.last4;
+  const hits = ctx.accounts.filter((a) => hasLast4(a, last4));
   return hits.length === 1 ? hits[0] : null;
 }
 
@@ -651,31 +668,44 @@ function isSeparateSameTypeEmail(c: CandidateRow, ctx: DecideContext): boolean {
 }
 
 /**
- * A card payment seen from both ends, each naming only its own side: the
- * paying bank's line ("CAPITAL ONE ONLINE PMT" — no card) and the card's
- * "payment received" (no paying account). Neither shares a known side with
- * the other, so matchingTransfer can't pair them; whichever arrives second
- * completes the first. Only into a credit card, and only when exactly one
- * transfer is waiting — never a guess between two.
+ * Money moved between two of your own accounts, seen from both ends, each
+ * line naming only its own side:
+ *   - a card payment: the paying bank's "CAPITAL ONE ONLINE PMT" (no card)
+ *     and the card's "payment received" (no paying account);
+ *   - checking ↔ savings: Plaid cuts Wells Fargo's text short, so
+ *     "ONLINE TRANSFER TO DOE J WAY2SAVE SAVINGS X" carries no last four,
+ *     nor does savings' "ONLINE TRANSFER FROM … CHECKIN";
+ *   - any other pair of your accounts, at any banks.
+ * Neither shares a known side with the other, so matchingTransfer can't pair
+ * them; whichever arrives second completes the first.
+ *
+ * Opposite ends only: the waiting row knows the side this leg doesn't, and it
+ * is a different account of yours. Same amount, within `windowDays`, and
+ * exactly one such row — never a guess between two. A side that is a Venmo
+ * account is left to waitingVenmoHalf, which also reads the bank line's
+ * wording ("VENMO CASHOUT"), so a bank's "ONLINE TRANSFER FROM SAVINGS" is
+ * never taken for a Venmo cash-out.
  */
 function waitingOtherHalf(
   ctx: DecideContext,
   leg: { from: string | null; to: string | null },
   windowDays: number,
 ): CandidateRow | null {
-  const isCard = (id: string | null) => id !== null && ctx.accounts.some((x) => x.id === id && x.kind === "credit_card");
-  const knowsFrom = leg.from !== null && leg.to === null;
-  const knowsTo = leg.from === null && leg.to !== null;
+  const ownIds = new Set(ctx.accounts.filter((x) => !isVenmoAccount(x)).map((x) => x.id));
+  const own = (id: string | null): id is string => id !== null && ownIds.has(id);
+  const knowsFrom = own(leg.from) && leg.to === null;
+  const knowsTo = leg.from === null && own(leg.to);
   if (!knowsFrom && !knowsTo) return null;
   const hits = ctx.candidates.filter(
     (c) =>
       c.kind === "transfer" &&
       c.reviewStatus === "needs_review" &&
+      c.emailEventId !== ctx.event.id &&
       c.amountCents === ctx.alert.amountCents &&
       dayDiff(c.occurredAt, ctx.occurredAt, ctx.timeZone) <= windowDays &&
       (knowsFrom
-        ? c.transferFrom === null && isCard(c.transferTo) && c.transferTo !== leg.from
-        : c.transferTo === null && c.transferFrom !== null && isCard(leg.to) && c.transferFrom !== leg.to),
+        ? c.transferFrom === null && own(c.transferTo) && c.transferTo !== leg.from
+        : c.transferTo === null && own(c.transferFrom) && c.transferFrom !== leg.to),
   );
   return hits.length === 1 ? hits[0] : null;
 }
@@ -744,10 +774,16 @@ const TRANSFER_REASONS: Record<TransferFlavor, { completed: string; recorded: st
 function decideTransfer(ctx: DecideContext, leg: Leg | AccountLeg, flavor: TransferFlavor): Plan {
   const cfg = cfgOf(ctx);
   const reasons = TRANSFER_REASONS[flavor];
+  // A card's "Payments come from" is a default, not evidence: the record of
+  // what actually happened — another bank's line for this payment, or one
+  // logged by hand — is looked for as if the payer were unknown, so a payment
+  // made from a different account pairs with it rather than doubling it. The
+  // default only fills a side nothing else names.
+  const probe = "statedFrom" in leg && leg.statedFrom ? { ...leg, from: null } : leg;
   const existing =
     flavor === "venmo"
-      ? matchingTransfer(ctx, leg)
-      : matchingTransfer(ctx, leg, cfg.transferMatchWindowDays).filter((c) => !isSeparateSameTypeEmail(c, ctx));
+      ? matchingTransfer(ctx, probe)
+      : matchingTransfer(ctx, probe, cfg.transferMatchWindowDays).filter((c) => !isSeparateSameTypeEmail(c, ctx));
   if (existing.length >= 1) {
     const row = existing[0];
     const fill = fillUnknownSides(row, leg);
@@ -778,7 +814,7 @@ function decideTransfer(ctx: DecideContext, leg: Leg | AccountLeg, flavor: Trans
 
   if (flavor === "account") {
     const windowDays = ctx.alert.postedSummary ? cfg.postedSummaryMatchDays : cfg.transferMatchWindowDays;
-    const half = waitingOtherHalf(ctx, leg, windowDays);
+    const half = waitingOtherHalf(ctx, probe, windowDays);
     const fill = half ? fillUnknownSides(half, leg) : null;
     if (half && fill) {
       return { action: "link", status: "linked", reason: reasons.completed, transactionId: half.id, update: fill };
@@ -813,7 +849,13 @@ function decideTransfer(ctx: DecideContext, leg: Leg | AccountLeg, flavor: Trans
   };
 }
 
-type AccountLeg = { from: string | null; to: string | null; description: string };
+type AccountLeg = {
+  from: string | null;
+  to: string | null;
+  description: string;
+  /** `from` is the card's "Payments come from" default, not named by the email. */
+  statedFrom?: boolean;
+};
 
 /**
  * The account an email names by its last four, as the OTHER side of a
@@ -823,7 +865,8 @@ type AccountLeg = { from: string | null; to: string | null; description: string 
  */
 function counterpartByLast4(ctx: DecideContext, hint: AccountHint | "balance" | undefined): AccountRef | null {
   if (!hint || hint === "balance" || !hint.last4) return null;
-  const hits = ctx.accounts.filter((a) => a.alertLast4 === hint.last4);
+  const last4 = hint.last4;
+  const hits = ctx.accounts.filter((a) => hasLast4(a, last4));
   const own = hits.filter((a) => a.alertSource === ctx.parser.id);
   if (own.length === 1) return own[0];
   return hits.length === 1 ? hits[0] : null;
@@ -849,7 +892,8 @@ export function accountTransferLeg(ctx: DecideContext): AccountLeg | null {
     !out && ctx.account.kind === "credit_card" && ctx.account.paymentsFrom !== ctx.account.id
       ? (ctx.accounts.find((x) => x.id === ctx.account.paymentsFrom)?.id ?? null)
       : null;
-  const other = counterpartByLast4(ctx, a.fundingSource)?.id ?? statedPayer;
+  const named = counterpartByLast4(ctx, a.fundingSource)?.id ?? null;
+  const other = named ?? statedPayer;
   const from = out ? ctx.account.id : other;
   const to = out ? other : ctx.account.id;
   const toKind = ctx.accounts.find((x) => x.id === to)?.kind;
@@ -857,7 +901,7 @@ export function accountTransferLeg(ctx: DecideContext): AccountLeg | null {
   // looks for, so these reconcile exactly like a hand-logged transfer.
   const description =
     toKind === "credit_card" || /\b(?:payment|pmt)\b/i.test(a.merchantRaw) ? "Card payment" : "Transfer";
-  return { from, to, description };
+  return { from, to, description, ...(named === null && statedPayer !== null ? { statedFrom: true } : {}) };
 }
 
 /**

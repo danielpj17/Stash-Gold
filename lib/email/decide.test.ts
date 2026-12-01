@@ -1118,10 +1118,111 @@ describe("a card payment's two halves pair in either order", () => {
     expect(decide(c1({ candidates: [waitingFromBank({ amountCents: 1071 })] }))).toMatchObject({ action: "create" });
   });
 
-  it("only into a credit card: a checking → ? half never pairs with a savings deposit", () => {
+  it("any account, not just a card: a checking → ? half is completed by savings' deposit", () => {
     const SAV: AccountRef = { ...CHK, id: "acct-sav", name: "Savings", kind: "savings", alertLast4: "3333" };
     const plan = decide(c1({ account: SAV, accounts: [CHK, SAV, C1], parser: { id: "wellsfargo", accountKey: "last4" }, alert: { ...cardEmail, accountHint: { last4: "3333" } }, candidates: [waitingFromBank()] }));
+    expect(plan).toMatchObject({ action: "link", reason: "completed_transfer_side", transactionId: "tx-half", update: { transferTo: SAV.id, reviewStatus: "confirmed" } });
+  });
+});
+
+describe("a transfer between your own accounts: its two halves pair in either order", () => {
+  // Plaid's Wells Fargo text is cut short — no last four on either side.
+  const CHK: AccountRef = { ...CARD, id: "acct-chk", name: "Checking", kind: "checking", alertSource: null, alertLast4: null };
+  const SAV: AccountRef = { ...CHK, id: "acct-sav", name: "Savings", kind: "savings" };
+  const OTHER_CHK: AccountRef = { ...CHK, id: "acct-chk-2", name: "Joint Checking" };
+  const ACCTS = [CHK, SAV, OTHER_CHK, CARD, VENMO_D];
+
+  const leg = (account: AccountRef, direction: "in" | "out", over: Partial<ParsedAlert> = {}) =>
+    alert({
+      kind: "transfer",
+      transferDirection: direction,
+      amountCents: 20000,
+      merchantRaw: direction === "out" ? "ONLINE TRANSFER TO DOE J WAY2SAVE SAVINGS X" : "ONLINE TRANSFER FROM DOE J EVERYDAY CHECKIN",
+      accountHint: {},
+      isPending: false,
+      postedSummary: true,
+      ...over,
+    });
+  const at = (account: AccountRef, a: ParsedAlert, over: Partial<DecideContext> = {}) =>
+    ctx({ parser: { id: "plaid", accountKey: "last4" }, account, accounts: ACCTS, merchant: null, alert: a, ...over });
+  const half = (over: Partial<CandidateRow>) =>
+    row({ id: "tx-half", kind: "transfer", amountCents: 20000, account: null, reviewStatus: "needs_review", isPending: false, merchantId: null, eventKind: "transfer", emailEventId: "ev-half", eventGmailMessageId: "plaid:half", ...over });
+
+  it("checking's line first waits for the other side", () => {
+    const plan = decide(at(CHK, leg(CHK, "out")));
+    expect(plan).toMatchObject({ action: "create", reason: "transfer_side_unknown" });
+    if (plan.action !== "create") return;
+    expect(plan.transactions[0]).toMatchObject({ transferFrom: CHK.id, transferTo: null, reviewStatus: "needs_review" });
+  });
+
+  it("savings' line then completes it — one transfer, not two halves", () => {
+    const plan = decide(at(SAV, leg(SAV, "in"), { candidates: [half({ transferFrom: CHK.id, transferTo: null })] }));
+    expect(plan).toMatchObject({ action: "link", reason: "completed_transfer_side", transactionId: "tx-half", update: { id: "tx-half", transferTo: SAV.id, reviewStatus: "confirmed" } });
+  });
+
+  it("…and the other way round: savings' line first, checking's completes it", () => {
+    const plan = decide(at(CHK, leg(CHK, "out"), { candidates: [half({ transferFrom: null, transferTo: SAV.id })] }));
+    expect(plan).toMatchObject({ action: "link", transactionId: "tx-half", update: { transferFrom: CHK.id, reviewStatus: "confirmed" } });
+  });
+
+  it("two halves waiting for that amount: never a guess between them", () => {
+    const plan = decide(
+      at(SAV, leg(SAV, "in"), { candidates: [half({ transferFrom: CHK.id }), half({ id: "tx-half-2", emailEventId: "ev-half-2", transferFrom: OTHER_CHK.id })] }),
+    );
+    expect(plan).toMatchObject({ action: "create", reason: "transfer_side_unknown" });
+  });
+
+  it("never pairs two ends of the same account", () => {
+    const plan = decide(at(CHK, leg(CHK, "out"), { candidates: [half({ transferFrom: null, transferTo: CHK.id })] }));
     expect(plan).toMatchObject({ action: "create" });
+  });
+
+  it("never pairs two halves going the same way", () => {
+    const plan = decide(at(SAV, leg(SAV, "in"), { candidates: [half({ transferFrom: null, transferTo: CHK.id })] }));
+    expect(plan).toMatchObject({ action: "create" });
+  });
+
+  it("a different amount, or too many days apart, doesn't pair", () => {
+    expect(decide(at(SAV, leg(SAV, "in"), { candidates: [half({ transferFrom: CHK.id, amountCents: 20001 })] }))).toMatchObject({ action: "create" });
+    expect(decide(at(SAV, leg(SAV, "in"), { candidates: [half({ transferFrom: CHK.id, occurredAt: hours(-24 * 8) })] }))).toMatchObject({ action: "create" });
+  });
+
+  it("an answered half (confirmed) is a finished transfer, not a waiting one", () => {
+    const plan = decide(at(SAV, leg(SAV, "in"), { candidates: [half({ transferFrom: CHK.id, reviewStatus: "confirmed" })] }));
+    expect(plan).toMatchObject({ action: "create" });
+  });
+
+  it("leaves a Venmo half to the Venmo rule, which reads the bank line's wording", () => {
+    const plan = decide(at(CHK, leg(CHK, "out"), { candidates: [half({ transferFrom: null, transferTo: VENMO_D.id })] }));
+    expect(plan).toMatchObject({ action: "create" });
+  });
+});
+
+describe("the bank's own last four names the other side (an account made with Add to Stash)", () => {
+  const CHK: AccountRef = { ...CARD, id: "acct-chk", name: "Checking", kind: "checking", alertSource: null, alertLast4: null, feedLast4s: ["1212"] };
+  const SAV: AccountRef = { ...CHK, id: "acct-sav", name: "Savings", kind: "savings", feedLast4s: ["3434"] };
+  const out = alert({ kind: "transfer", transferDirection: "out", amountCents: 20000, merchantRaw: "ONLINE TRANSFER TO SAVINGS XXXXXX3434", accountHint: {}, fundingSource: { last4: "3434" }, isPending: false });
+  const at = (over: Partial<DecideContext> = {}) =>
+    ctx({ parser: { id: "plaid", accountKey: "last4" }, account: CHK, accounts: [CHK, SAV, CARD], merchant: null, alert: out, ...over });
+
+  it("a line naming savings by the number its bank reports is a complete transfer", () => {
+    const plan = decide(at());
+    expect(plan).toMatchObject({ action: "create", reason: "account_transfer" });
+    if (plan.action !== "create") return;
+    expect(plan.transactions[0]).toMatchObject({ transferFrom: CHK.id, transferTo: SAV.id, reviewStatus: "confirmed" });
+  });
+
+  it("two accounts with that number: unknown, never a guess", () => {
+    const twin: AccountRef = { ...SAV, id: "acct-sav-2", feedLast4s: [], alertLast4: "3434" };
+    expect(decide(at({ accounts: [CHK, SAV, twin, CARD] }))).toMatchObject({ action: "create", reason: "transfer_side_unknown" });
+  });
+
+  it("a Venmo receipt's funding card is found the same way", () => {
+    const visa: AccountRef = { ...CARD, alertLast4: null, feedLast4s: ["4821"] };
+    const paid = alert({ kind: "payment_sent", amountCents: 2500, merchantRaw: "Pat Doe", counterparty: "Pat Doe", accountHint: {}, fundingSource: { last4: "4821" }, isPending: false });
+    const plan = decide(ctx({ parser: { id: "venmo", accountKey: "forwarded_from" }, account: VENMO_D, accounts: [visa, CHECKING, VENMO_D], merchant: null, alert: paid }));
+    if (plan.action !== "create") throw new Error(plan.action);
+    expect(plan.transactions).toContainEqual(expect.objectContaining({ ref: "venmo_transfer", transferFrom: visa.id, transferTo: VENMO_D.id }));
   });
 });
 describe("a card's \"Payments come from\" (migration 009)", () => {
@@ -1151,6 +1252,19 @@ describe("a card's \"Payments come from\" (migration 009)", () => {
   it("the bank's summary line already waiting (checking → ?): the card's email completes it", () => {
     const waiting = row({ id: "tx-half", kind: "transfer", amountCents: 1070, account: null, transferFrom: CHK.id, transferTo: null, reviewStatus: "needs_review", isPending: false, merchantId: null, source: "email", emailEventId: "ev-sum", eventGmailMessageId: "gm-sum#2", eventKind: "transfer", eventMerchantKey: merchantKey("CAPITAL ONE ONLINE PMT") });
     expect(decide(c1({ candidates: [waiting] }))).toMatchObject({ action: "link", transactionId: "tx-half", update: { transferTo: C1.id, reviewStatus: "confirmed" } });
+  });
+
+  it("paid from a DIFFERENT account than the default: pairs with that account's waiting half", () => {
+    const JOINT: AccountRef = { ...CHK, id: "acct-joint", name: "Joint Checking", alertLast4: "5656" };
+    const waiting = row({ id: "tx-half", kind: "transfer", amountCents: 1070, account: null, transferFrom: JOINT.id, transferTo: null, reviewStatus: "needs_review", isPending: false, merchantId: null, source: "email", emailEventId: "ev-j", eventGmailMessageId: "plaid:j", eventKind: "transfer", eventMerchantKey: merchantKey("CAPITAL ONE ONLINE PMT") });
+    const plan = decide(c1({ accounts: [CHK, JOINT, C1, CARD], candidates: [waiting] }));
+    expect(plan).toMatchObject({ action: "link", transactionId: "tx-half", update: { transferTo: C1.id, reviewStatus: "confirmed" } });
+  });
+
+  it("…and is a duplicate of that account's payment already recorded in full", () => {
+    const JOINT: AccountRef = { ...CHK, id: "acct-joint", name: "Joint Checking", alertLast4: "5656" };
+    const recorded = row({ id: "tx-full", kind: "transfer", amountCents: 1070, account: null, transferFrom: JOINT.id, transferTo: C1.id, reviewStatus: "confirmed", isPending: false, merchantId: null, source: "email", emailEventId: "ev-j", eventGmailMessageId: "gm-j", eventKind: "transfer", eventMerchantKey: merchantKey("CAPITAL ONE ONLINE PMT") });
+    expect(decide(c1({ accounts: [CHK, JOINT, C1, CARD], candidates: [recorded] }))).toMatchObject({ action: "duplicate", transactionId: "tx-full" });
   });
 
   it("only a card: a payment INTO checking never borrows a setting", () => {
