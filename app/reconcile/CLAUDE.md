@@ -386,6 +386,52 @@ The account-detail review section exposes this via filter chips: **Needs expense
 
 **Note:** `unmatchedCategory` is only present on freshly-matched rows. Rows cached before this field existed need a **Re-match from sheet** to populate it.
 
+### Bank feed as a statement
+
+An account a bank connection feeds needs no CSV: its **posted** Plaid lines are
+its statement rows. `/match` reads them itself
+(`lib/plaid/statementFeed.ts` → PURE `lib/plaid/statementLines.ts`) and adds
+them to whatever CSV rows the request carried, in one `findMatches` run.
+
+- **Hash = `plaid:<transaction_id>`**, never a `generateTransactionHash` value,
+  so a feed line can't collide with an uploaded row and no frozen function
+  changed. Claims, processed markers, dismissals, rejected pairs and the match
+  cache all take it as an opaque string.
+- **One line per Plaid transaction**: the latest version of
+  `plaid:<id>` / `plaid:<id>@<cents>-<p>`; pending lines are left out (the
+  posted line that replaces one has its own id). Raw fields are read one by one
+  in SQL (never the stored line), falling back to `parsed` once the 90-day
+  purge has emptied `raw_text`.
+- **Description = Plaid's cleaned name** (`merchant_name`, else `name`), the
+  bank's `original_description` as a fallback. The bank text rides along as
+  `bankText` (tooltip). `BankLineDescription` adds the "Plaid" tag.
+- **Sign** follows the account's CSV convention (`toStatementAmount`):
+  negative = money out unless `outflow_is_positive`. Matching uses absolute
+  amounts; this only classifies the unmatched bucket.
+- **The pipeline's own link is the match.** A line the email pipeline recorded
+  as a row (`email_events.transaction_id`, status created / linked / followup /
+  duplicate) comes back as `exact_match` with `feedLinked: true` before
+  `findMatches`, and that row leaves the pool. It is **never saved as a
+  claim**: both auto-claim loops skip `feedLinked`, so the row stays editable
+  (Don't categorize, a tip) and follows its kind if that changes. Skipped when
+  the pair is rejected, the row is claimed by another line, or (transfer) this
+  account already holds a leg.
+- **Disconnect** on a `feedLinked` row has no claim to delete, so the handler
+  records the pair from the match itself — otherwise the rematch would restore
+  it.
+- **Transfers**: a feed-linked leg is not a transfer claim, so
+  `feedTransferLegAccounts` counts it. A transfer is complete when each side
+  that is a real account has a feed leg or a claimed leg (Other/Cash have no
+  statement).
+- **Everything else is a statement row**: auto-matches are claimed like an
+  upload's; the rest is review, claim, split, dismiss.
+- **When it runs**: `rematchAllStoredAccounts` includes every account from
+  `/api/reconciliation/feed-accounts`, and the page re-matches just those once
+  per load (new lines arrive all day). `only` limits a rematch to some accounts.
+- **Balances**: a fed account's balance is the bank's. `lib/statementBalances.ts`
+  ignores `plaid:` claims when deciding which entries an uploaded statement
+  covers, or a feed-claimed entry would vanish from "Stash's own count".
+
 ### Pending-amount suggestion (email sync) — deliberately NOT part of findMatches
 
 Card-alert rows (`source = 'email'`) are ordinary logged entries to the matcher, and because they carry the right account and a real date, the existing same-account exact branch auto-matches them more often than hand-logged rows. Nothing in `findMatches` changed for them.

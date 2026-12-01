@@ -32,6 +32,13 @@ export type BankTransaction = {
   description: string;
   hash: string;
   raw?: string[];
+  /**
+   * Set on a bank-feed line (lib/plaid/statementLines.ts), whose hash is
+   * `plaid:<transaction_id>` rather than a generateTransactionHash value.
+   */
+  feed?: "plaid";
+  /** A feed line's statement text as the bank wrote it, when Plaid sent it. */
+  bankText?: string;
 };
 
 export type SheetExpenseLike = {
@@ -109,6 +116,12 @@ export type MatchResult = {
    * Only ever set when matchType === "unmatched".
    */
   unmatchedCategory?: "income" | "internal_transfer" | "no_candidate";
+  /**
+   * A bank-feed line matched to the row the email pipeline recorded it as —
+   * restored on every match, never saved as a claim (so the row stays
+   * editable in To categorize). Disconnecting it records a rejected pair.
+   */
+  feedLinked?: boolean;
 };
 
 export type MerchantMemoryEntry = {

@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { getAccount, toBankProfile } from "@/lib/accounts";
 import type { Sql } from "@/lib/db";
+import { errorMessage } from "@/lib/logError";
+import { loadFeedStatementLines } from "@/lib/plaid/statementFeed";
+import { toStatementAmount } from "@/lib/plaid/statementLines";
 import {
   findMatches,
   mapBankRowsToTransactions,
@@ -306,7 +309,11 @@ export async function POST(request: NextRequest) {
   if (!account) {
     return NextResponse.json({ error: "Account not found" }, { status: 404 });
   }
-  if (!account.csvProfile) {
+  const rows = normalizeCsvRows(body.rows);
+  // Uploaded rows need the account's confirmed CSV format. An account a bank
+  // connection feeds can be matched with no CSV at all: its statement is the
+  // feed (below).
+  if (!account.csvProfile && rows.length > 0) {
     return NextResponse.json(
       {
         error: "This account has no CSV format set up yet.",
@@ -316,9 +323,6 @@ export async function POST(request: NextRequest) {
       { status: 409 },
     );
   }
-  const bankProfile = toBankProfile(account.csvProfile);
-
-  const rows = normalizeCsvRows(body.rows);
   const sheetExpenses = normalizeSheetExpenses(body.sheetExpenses);
   const sheetTransfers = normalizeSheetTransfers(body.sheetTransfers);
   // Always an explicit list. findMatches must never fall back to reading every
@@ -327,10 +331,40 @@ export async function POST(request: NextRequest) {
     ? body.processedHashes.map((h) => String(h))
     : [];
 
-  const bankTransactions = mapBankRowsToTransactions(accountName, rows, bankProfile).map((tx) => ({
-    ...tx,
-    accountName,
-  }));
+  const csvTransactions = account.csvProfile
+    ? mapBankRowsToTransactions(accountName, rows, toBankProfile(account.csvProfile)).map((tx) => ({
+        ...tx,
+        accountName,
+      }))
+    : [];
+
+  // The bank feed as a statement (lib/plaid/statementLines.ts): every posted
+  // Plaid line on this account, hashed `plaid:<id>` so it can never collide
+  // with an uploaded row. Read in the account's CSV sign convention so both
+  // kinds of line classify alike in one findMatches run.
+  const outflowIsPositive = account.csvProfile?.outflowIsPositive === true;
+  let feedLines: Awaited<ReturnType<typeof loadFeedStatementLines>> = [];
+  try {
+    feedLines = await loadFeedStatementLines(sql, userId, accountName);
+  } catch (err) {
+    // Bank-feed tables missing (database predates migration 011): CSV only.
+    console.error("match: bank feed lines unavailable", errorMessage(err));
+  }
+  const linkedTransactionByHash = new Map<string, string>();
+  const feedTransactions = feedLines.map((line) => {
+    if (line.linkedTransactionId) linkedTransactionByHash.set(line.hash, line.linkedTransactionId);
+    return {
+      accountName,
+      date: line.date,
+      amount: toStatementAmount(line.plaidAmount, outflowIsPositive),
+      description: line.description,
+      hash: line.hash,
+      feed: "plaid" as const,
+      ...(line.bankText ? { bankText: line.bankText } : {}),
+    };
+  });
+
+  const bankTransactions = [...csvTransactions, ...feedTransactions];
   const bankHashes = Array.from(new Set(bankTransactions.map((tx) => tx.hash)));
   const claimLinksByHash = await getClaimLinksByBankHashes(sql, userId, bankHashes);
 
@@ -377,9 +411,55 @@ export async function POST(request: NextRequest) {
 
   const claimedMatches: Awaited<ReturnType<typeof findMatches>> = [];
   const unclaimedBankTransactions: typeof bankTransactions = [];
+  const rejectedPairSet = new Set(rejectedPairs);
+  /** Expense rows a feed line was recorded as: out of findMatches' pool. */
+  const feedLinkedExpenseRowIds = new Set<string>();
   for (const tx of bankTransactions) {
     const links = claimLinksByHash.get(tx.hash);
     if (!links || links.length === 0) {
+      // A bank-feed line the email pipeline recorded as a row: that row is
+      // its match, the same way a claim restores one — but nothing is
+      // saved, so the row stays editable (Don't categorize, a tip) and
+      // follows its kind if that changes. Skipped when the person
+      // disconnected this pair, or another line already claims the row.
+      const linkedId = linkedTransactionByHash.get(tx.hash);
+      if (linkedId) {
+        const expense = expenseByRowId.get(linkedId);
+        if (
+          expense &&
+          !claimedExpenseRowIds.has(linkedId) &&
+          !feedLinkedExpenseRowIds.has(linkedId) &&
+          !rejectedPairSet.has(rejectedPairKey(tx.hash, "Expenses", linkedId))
+        ) {
+          feedLinkedExpenseRowIds.add(linkedId);
+          claimedMatches.push({
+            bankTransaction: tx,
+            matchType: "exact_match" as const,
+            reason: "Bank feed: this line was recorded as this entry.",
+            matchedSheetExpense: expense,
+            matchedSheetIndex: undefined,
+            feedLinked: true,
+          });
+          continue;
+        }
+        const transfer = transferByRowId.get(linkedId);
+        const legAccounts = transferClaimStatusByRowId[linkedId]?.claimedAccounts ?? [];
+        if (
+          transfer &&
+          !legAccounts.includes(accountName) &&
+          !rejectedPairSet.has(rejectedPairKey(tx.hash, "Transfers", linkedId))
+        ) {
+          claimedMatches.push({
+            bankTransaction: tx,
+            matchType: "exact_match" as const,
+            reason: "Bank feed: this line was recorded as this transfer.",
+            matchedSheetTransfer: transfer,
+            matchedSheetTransferIndex: undefined,
+            feedLinked: true,
+          });
+          continue;
+        }
+      }
       unclaimedBankTransactions.push(tx);
       continue;
     }
@@ -427,16 +507,20 @@ export async function POST(request: NextRequest) {
   // account's confirmed CSV profile and only affects how the unmatched bucket is
   // classified (income vs. needs-an-expense) — never the parsed sign, which
   // would change hashes.
-  const outgoingIsPositive = account.csvProfile.outflowIsPositive === true;
+  const outgoingIsPositive = outflowIsPositive;
 
-  const matcherMatches = await findMatches(unclaimedBankTransactions, unclaimedSheetExpenses, {
-    processedHashes,
-    sheetTransfers: availableSheetTransfers,
-    transferClaimStatusByRowId,
-    merchantMemory,
-    outgoingIsPositive,
-    rejectedPairs,
-  });
+  const matcherMatches = await findMatches(
+    unclaimedBankTransactions,
+    unclaimedSheetExpenses.filter((row) => !feedLinkedExpenseRowIds.has(String(row.rowId ?? "").trim())),
+    {
+      processedHashes,
+      sheetTransfers: availableSheetTransfers,
+      transferClaimStatusByRowId,
+      merchantMemory,
+      outgoingIsPositive,
+      rejectedPairs,
+    },
+  );
   const matches = [...claimedMatches, ...matcherMatches];
   return NextResponse.json({ bankTransactions, matches });
 }

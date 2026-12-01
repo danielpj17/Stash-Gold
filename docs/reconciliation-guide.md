@@ -52,6 +52,22 @@ Once a month, per account:
 
 That's it. Ten minutes for a normal month.
 
+### Accounts connected through Plaid skip the upload
+
+If a bank connection (Settings → Bank connections) feeds an account, its
+transactions arrive in Reconcile on their own, each tagged **Plaid**, from the
+day you connected. There is no file to download. Each line shows Plaid's
+cleaned name (hover it for the bank's own text, like `EXAMPLE BURGER F1234`).
+
+- A line Stash already recorded from the feed, or matched to something you
+  logged, shows as **Matched** right away.
+- Anything else goes through matching exactly like a statement row: what lines
+  up matches by itself; the rest waits in review, where you can claim it to an
+  entry, split it across several (a donation logged in pieces), or dismiss it.
+- **Disconnect** works the same way, and the pair stays apart.
+
+Upload a CSV for such an account only to cover dates before you connected it.
+
 ---
 
 ## Your first upload for an account

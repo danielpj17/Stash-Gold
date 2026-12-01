@@ -126,6 +126,9 @@ type TransferLegResult = {
 
 type ReconcileViewMode = "home" | "accountDetail";
 
+/** `/api/reconciliation/feed-accounts`: an account a bank connection feeds. */
+type FeedAccountInfo = { accountId: string; institution: string | null; since: string | null };
+
 type UserInputtedEntry = {
   id: string;
   source: "Expenses" | "Transfers";
@@ -741,6 +744,26 @@ async function saveCsvRowsToNeon(accountName: string, rows: string[][]): Promise
   }
 }
 
+/**
+ * A bank line's description. A bank-feed line says so with a "Plaid" tag, and
+ * its tooltip carries the bank's own statement text when Plaid sent it (the
+ * description itself is Plaid's cleaned name).
+ */
+function BankLineDescription({ tx, className }: { tx: BankTransaction; className: string }) {
+  if (tx.feed !== "plaid") return <p className={className}>{tx.description || "—"}</p>;
+  return (
+    <p
+      className={`${className} flex items-center gap-1.5 min-w-0`}
+      title={tx.bankText ? `From Plaid · bank's text: ${tx.bankText}` : "From Plaid"}
+    >
+      <span className="truncate">{tx.description || "—"}</span>
+      <span className="shrink-0 rounded px-1 py-px text-[10px] font-semibold uppercase tracking-wide bg-[#50C878]/15 text-[#50C878]">
+        Plaid
+      </span>
+    </p>
+  );
+}
+
 export default function ReconcilePage() {
   const {
     accounts,
@@ -957,6 +980,15 @@ export default function ReconcilePage() {
     error: "",
   });
   const [neonStateLoading, setNeonStateLoading] = useState(true);
+  /**
+   * Accounts a bank connection feeds. Their Plaid lines are statement rows:
+   * /match reads them itself, so these accounts are matched with no upload
+   * (app/reconcile/CLAUDE.md "Bank feed as a statement").
+   */
+  const [feedAccounts, setFeedAccounts] = useState<FeedAccountInfo[]>([]);
+  const feedAccountsRef = useRef<FeedAccountInfo[]>([]);
+  const [feedMatching, setFeedMatching] = useState(false);
+  const feedMatchStartedRef = useRef(false);
   // Watermark: any completed match with updated_at >= this date has been loaded.
   // Suggested/unmatched/questionable matches are always loaded regardless of date.
   const [matchCacheSinceDate, setMatchCacheSinceDate] = useState<string>(() =>
@@ -1954,6 +1986,24 @@ export default function ReconcilePage() {
     return signatures;
   }, [allMatches, processedHashes, transferClaimStatusByRowId]);
 
+  /**
+   * Transfer rows a bank-feed line was recorded as, and on which accounts.
+   * Those legs are matched without a transfer claim (MatchResult.feedLinked),
+   * so leg counting below has to see them too.
+   */
+  const feedTransferLegAccounts = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const m of allMatches) {
+      if (!m.feedLinked) continue;
+      const rowId = String(m.matchedSheetTransfer?.transferRowId ?? "").trim();
+      if (!rowId) continue;
+      const legs = map.get(rowId) ?? new Set<string>();
+      legs.add(m.bankTransaction.accountName);
+      map.set(rowId, legs);
+    }
+    return map;
+  }, [allMatches]);
+
   const userInputtedEntries = useMemo(() => {
     /**
      * Join the parts that exist, skipping the ones that don't.
@@ -2017,6 +2067,17 @@ export default function ReconcilePage() {
           row.transferTo,
         ),
       );
+      // Matched through the bank feed: every side that is one of your
+      // accounts has a feed line or a claimed leg. A side that isn't an
+      // account (Other, Cash…) has no statement to appear on.
+      const feedLegs = rowId ? feedTransferLegAccounts.get(rowId) : undefined;
+      const feedComplete =
+        feedLegs !== undefined &&
+        [row.transferFrom, row.transferTo].every((side) => {
+          const id = (side ?? "").trim();
+          if (!id || !accountsById.has(id)) return true;
+          return feedLegs.has(id) || (status?.claimedAccounts ?? []).includes(id);
+        });
       const tid = rowId ? `Transfers:${rowId}` : `Transfers:missing:${index}`;
       const userDismissed = userDismissedRowKeys.has(tid);
       const amountDateLine = joinParts(fmtMoney(Number(row.amount ?? 0)), fmtDate(dateValue));
@@ -2048,7 +2109,7 @@ export default function ReconcilePage() {
          * (claimedCount >= expectedLegs) is the only honest answer. Do not add
          * `claimed ||` back.
          */
-        isCompleted: Boolean(status?.isComplete) || autoCompleted || userDismissed,
+        isCompleted: Boolean(status?.isComplete) || feedComplete || autoCompleted || userDismissed,
         transferFrom: row.transferFrom,
         transferTo: row.transferTo,
         transferLegsClaimed: status?.claimedCount,
@@ -2058,10 +2119,12 @@ export default function ReconcilePage() {
 
     return sortByNewestDate([...expenseEntries, ...transferEntries], (entry) => entry.dateValue);
   }, [
+    accountsById,
     autoCompletedExpenseSignatures,
     autoCompletedTransferSignatures,
     claimedRowKeys,
     expenseRowIdsLinkedByExactMatch,
+    feedTransferLegAccounts,
     labelFor,
     sheetExpenses,
     sheetTransfers,
@@ -2979,8 +3042,16 @@ export default function ReconcilePage() {
     }
   }, [handleUserStatementClaimSubmit, userStatementClaimModal]);
 
-  const rematchAllStoredAccounts = useCallback(async () => {
-    const accounts = Object.keys(statementCsvRowsByAccountRef.current);
+  const rematchAllStoredAccounts = useCallback(async (opts?: { only?: string[] }) => {
+    // Accounts with uploaded statements, plus every account a bank connection
+    // feeds: /match reads a fed account's Plaid lines itself, so it needs no
+    // stored rows to be matched.
+    const feedIds = new Set(feedAccountsRef.current.map((a) => a.accountId));
+    let accounts = Array.from(new Set([...Object.keys(statementCsvRowsByAccountRef.current), ...feedIds]));
+    if (opts?.only) {
+      const only = new Set(opts.only);
+      accounts = accounts.filter((a) => only.has(a));
+    }
     if (accounts.length === 0) return;
 
     const [
@@ -3072,8 +3143,8 @@ export default function ReconcilePage() {
     const autoClaimedRowKeys: string[] = [];
 
     for (const accountName of accounts) {
-      const rows = statementCsvRowsByAccountRef.current[accountName];
-      if (!rows?.length) continue;
+      const rows = statementCsvRowsByAccountRef.current[accountName] ?? [];
+      if (!rows.length && !feedIds.has(accountName)) continue;
 
       const res = await fetch("/api/reconciliation/match", {
         method: "POST",
@@ -3097,6 +3168,9 @@ export default function ReconcilePage() {
         (match) =>
           match.matchType === "exact_match" &&
           hasLinkedUserInputtedEntry(match) &&
+          // A bank-feed line's own row is restored on every match, never
+          // saved as a claim (MatchResult.feedLinked).
+          !match.feedLinked &&
           // Skip rows restored from existing claim links — already claimed.
           !bankHashSetRematch.has(match.bankTransaction.hash),
       );
@@ -3160,6 +3234,31 @@ export default function ReconcilePage() {
       setActionError(autoApprovalErrors[0]);
     }
   }, [labelFor, persistAutoClaim]);
+
+  // New bank-feed lines arrive all day, so a fed account's cached matches go
+  // stale between visits. Once the page has loaded, re-match just those
+  // accounts: what lines up is matched (and claimed, like an upload), the
+  // rest waits in review.
+  useEffect(() => {
+    if (neonStateLoading || feedMatchStartedRef.current) return;
+    feedMatchStartedRef.current = true;
+    void (async () => {
+      try {
+        const res = await fetch("/api/reconciliation/feed-accounts", { cache: "no-store" });
+        const data = res.ok ? ((await res.json()) as { accounts?: FeedAccountInfo[] }) : {};
+        const list = data.accounts ?? [];
+        feedAccountsRef.current = list;
+        setFeedAccounts(list);
+        if (list.length === 0) return;
+        setFeedMatching(true);
+        await rematchAllStoredAccounts({ only: list.map((a) => a.accountId) });
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : "Couldn't match the bank feed.");
+      } finally {
+        setFeedMatching(false);
+      }
+    })();
+  }, [neonStateLoading, rematchAllStoredAccounts]);
 
   const handleApprove = useCallback(
     async (match: MatchResult, userEntry?: UserInputtedEntry) => {
@@ -3782,6 +3881,18 @@ export default function ReconcilePage() {
             });
           }
         }
+        // A bank-feed line matched to the row the pipeline recorded it as has
+        // no claim to delete (MatchResult.feedLinked) — the pair is the match.
+        if (match.feedLinked) {
+          const expenseRowId = String(match.matchedSheetExpense?.rowId ?? "").trim();
+          const transferRowId = String(match.matchedSheetTransfer?.transferRowId ?? "").trim();
+          const [sheetName, sheetRowId] = expenseRowId
+            ? ["Expenses", expenseRowId]
+            : ["Transfers", transferRowId];
+          if (sheetRowId && !rejectPairs.some((p) => p.sheetName === sheetName && p.sheetRowId === sheetRowId)) {
+            rejectPairs.push({ bankHash: tx.hash, sheetName, sheetRowId, accountName: tx.accountName });
+          }
+        }
         if (rejectPairs.length > 0) {
           const rejectRes = await fetch("/api/reconciliation/rejected-matches", {
             method: "POST",
@@ -3819,7 +3930,8 @@ export default function ReconcilePage() {
 
         void refreshBankHashesWithNeonClaim();
 
-        const hadStoredCsv = Object.keys(statementCsvRowsByAccountRef.current).length > 0;
+        const hadStoredCsv =
+          Object.keys(statementCsvRowsByAccountRef.current).length > 0 || feedAccountsRef.current.length > 0;
         const patchDisconnectedRow = () => {
           setMatchesByAccount((prev) => {
             const next: Record<string, MatchResult[]> = {};
@@ -4938,7 +5050,7 @@ export default function ReconcilePage() {
           `[reconcile] CSV upload for ${selectedAccount}: ${data.bankTransactions.length} bank txns,`,
           `${data.matches.length} matches:`, matchSummary,
         );
-        if (data.bankTransactions.length === 0) {
+        if (data.bankTransactions.filter((tx) => tx.feed !== "plaid").length === 0) {
           setUploadError(
             `No transactions were parsed from this file. ` +
             `Make sure you selected the correct account (currently "${selectedAccount}") ` +
@@ -4949,6 +5061,9 @@ export default function ReconcilePage() {
           (match) =>
             match.matchType === "exact_match" &&
             hasLinkedUserInputtedEntry(match) &&
+            // A bank-feed line's own row is restored on every match, never
+            // saved as a claim (MatchResult.feedLinked).
+            !match.feedLinked &&
             // Skip rows restored from existing claim links — already claimed.
             !bankHashSetUpload.has(match.bankTransaction.hash),
         );
@@ -5374,7 +5489,19 @@ export default function ReconcilePage() {
               <p className="text-xs text-gray-500 mt-1">
                 Account: <span className="text-gray-300">{labelFor(selectedAccount)}</span>
               </p>
-              {!accountHasConfiguredParser(selectedAccount) && (
+              {(() => {
+                const feed = feedAccounts.find((a) => a.accountId === selectedAccount);
+                if (!feed) return null;
+                return (
+                  <p className="text-xs text-[#50C878] mt-2">
+                    {feed.institution ?? "A bank connection"} feeds this account through Plaid
+                    {feed.since ? ` since ${fmtDate(`${feed.since}T00:00:00`)}` : ""}: its transactions arrive here on
+                    their own. Upload a CSV only for dates before that.
+                    {feedMatching && " Matching new bank lines…"}
+                  </p>
+                );
+              })()}
+              {!accountHasConfiguredParser(selectedAccount) && !feedAccounts.some((a) => a.accountId === selectedAccount) && (
                 <p className="text-xs text-yellow-300/90 mt-1">
                   No CSV format set up yet — drop a file and you&apos;ll be asked to map its
                   columns once.
@@ -5587,7 +5714,7 @@ export default function ReconcilePage() {
                               </p>
                               {tx ? (
                                 <>
-                                  <p className="text-gray-200 font-medium truncate">{tx.description || "—"}</p>
+                                  <BankLineDescription tx={tx} className="text-gray-200 font-medium truncate" />
                                   <p className="text-xs text-gray-400 mt-0.5">
                                     {labelFor(tx.accountName)} • {fmtDate(tx.date)} • {fmtMoney(tx.amount)}
                                   </p>
@@ -5753,7 +5880,7 @@ export default function ReconcilePage() {
                               <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">
                                 Bank Transaction
                               </p>
-                              <p className="text-gray-200 truncate">{tx.description || "—"}</p>
+                              <BankLineDescription tx={tx} className="text-gray-200 truncate" />
                               <p className="text-xs text-gray-400 mt-0.5">
                                 {labelFor(tx.accountName)} • {fmtDate(tx.date)} • {fmtMoney(tx.amount)}
                               </p>
@@ -5834,7 +5961,7 @@ export default function ReconcilePage() {
                                 <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">
                                   Bank transaction
                                 </p>
-                                <p className="text-gray-200 truncate">{tx.description || "—"}</p>
+                                <BankLineDescription tx={tx} className="text-gray-200 truncate" />
                                 <p className="text-xs text-gray-400 mt-0.5">
                                   {labelFor(tx.accountName)} • {fmtDate(tx.date)} • {fmtMoney(tx.amount)}
                                 </p>
@@ -6165,7 +6292,7 @@ export default function ReconcilePage() {
                               <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">
                                 Bank Transaction
                               </p>
-                              <p className="text-gray-200 font-medium truncate">{tx.description || "—"}</p>
+                              <BankLineDescription tx={tx} className="text-gray-200 font-medium truncate" />
                               <p className="text-xs text-gray-400 mt-0.5">
                                 {labelFor(tx.accountName)} • {fmtDate(tx.date)} • {fmtMoney(tx.amount)}
                               </p>
@@ -6315,7 +6442,7 @@ export default function ReconcilePage() {
                               <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">
                                 Bank Transaction
                               </p>
-                              <p className="text-gray-200 truncate">{tx.description || "—"}</p>
+                              <BankLineDescription tx={tx} className="text-gray-200 truncate" />
                               <p className="text-xs text-gray-400 mt-0.5">
                                 {labelFor(tx.accountName)} • {fmtDate(tx.date)} • {fmtMoney(tx.amount)}
                               </p>
@@ -6423,7 +6550,7 @@ export default function ReconcilePage() {
                               <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">
                                 Bank Transaction
                               </p>
-                              <p className="text-gray-200 truncate">{tx.description || "—"}</p>
+                              <BankLineDescription tx={tx} className="text-gray-200 truncate" />
                               <p className="text-xs text-gray-400 mt-0.5">
                                 {labelFor(tx.accountName)} • {fmtDate(tx.date)} • {fmtMoney(tx.amount)}
                               </p>
@@ -6862,9 +6989,7 @@ export default function ReconcilePage() {
             <div className="p-4 space-y-3">
               <div className="rounded-md border border-charcoal-dark bg-charcoal px-3 py-2 text-sm text-gray-300">
                 <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">Bank</p>
-                <p className="text-gray-100 truncate">
-                  {dismissModal.match.bankTransaction.description || "—"}
-                </p>
+                <BankLineDescription tx={dismissModal.match.bankTransaction} className="text-gray-100 truncate" />
                 <p className="text-xs text-gray-400 mt-0.5">
                   {labelFor(dismissModal.match.bankTransaction.accountName)} •{" "}
                   {fmtDate(dismissModal.match.bankTransaction.date)} •{" "}
@@ -7014,7 +7139,7 @@ export default function ReconcilePage() {
               {splitTargetTransaction && (
                 <div className="rounded-md border border-charcoal-dark bg-charcoal px-3 py-2 text-sm text-gray-300">
                   <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">Selected Transaction</p>
-                  <p className="text-gray-100 truncate">{splitTargetTransaction.description || "—"}</p>
+                  <BankLineDescription tx={splitTargetTransaction} className="text-gray-100 truncate" />
                   <p className="text-xs text-gray-400 mt-0.5">
                     {labelFor(splitTargetTransaction.accountName)} • {fmtDate(splitTargetTransaction.date)} •{" "}
                     {fmtMoney(splitTargetTransaction.amount)}
@@ -7246,9 +7371,7 @@ export default function ReconcilePage() {
                             <p className="text-[10px] uppercase tracking-wide text-gray-500 mb-0.5">
                               {labelFor(m.bankTransaction.accountName)}
                             </p>
-                            <p className="text-sm text-gray-200 truncate">
-                              {m.bankTransaction.description || "—"}
-                            </p>
+                            <BankLineDescription tx={m.bankTransaction} className="text-sm text-gray-200 truncate" />
                             <p className="text-xs text-gray-400 mt-0.5">
                               {fmtDate(m.bankTransaction.date)} • {fmtMoney(m.bankTransaction.amount)}
                             </p>

@@ -117,10 +117,12 @@ export async function loadStatementBalanceInputs(
         }>
       >,
       sql`
-        SELECT transfer_sheet_row_id, bank_account_name
+        SELECT transfer_sheet_row_id, bank_account_name, bank_hash
         FROM reconciliation_transfer_claim_links
         WHERE user_id = ${userId}
-      ` as unknown as Promise<Array<{ transfer_sheet_row_id: string; bank_account_name: string | null }>>,
+      ` as unknown as Promise<
+        Array<{ transfer_sheet_row_id: string; bank_account_name: string | null; bank_hash: string }>
+      >,
       sql`
         SELECT sheet_name, sheet_row_id
         FROM reconciliation_user_sheet_dismissals
@@ -207,12 +209,19 @@ export async function loadStatementBalanceInputs(
     if (!rowId || !key) return;
     (transferLegAccounts[rowId] ??= new Set()).add(key);
   };
+  // A claim on a bank-feed line (`plaid:<id>`, lib/plaid/statementLines.ts)
+  // says nothing about an UPLOADED statement: that line is in no CSV, so the
+  // entry it claims must still count as a logged entry after the statements.
+  const fromUpload = (hash: string) => !String(hash ?? "").startsWith("plaid:");
   for (const claim of claimRows) {
+    if (!fromUpload(claim.bank_hash)) continue;
     if (claim.sheet_name === "Expenses") reconciledEntryKeys.add(`Expenses:${claim.sheet_row_id}`);
     // Legacy: transfer legs used to be written here as well. Still a real leg.
     else if (claim.sheet_name === "Transfers") addLeg(claim.sheet_row_id, claim.account_name);
   }
-  for (const leg of transferLegRows) addLeg(leg.transfer_sheet_row_id, leg.bank_account_name);
+  for (const leg of transferLegRows) {
+    if (fromUpload(leg.bank_hash)) addLeg(leg.transfer_sheet_row_id, leg.bank_account_name);
+  }
 
   return {
     statements,

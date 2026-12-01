@@ -134,6 +134,9 @@ silent and expensive.
 - `/api/accounts/[id]/csv-preview` — mapping detection + live parse preview
 - `/api/budget` — monthly budgets as JSONB, one row per user
 - `/api/reconciliation/*` — bank CSV matching state
+- `/api/reconciliation/feed-accounts` — accounts a bank connection feeds;
+  Reconcile matches their Plaid lines as statement rows with no upload (`/match`
+  reads the lines itself — see `app/reconcile/CLAUDE.md` "Bank feed as a statement")
 - `/api/reconciliation/rejected-matches` — pairs the user disconnected; the
   negative signal that makes Disconnect stick
 - `/api/reconciliation/statement-balances` — per-account statement totals that
@@ -603,6 +606,10 @@ rationale: `docs/plaid-setup.md`.
   not synced in 3 h.
 - Rows it creates are `source = 'email'` so every alert-row behavior applies;
   the event's `feed` says where a row came from.
+- **It is also Reconcile's statement** for the accounts it feeds: each posted
+  line is a statement row hashed `plaid:<transaction_id>` (never through the
+  frozen hashing), and a line's own row is matched to it without a saved claim
+  (`feedLinked`). See "Bank feed as a statement" in `app/reconcile/CLAUDE.md`.
 - Bank sign-in that leaves for the bank's own site returns to `/plaid/oauth`
   (`PLAID_REDIRECT_URI`), which re-opens Link with the link token kept in
   sessionStorage, tagged with the user id. Connect from a browser, not the
@@ -793,6 +800,7 @@ statement row moves a balance (see "Balances").
 | `components/InvestmentsSection.tsx`, `app/api/investments/route.ts` | Net Worth → Investments |
 | `lib/quotes/live.ts`, `lib/quotes/service.ts`, `lib/quotes/alpaca.ts` | Live prices: PURE rules; the household cache; the Alpaca calls |
 | `app/sync-status/page.tsx`, `lib/syncStatus.ts` | Sync status: email vs bank feed, per account |
+| `lib/plaid/statementLines.ts`, `lib/plaid/statementFeed.ts` | The bank feed as Reconcile's statement: PURE line mapping; the scoped reads |
 | `lib/statementBalances.ts` | Server-side statement summaries for balances; shared duplicate rule with `/dedupe` |
 | `docs/neon-setup.sql` | The schema. Single source of truth |
 | `docs/migrations/` | Ordered ALTERs for databases created from an older schema |
