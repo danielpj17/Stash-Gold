@@ -4,7 +4,7 @@ import { getAccount, toBankProfile } from "@/lib/accounts";
 import type { Sql } from "@/lib/db";
 import { errorMessage } from "@/lib/logError";
 import { loadFeedStatementLines } from "@/lib/plaid/statementFeed";
-import { toStatementAmount } from "@/lib/plaid/statementLines";
+import { feedLinesAlreadyUploaded, toStatementAmount } from "@/lib/plaid/statementLines";
 import {
   findMatches,
   mapBankRowsToTransactions,
@@ -364,9 +364,19 @@ export async function POST(request: NextRequest) {
     };
   });
 
-  const bankTransactions = [...csvTransactions, ...feedTransactions];
+  // An upload whose dates overlap the feed's shows the same bank transaction
+  // twice. The uploaded row wins (claims against it stay put); its feed line
+  // is left out of this account's statement — unless that line has a claim
+  // of its own (lib/plaid/statementLines.ts `feedLinesAlreadyUploaded`).
+  const allHashes = Array.from(new Set([...csvTransactions, ...feedTransactions].map((tx) => tx.hash)));
+  const claimLinksByHash = await getClaimLinksByBankHashes(sql, userId, allHashes);
+  const feedHashesWithClaims = new Set(
+    feedTransactions.map((tx) => tx.hash).filter((hash) => (claimLinksByHash.get(hash)?.length ?? 0) > 0),
+  );
+  const alreadyUploaded = feedLinesAlreadyUploaded(csvTransactions, feedTransactions, feedHashesWithClaims);
+
+  const bankTransactions = [...csvTransactions, ...feedTransactions.filter((tx) => !alreadyUploaded.has(tx.hash))];
   const bankHashes = Array.from(new Set(bankTransactions.map((tx) => tx.hash)));
-  const claimLinksByHash = await getClaimLinksByBankHashes(sql, userId, bankHashes);
 
   const rejectedPairs = await getRejectedPairs(sql, userId, bankHashes);
   const claimedExpenseRowIds = await getClaimedExpenseRowIds(sql, userId);

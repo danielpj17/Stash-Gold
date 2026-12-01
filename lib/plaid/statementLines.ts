@@ -186,3 +186,61 @@ export function feedStatementLines(rows: FeedEventRow[]): FeedStatementLine[] {
 export function toStatementAmount(plaidAmount: number, outflowIsPositive: boolean): number {
   return outflowIsPositive ? plaidAmount : -plaidAmount;
 }
+
+/** How far apart an uploaded row and its feed line may be dated (posting vs authorization, a weekend). */
+export const UPLOAD_OVERLAP_DAYS = 4;
+
+type DatedAmount = { date: string; amount: number };
+
+function dayNumber(date: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const t = Date.parse(`${date}T00:00:00Z`);
+  return Number.isNaN(t) ? null : Math.round(t / 86_400_000);
+}
+
+/**
+ * Feed lines an uploaded statement on the same account already shows — one
+ * bank transaction, two statement lines (an upload whose dates overlap the
+ * feed's). The UPLOAD wins: claims made against it stay where they are, and
+ * the feed line is left out of this account's statement. PURE.
+ *
+ * - Same amount and direction (both in the account's statement convention),
+ *   dated within `windowDays`, paired one-to-one — the closest date first —
+ *   so two $5 coffees on the statement hide at most two feed lines.
+ * - Only feed lines dated on or before the upload's LAST row: what happened
+ *   after the statement ends comes from the feed alone, however alike.
+ * - Never a line in `keep` (it has a claim of its own).
+ */
+export function feedLinesAlreadyUploaded(
+  uploaded: DatedAmount[],
+  feed: Array<DatedAmount & { hash: string }>,
+  keep: ReadonlySet<string> = new Set(),
+  windowDays = UPLOAD_OVERLAP_DAYS,
+): Set<string> {
+  const rows = uploaded
+    .map((r) => ({ day: dayNumber(r.date), cents: Math.round(r.amount * 100), used: false }))
+    .filter((r): r is { day: number; cents: number; used: boolean } => r.day !== null && r.cents !== 0);
+  const covered = new Set<string>();
+  if (rows.length === 0) return covered;
+  const lastUploaded = Math.max(...rows.map((r) => r.day));
+
+  const lines = feed
+    .map((l) => ({ hash: l.hash, day: dayNumber(l.date), cents: Math.round(l.amount * 100) }))
+    .filter((l): l is { hash: string; day: number; cents: number } => l.day !== null && l.day <= lastUploaded && !keep.has(l.hash))
+    .sort((a, b) => a.day - b.day || a.hash.localeCompare(b.hash));
+
+  for (const line of lines) {
+    let best: (typeof rows)[number] | null = null;
+    for (const row of rows) {
+      if (row.used || row.cents !== line.cents) continue;
+      const gap = Math.abs(row.day - line.day);
+      if (gap > windowDays) continue;
+      if (!best || gap < Math.abs(best.day - line.day)) best = row;
+    }
+    if (best) {
+      best.used = true;
+      covered.add(line.hash);
+    }
+  }
+  return covered;
+}

@@ -425,6 +425,18 @@ them to whatever CSV rows the request carried, in one `findMatches` run.
   statement).
 - **Everything else is a statement row**: auto-matches are claimed like an
   upload's; the rest is review, claim, split, dismiss.
+- **An upload overlapping the feed** (a CSV whose last days fall after the
+  connection day) would show one bank transaction twice. `/match` leaves out
+  each feed line an uploaded row on the same account already shows —
+  `feedLinesAlreadyUploaded` (PURE, `lib/plaid/statementLines.ts`): same
+  amount and direction, ±`UPLOAD_OVERLAP_DAYS`, one-to-one, closest first,
+  only feed lines dated on or before the upload's last row. **The upload
+  wins** because claims made against it stay put; a feed line with a claim
+  of its own is never left out. After the statement's last day the feed
+  alone is the statement.
+- **Pending lines are not statement rows.** A transfer whose Plaid lines are
+  still pending shows as unmatched until they post; the posted line names its
+  pending one, so it lands on the same row (`decideFeedSibling`).
 - **When it runs**: `rematchAllStoredAccounts` includes every account from
   `/api/reconciliation/feed-accounts`, and the page re-matches just those once
   per load (new lines arrive all day). `only` limits a rematch to some accounts.

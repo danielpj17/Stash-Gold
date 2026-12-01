@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basePlaidId, feedStatementLines, toStatementAmount, type FeedEventRow } from "@/lib/plaid/statementLines";
+import { basePlaidId, feedLinesAlreadyUploaded, feedStatementLines, toStatementAmount, type FeedEventRow } from "@/lib/plaid/statementLines";
 
 // Invented descriptions in real shapes. The repo is public.
 function ev(over: Partial<FeedEventRow>): FeedEventRow {
@@ -94,5 +94,47 @@ describe("toStatementAmount", () => {
     expect(toStatementAmount(12.34, false)).toBe(-12.34);
     expect(toStatementAmount(12.34, true)).toBe(12.34);
     expect(toStatementAmount(-5, false)).toBe(5);
+  });
+});
+
+describe("feedLinesAlreadyUploaded (an upload overlapping the feed)", () => {
+  const up = (date: string, amount: number) => ({ date, amount });
+  const line = (hash: string, date: string, amount: number) => ({ hash, date, amount });
+
+  it("hides the feed line for a payment the uploaded statement already shows", () => {
+    const covered = feedLinesAlreadyUploaded([up("2026-11-30", -260.28)], [line("plaid:a", "2026-11-30", -260.28)]);
+    expect([...covered]).toEqual(["plaid:a"]);
+  });
+
+  it("allows the bank's posting date to trail the authorization by a few days", () => {
+    expect(feedLinesAlreadyUploaded([up("2026-12-01", -14.82)], [line("plaid:a", "2026-11-28", -14.82)]).size).toBe(1);
+    expect(feedLinesAlreadyUploaded([up("2026-12-01", -14.82)], [line("plaid:a", "2026-11-20", -14.82)]).size).toBe(0);
+  });
+
+  it("never pairs money in with money out, or different amounts", () => {
+    expect(feedLinesAlreadyUploaded([up("2026-11-30", 260.28)], [line("plaid:a", "2026-11-30", -260.28)]).size).toBe(0);
+    expect(feedLinesAlreadyUploaded([up("2026-11-30", -260.29)], [line("plaid:a", "2026-11-30", -260.28)]).size).toBe(0);
+  });
+
+  it("one-to-one: one coffee on the statement hides one of two coffee lines", () => {
+    const covered = feedLinesAlreadyUploaded(
+      [up("2026-11-30", -5)],
+      [line("plaid:a", "2026-11-30", -5), line("plaid:b", "2026-11-30", -5)],
+    );
+    expect(covered.size).toBe(1);
+  });
+
+  it("leaves everything after the statement's last day to the feed", () => {
+    const covered = feedLinesAlreadyUploaded([up("2026-11-29", -5)], [line("plaid:later", "2026-12-01", -5)]);
+    expect(covered.size).toBe(0);
+  });
+
+  it("never hides a feed line that has a claim of its own", () => {
+    const covered = feedLinesAlreadyUploaded([up("2026-11-30", -5)], [line("plaid:a", "2026-11-30", -5)], new Set(["plaid:a"]));
+    expect(covered.size).toBe(0);
+  });
+
+  it("an account with no upload keeps every feed line", () => {
+    expect(feedLinesAlreadyUploaded([], [line("plaid:a", "2026-11-30", -5)]).size).toBe(0);
   });
 });
