@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { notConfigured, UUID_RE } from "@/lib/plaid/api";
+import { readsTransactions } from "@/lib/plaid/client";
 import { credentialsForItem } from "@/lib/plaid/credentials";
 import { refreshHoldings } from "@/lib/plaid/holdings";
 import { requestRefresh, type CheckOutcome } from "@/lib/plaid/refresh";
@@ -31,10 +32,10 @@ export async function POST(_request: NextRequest, context: { params: { id: strin
   let refreshed = false;
   let check: CheckOutcome | null = null;
   const rows = (await sql`
-    SELECT access_token_enc, uses_own_keys FROM plaid_items
+    SELECT access_token_enc, uses_own_keys, products FROM plaid_items
      WHERE user_id = ${userId} AND id = ${id}::uuid AND removed_at IS NULL AND access_token_enc <> ''
-  `) as Array<{ access_token_enc: string; uses_own_keys: boolean }>;
-  if (rows[0]) {
+  `) as Array<{ access_token_enc: string; uses_own_keys: boolean; products: string[] | null }>;
+  if (rows[0] && readsTransactions(rows[0].products)) {
     // Not offered on every bank (Capital One credit cards) or plan; the sync
     // below still runs. requestRefresh records which, for Sync status.
     const creds = await credentialsForItem(sql, userId, rows[0].uses_own_keys === true);

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { redirectUri } from "@/lib/plaid/api";
+import { readsTransactions } from "@/lib/plaid/client";
 import { accessSummary, tokenKeyConfigured } from "@/lib/plaid/credentials";
 
 export const runtime = "nodejs";
@@ -53,7 +54,7 @@ export async function GET() {
       // migration runs: every connection then simply has no holdings state.
       (
         sql`
-          SELECT id, investments_status, investments_detail, investments_synced_at
+          SELECT id, investments_status, investments_detail, investments_synced_at, products
             FROM plaid_items WHERE user_id = ${userId} AND removed_at IS NULL
         ` as unknown as Promise<Array<Record<string, unknown>>>
       ).catch(() => [] as Array<Record<string, unknown>>),
@@ -89,6 +90,8 @@ export async function GET() {
         holdingsStatus: holdingsById.get(String(i.id))?.investments_status ?? null,
         holdingsDetail: holdingsById.get(String(i.id))?.investments_detail ?? null,
         holdingsSyncedAt: holdingsById.get(String(i.id))?.investments_synced_at ?? null,
+        // False for a brokerage connected for investments only (017): no lines, no 15-minute check.
+        readsTransactions: readsTransactions(holdingsById.get(String(i.id))?.products as string[] | null | undefined),
         counts: Object.fromEntries(counts.filter((c) => c.feed_item_id === i.id).map((c) => [c.status, c.n])),
         accounts: accounts
           .filter((a) => a.plaid_item_id === i.id)

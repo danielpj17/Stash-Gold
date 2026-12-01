@@ -186,6 +186,7 @@ const EXPECTED_COLUMNS = [
   ["plaid_items", "investments_detail", "014-plaid-investments.sql"],
   ["plaid_items", "investments_requested_at", "014-plaid-investments.sql"],
   ["plaid_items", "investments_synced_at", "014-plaid-investments.sql"],
+  ["plaid_items", "products", "017-plaid-item-products.sql"],
 ];
 
 async function main() {

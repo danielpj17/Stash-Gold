@@ -757,6 +757,10 @@ CREATE TABLE plaid_items (
   investments_detail       TEXT,            -- the Plaid error code behind that status
   investments_requested_at TIMESTAMPTZ,     -- the throttle: when Stash last asked
   investments_synced_at    TIMESTAMPTZ,     -- when holdings were last stored
+  -- Plaid's products for the connection (017). NULL = made for transactions
+  -- (every connection before 017); without "transactions", a brokerage
+  -- connected for investments only: no lines, no 15-minute check.
+  products                 TEXT[],
   PRIMARY KEY (user_id, id),
   UNIQUE (user_id, item_id)
 );

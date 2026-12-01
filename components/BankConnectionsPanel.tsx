@@ -42,6 +42,8 @@ type FeedItem = {
   holdingsStatus: "ok" | "not_ready" | "consent_required" | "unavailable" | "login_required" | "error" | null;
   holdingsDetail: string | null;
   holdingsSyncedAt: string | null;
+  /** False for a brokerage connected for investments only: no lines, no 15-minute check. */
+  readsTransactions: boolean;
   counts: Record<string, number>;
   accounts: FeedAccount[];
 };
@@ -209,14 +211,15 @@ export default function BankConnectionsPanel() {
   }
 
   /**
-   * New connection (no itemId), signing in again to one (itemId), or — with
-   * `investments` — asking a brokerage to share its holdings too.
+   * New connection (no itemId) — a bank, or with `brokerage` a brokerage for
+   * investments only — signing in again to one (itemId), or with
+   * `investments` asking a connection to share its holdings too.
    */
-  const connect = (itemId: string | null, opts: { investments?: boolean } = {}) =>
-    run(itemId ? `reconnect:${itemId}` : "connect", async () => {
+  const connect = (itemId: string | null, opts: { investments?: boolean; brokerage?: boolean } = {}) =>
+    run(itemId ? `reconnect:${itemId}` : opts.brokerage ? "connect:brokerage" : "connect", async () => {
       const { linkToken } = await post(
         "/api/plaid/link-token",
-        itemId ? { itemId, ...(opts.investments ? { investments: true } : {}) } : {},
+        itemId ? { itemId, ...(opts.investments ? { investments: true } : {}) } : opts.brokerage ? { kind: "brokerage" } : {},
       );
       // Kept for the round trip if the bank signs in on its own site.
       savePendingLink({ userId, linkToken, itemId });
@@ -237,6 +240,9 @@ export default function BankConnectionsPanel() {
       }
       const done = await post("/api/plaid/exchange", { publicToken: result.publicToken });
       const bank = done.institutionName ?? "Bank";
+      if (opts.brokerage) {
+        return `${bank} connected. Its accounts and holdings are on Net Worth now; nothing from it reaches your budget.`;
+      }
       return activeAccounts.length === 0
         ? `${bank} connected. Press Add to Stash below to bring its accounts in.`
         : `${bank} connected. For each of its accounts below, pick the Stash account it feeds, or add it to Stash as a new one.`;
@@ -510,7 +516,8 @@ export default function BankConnectionsPanel() {
             </p>
           )}
 
-          {/* Checking the bank on a schedule (lib/plaid/refresh.ts). */}
+          {/* Checking the bank on a schedule (lib/plaid/refresh.ts). Nothing to check for a brokerage-only connection. */}
+          {item.readsTransactions && (
           <div className="space-y-1">
             <label className="flex items-center gap-2 text-sm text-gray-200">
               <input
@@ -531,6 +538,7 @@ export default function BankConnectionsPanel() {
               {item.bankUpdatedAt ? ` Plaid last got data from the bank ${ago(item.bankUpdatedAt)}.` : ""}
             </p>
           </div>
+          )}
 
           <div className="space-y-2">
             {item.accounts.map((a) => {
@@ -654,7 +662,22 @@ export default function BankConnectionsPanel() {
           >
             {busy === "connect" ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <Plus className="w-4 h-4" aria-hidden />}
             Connect a bank
+          </button>{" "}
+          <button
+            type="button"
+            onClick={() => connect(null, { brokerage: true })}
+            disabled={busy !== null || !userId}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 text-sm font-medium hover:text-white disabled:opacity-60"
+          >
+            {busy === "connect:brokerage" ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <Plus className="w-4 h-4" aria-hidden />}
+            Connect a brokerage
           </button>
+          <p className="text-xs text-gray-500">
+            <strong className="text-gray-400">Connect a brokerage</strong> is for investment accounts — Robinhood,
+            Schwab, Vanguard and the like — that Plaid only shares holdings for. They show on Net Worth with their
+            holdings, and never touch your budget. A brokerage that also lists under Connect a bank (Fidelity) works
+            either way. Each connection is one of your Plaid plan&apos;s.
+          </p>
           <p className="text-xs text-gray-500">
             Use a computer&apos;s browser for this, not the Home Screen app: some banks sign you in on their own site, and
             the installed app can&apos;t receive the return trip. Your bank password goes to Plaid and your bank, never to

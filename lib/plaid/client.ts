@@ -98,6 +98,18 @@ export type PlaidAccount = {
   subtype: string | null;
 };
 
+/**
+ * Does this connection have Transactions? `products` is Plaid's list, stored
+ * on the connection (migration 017); NULL — every connection made before
+ * brokerages could connect on their own — was made for transactions.
+ */
+export function readsTransactions(products: string[] | null | undefined): boolean {
+  return !products || products.includes("transactions");
+}
+
+/** Link-token errors that mean "this Plaid account can't ask for that product". */
+export const PRODUCT_REFUSED_CODES = new Set(["INVALID_PRODUCT", "PRODUCT_NOT_ENABLED", "PRODUCTS_NOT_SUPPORTED", "INVALID_FIELD"]);
+
 export async function createLinkToken(
   creds: PlaidCreds,
   input: {
@@ -113,6 +125,15 @@ export async function createLinkToken(
      * connected for transactions hasn't shared its holdings.
      */
     additionalConsentedProducts?: string[];
+    /**
+     * A new connection: "bank" (Transactions, the default — and consent to
+     * read holdings, so a brokerage that also has transactions needs no
+     * second sign-in), or "brokerage" (Investments only, so a brokerage
+     * Plaid has no transactions for is listed at all).
+     */
+    kind?: "bank" | "brokerage";
+    /** "bank" only: false leaves out the holdings consent (a Plaid account without Investments). */
+    investmentsConsent?: boolean;
   },
 ): Promise<string> {
   const body: Record<string, unknown> = {
@@ -126,11 +147,16 @@ export async function createLinkToken(
   if (input.accessToken) {
     body.access_token = input.accessToken;
     if (input.additionalConsentedProducts?.length) body.additional_consented_products = input.additionalConsentedProducts;
+  } else if (input.kind === "brokerage") {
+    body.products = ["investments"];
   } else {
     body.products = ["transactions"];
     // Only lines posted from the connection day on are recorded, so a short
     // history is all that's needed (and the least data to hold).
     body.transactions = { days_requested: 30 };
+    // Consent only: it hides no bank, bills nothing until holdings are read,
+    // and holdings are read only for investment accounts (lib/plaid/holdings.ts).
+    if (input.investmentsConsent !== false) body.additional_consented_products = ["investments"];
   }
   const res = await plaidPost<{ link_token: string }>(creds, "/link/token/create", body);
   return res.link_token;
@@ -149,13 +175,16 @@ export async function exchangePublicToken(
 export async function getAccounts(
   creds: PlaidCreds,
   accessToken: string,
-): Promise<{ accounts: PlaidAccount[]; institutionId: string | null }> {
-  const res = await plaidPost<{ accounts: PlaidAccount[]; item: { institution_id?: string | null } }>(
-    creds,
-    "/accounts/get",
-    { access_token: accessToken },
-  );
-  return { accounts: res.accounts ?? [], institutionId: res.item?.institution_id ?? null };
+): Promise<{ accounts: PlaidAccount[]; institutionId: string | null; products: string[] | null }> {
+  const res = await plaidPost<{
+    accounts: PlaidAccount[];
+    item: { institution_id?: string | null; products?: string[] | null };
+  }>(creds, "/accounts/get", { access_token: accessToken });
+  return {
+    accounts: res.accounts ?? [],
+    institutionId: res.item?.institution_id ?? null,
+    products: Array.isArray(res.item?.products) ? res.item.products.map(String) : null,
+  };
 }
 
 export type PlaidBalance = {

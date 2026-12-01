@@ -276,10 +276,15 @@ figure counts.
 
 ## Investments (brokerages)
 
-A brokerage such as Fidelity connects with the same **Connect a bank**
-button. Plaid offers it if it supports transactions there; nothing needs
-requesting in the Plaid Dashboard first. Its accounts (IRA, Roth IRA, HSA,
-brokerage, …) show on **Net worth → Investments**:
+A brokerage connects with **Connect a brokerage** (investments only), or
+with **Connect a bank** if Plaid also has transactions for it (Fidelity
+does). Plaid lists an institution only if it has every product asked for,
+so Robinhood, Schwab, Vanguard and other brokerages without transactions
+appear only under Connect a brokerage. Some brokerages need turning on in
+the Plaid Dashboard first (*OAuth institutions*); Plaid says Schwab is
+enabled automatically, which can take up to 5 business days. Either way the
+accounts (IRA, Roth IRA, HSA, brokerage, …) show on **Net worth →
+Investments**:
 
 - each account's value (the brokerage's own figure, like any bank balance);
 - its holdings: ticker, shares, price, value, and gain against cost basis
@@ -313,8 +318,10 @@ not for serving other people.
 
 Holdings are fetched hourly at most (lib/plaid/holdings.ts), on Plaid's
 `HOLDINGS` webhook and on **Sync now**. A connection made for transactions
-gains Plaid's Investments product the first time Stash asks. If Plaid
-answers that the person never agreed to share holdings,
+gains Plaid's Investments product the first time Stash asks; Connect a bank
+asks for that consent up front, so a brokerage connected that way shares
+holdings at once. If Plaid answers that the person never agreed to share
+holdings (a connection made before that),
 *Settings → Bank connections* shows **Allow holdings**, a one-time sign-in
 that asks for exactly that.
 

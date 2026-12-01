@@ -6,6 +6,7 @@ import {
   LOGIN_REQUIRED_CODES,
   PlaidApiError,
   REFRESH_UNSUPPORTED_CODES,
+  readsTransactions,
   refreshTransactions,
   type PlaidCreds,
 } from "@/lib/plaid/client";
@@ -51,6 +52,7 @@ type Claimed = {
   access_token_enc: string;
   uses_own_keys: boolean;
   refresh_unsupported_at: string | Date | null;
+  products: string[] | null;
 };
 
 /**
@@ -82,7 +84,7 @@ async function claimDue(sql: Sql, opts: { userId?: string; minutes: number; max:
        SET refresh_requested_at = now()
       FROM due
      WHERE p.user_id = due.user_id AND p.id = due.id
-    RETURNING p.user_id, p.id, p.access_token_enc, p.uses_own_keys, p.refresh_unsupported_at
+    RETURNING p.user_id, p.id, p.access_token_enc, p.uses_own_keys, p.refresh_unsupported_at, p.products
   `) as Claimed[];
 }
 
@@ -170,7 +172,8 @@ export async function refreshDue(
       const token = decryptToken(item.access_token_enc);
       const refusedAt = item.refresh_unsupported_at ? Date.parse(String(item.refresh_unsupported_at)) : NaN;
       const recentlyRefused = Number.isFinite(refusedAt) && Date.now() - refusedAt < UNSUPPORTED_RETRY_DAYS * 86_400_000;
-      if (!recentlyRefused) {
+      // /transactions/refresh only means something with Transactions.
+      if (!recentlyRefused && readsTransactions(item.products)) {
         const outcome = await requestRefresh(sql, userId, id, creds, token);
         if (outcome === "asked") report.asked += 1;
         if (outcome === "unsupported") report.unsupported += 1;

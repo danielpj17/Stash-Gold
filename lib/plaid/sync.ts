@@ -5,6 +5,7 @@ import {
   LOGIN_REQUIRED_CODES,
   PlaidApiError,
   getItemError,
+  readsTransactions,
   syncTransactions,
   type PlaidAccount,
 } from "@/lib/plaid/client";
@@ -165,6 +166,7 @@ type LeasedItem = {
   mode: string;
   start_date: string;
   institution_name: string | null;
+  products: string[] | null;
 };
 
 /**
@@ -183,7 +185,7 @@ async function takeLease(sql: Sql, userId: string, itemRowId: string): Promise<L
        AND COALESCE(u.data_owner_id, u.id) = i.user_id
        AND (i.sync_started_at IS NULL OR i.sync_started_at < now() - make_interval(mins => ${LEASE_MINUTES}))
     RETURNING i.access_token_enc, i.uses_own_keys, i.sync_cursor, i.mode, to_char(i.start_date, 'YYYY-MM-DD') AS start_date,
-              i.institution_name
+              i.institution_name, i.products
   `) as LeasedItem[];
   return leased[0] ?? null;
 }
@@ -230,6 +232,18 @@ async function syncLeased(sql: Sql, userId: string, itemRowId: string, item: Lea
     const creds = await credentialsForItem(sql, userId, item.uses_own_keys === true);
     if (!creds) throw new NoKeysError("no Plaid keys for this connection");
     const token = decryptToken(item.access_token_enc);
+
+    // A brokerage connected for investments only: no transactions to page
+    // through — its balances and holdings are the whole sync.
+    if (!readsTransactions(item.products)) {
+      await sql`
+        UPDATE plaid_items SET last_synced_at = now(), status = 'ok', status_detail = NULL
+         WHERE user_id = ${userId} AND id = ${itemRowId}::uuid
+      `;
+      await refreshBalances(sql, userId, creds, token);
+      await refreshHoldings(sql, userId, itemRowId, { creds });
+      return { status: "synced", stored: 0, processed: 0, removedIgnored: 0, cancelled: 0 };
+    }
 
     // Page through everything new. If the data changes mid-pagination, Plaid
     // says to restart from the cursor the loop began with.

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { needsOwnKeys, notConfigured, plaidErrorResponse, redirectUri, UUID_RE, webhookUrl } from "@/lib/plaid/api";
-import { createLinkToken, type PlaidCreds } from "@/lib/plaid/client";
+import { createLinkToken, PlaidApiError, PRODUCT_REFUSED_CODES, type PlaidCreds } from "@/lib/plaid/client";
 import { credentialsForItem, credentialsForNew } from "@/lib/plaid/credentials";
 import { decryptToken } from "@/lib/plaid/tokenCrypto";
 
@@ -17,6 +17,11 @@ export const dynamic = "force-dynamic";
  * investments: true }` is update mode that also asks the person to share
  * holdings — for a brokerage connected for transactions whose holdings Plaid
  * refused for lack of consent (lib/plaid/holdings.ts).
+ *
+ * A new connection is `{}` (a bank: transactions, plus consent to read
+ * holdings) or `{ kind: "brokerage" }` (investments only — a brokerage Plaid
+ * has no transactions for). A Plaid account that can't ask for Investments
+ * gets the bank one without that consent rather than an error.
  *
  * Plaid's end-user id is the PERSON (`actorId`): an opaque UUID, no personal data.
  *
@@ -55,14 +60,26 @@ export async function POST(request: NextRequest) {
   }
   if (!creds) return needsOwnKeys();
 
+  const kind = !accessToken && body.kind === "brokerage" ? "brokerage" : "bank";
+  const input = {
+    clientUserId: actorId,
+    webhook: webhookUrl(request),
+    redirectUri: redirectUri(),
+    accessToken,
+    additionalConsentedProducts: accessToken && body.investments === true ? ["investments"] : undefined,
+    kind,
+  } as const;
   try {
-    const linkToken = await createLinkToken(creds, {
-      clientUserId: actorId,
-      webhook: webhookUrl(request),
-      redirectUri: redirectUri(),
-      accessToken,
-      additionalConsentedProducts: accessToken && body.investments === true ? ["investments"] : undefined,
-    });
+    let linkToken: string;
+    try {
+      linkToken = await createLinkToken(creds, input);
+    } catch (err) {
+      // A bank needs no holdings consent to connect: without Investments on
+      // this Plaid account, connect it for transactions alone.
+      const refused = err instanceof PlaidApiError && err.errorCode !== null && PRODUCT_REFUSED_CODES.has(err.errorCode);
+      if (accessToken || kind !== "bank" || !refused) throw err;
+      linkToken = await createLinkToken(creds, { ...input, investmentsConsent: false });
+    }
     return NextResponse.json({ linkToken });
   } catch (err) {
     return plaidErrorResponse(err, "Couldn't start Plaid", { showPlaidMessage: true });

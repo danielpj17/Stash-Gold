@@ -524,8 +524,15 @@ rationale: `docs/plaid-setup.md`.
   HSA → one "Fidelity"); the same account through two connections is the same
   money twice, so the fresher wins (`pickBankBalances`).
 - **Investments** (`lib/plaid/holdings.ts`, PURE math in
-  `lib/plaid/investments.ts`, migration 014). A brokerage connects with the
-  ordinary bank button; its `type = 'investment'` accounts show on Net Worth
+  `lib/plaid/investments.ts`, migration 014). A brokerage connects with
+  **Connect a brokerage** (`kind: "brokerage"`: `products: ["investments"]`,
+  so brokerages without transactions are listed) or the bank button, which
+  now also asks `additional_consented_products: ["investments"]` (consent
+  only; hides no bank; a Plaid account that refuses it gets transactions
+  alone). `plaid_items.products` (017, from `/accounts/get`; NULL = made for
+  transactions, `readsTransactions`) makes a brokerage-only connection skip
+  `/transactions/sync` and `/transactions/refresh`; a holdings sign-in error
+  marks the connection `login_required`. Its `type = 'investment'` accounts show on Net Worth
   with holdings, gain vs cost basis and the day's change, via
   `/api/investments`. **An investment account never feeds the budget**: the
   sync skips its lines (dividends, trades, the brokerage's side of a

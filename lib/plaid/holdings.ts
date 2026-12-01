@@ -199,6 +199,15 @@ export async function refreshHoldings(
     const state = investmentsStateForError(code);
     console.error("plaid: holdings fetch failed", code ?? errorMessage(err));
     await record(sql, userId, itemRowId, state, code ?? "holdings_failed");
+    // Needing to sign in again is the connection's state, not just holdings':
+    // Settings then offers "Sign in again" (a brokerage-only connection has no
+    // transactions sync to notice it).
+    if (state === "login_required") {
+      await sql`
+        UPDATE plaid_items SET status = 'login_required', status_detail = ${code}
+         WHERE user_id = ${userId} AND id = ${itemRowId}::uuid
+      `.catch((e) => console.error("plaid: recording sign-in state failed", errorMessage(e)));
+    }
     return state;
   }
 }

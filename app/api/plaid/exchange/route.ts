@@ -49,23 +49,24 @@ export async function POST(request: NextRequest) {
   let institutionName: string | null = null;
   try {
     const { accessToken, itemId } = await exchangePublicToken(creds, publicToken);
-    const { accounts, institutionId } = await getAccounts(creds, accessToken);
+    const { accounts, institutionId, products } = await getAccounts(creds, accessToken);
     institutionName = institutionId ? await getInstitutionName(creds, institutionId) : null;
     const startDate = localDate(new Date().toISOString(), await loadScopeTimezone(sql, userId));
 
     const rows = (await sql`
       INSERT INTO plaid_items (
         user_id, item_id, access_token_enc, institution_id, institution_name, connected_by, start_date,
-        uses_own_keys
+        uses_own_keys, products
       )
       VALUES (
         ${userId}::uuid, ${itemId}, ${encryptToken(accessToken)}, ${institutionId}, ${institutionName},
-        ${actorId}::uuid, ${startDate}::date, ${creds.source === "own"}
+        ${actorId}::uuid, ${startDate}::date, ${creds.source === "own"}, ${products}::text[]
       )
       ON CONFLICT (user_id, item_id) DO UPDATE
         SET access_token_enc = EXCLUDED.access_token_enc,
             uses_own_keys = EXCLUDED.uses_own_keys,
             institution_name = COALESCE(EXCLUDED.institution_name, plaid_items.institution_name),
+            products = COALESCE(EXCLUDED.products, plaid_items.products),
             status = 'ok',
             status_detail = NULL,
             removed_at = NULL
