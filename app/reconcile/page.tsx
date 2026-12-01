@@ -5346,8 +5346,11 @@ export default function ReconcilePage() {
             new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
           return (
             <div className="rounded-xl bg-[#252525] border border-charcoal-dark px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <div className="flex items-baseline gap-3 min-w-0">
-                <h2 className="text-xl font-semibold text-white truncate">{labelFor(activeTab)}</h2>
+              {/* Wraps: on a phone the "From … via Plaid · as of …" caption drops
+                  under the name and balance instead of pushing past the screen
+                  edge (which made the whole page pan sideways). */}
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
+                <h2 className="text-xl font-semibold text-white truncate min-w-0">{labelFor(activeTab)}</h2>
                 <span
                   className={`text-xl font-semibold tabular-nums shrink-0 ${
                     Number.isFinite(balance) && balance < 0 ? "text-red-400" : "text-gray-100"
@@ -5359,7 +5362,7 @@ export default function ReconcilePage() {
                       ? `(${fmtMoney(Math.abs(balance))})`
                       : fmtMoney(balance)}
                 </span>
-                <span className="text-xs text-gray-500 shrink-0">
+                <span className="text-xs text-gray-500 min-w-0">
                   {fromBank ? (
                     `From ${bank.institution ?? "the bank"} via Plaid · as of ${asOf(bank.asOf)}`
                   ) : (
