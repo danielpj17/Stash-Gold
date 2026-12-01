@@ -520,8 +520,10 @@ rationale: `docs/plaid-setup.md`.
   client inside `/api/reconciliation/statement-balances` as `bankBalances`.
   The bank's `current` (posted), turned to Stash's sign (`toStashSign`: a
   card's or loan's is what's owed → negative). Older than
-  `BANK_BALANCE_STALE_DAYS` (a connection needing sign-in) → Stash's own count
-  again, said so in Reconcile. Every read and write degrades to "no bank
+  `BANK_BALANCE_STALE_DAYS` (a connection needing sign-in) it is STILL the
+  balance; Reconcile and Sync status say how old. Stash's own count is never
+  shown beside it (a deliberate choice: no "$X off" warnings, the bank is
+  the truth). Every read and write degrades to "no bank
   balance" if 012 isn't applied yet. Several Plaid accounts of ONE
   connection picked for one Stash account are SUMMED (a brokerage's Roth IRA +
   HSA → one "Fidelity"); the same account through two connections is the same
@@ -551,9 +553,7 @@ rationale: `docs/plaid-setup.md`.
   `plaid_security_prices`), unknown (null) until a second price date exists,
   never guessed. Net Worth counts each dollar once: an account picked for a
   Stash account is in Account Balances (liquid, as before); an unpicked one
-  joins Total net worth only (`unlinkedValue`). Reconcile and Sync status
-  don't compare an investment balance with Stash's own count (the gap is
-  market movement). `plaid_investment_values` keeps each account's daily
+  joins Total net worth only (`unlinkedValue`). `plaid_investment_values` keeps each account's daily
   value from now on, since Plaid has no history to backfill.
 - **Live prices** (`lib/quotes/`, migration 016, optional: `ALPACA_API_KEY_ID`
   / `ALPACA_API_SECRET_KEY`, a free paper account's). `/api/investments?live=1`
@@ -578,8 +578,7 @@ rationale: `docs/plaid-setup.md`.
   visible, and adds the
   live move on display (`baseValue` vs `value`) rather than refetching the
   summary. Alpaca Basic is personal-use: one household's own Stash only.
-- **Sync status** (`/sync-status`, linked from Settings and from a
-  Reconcile balance gap): per account, alerts vs bank-feed lines over 30 days
+- **Sync status** (`/sync-status`, linked from Settings): per account, alerts vs bank-feed lines over 30 days
   and who reported each transaction — both, email only, bank feed only (what
   alerts missed), and alerts the feed never confirmed after
   `POSTING_GRACE_DAYS`. A shadow event counts as what it would have done.
@@ -724,10 +723,9 @@ Dismissal is a reconciliation decision, never a claim that money didn't move.
 `computeAccountBalances` (client, pure) picks a source per account:
 
 - **Fed by a bank connection** → what the bank says (`bankBalances`, see "Bank
-  feed"), replacing everything below unless it's stale. `{ bank: false }`
-  skips it: Reconcile and Sync status show that "Stash's own count" beside the
-  bank's, and a gap between them is how something missing or doubled shows up.
-  The anchor control (Set balance) is hidden for such an account.
+  feed"), replacing everything below, stale or not. Nothing shows Stash's own
+  count beside it or warns about a gap. The anchor control (Set balance) is
+  hidden for such an account.
 - **Has uploaded statements** → anchor-or-opening + every statement row dated
   after the anchor (matched, unmatched *and* dismissed) + logged entries dated
   after the account's latest statement row that no bank line has claimed and the

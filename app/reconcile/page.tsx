@@ -58,7 +58,6 @@ type MatchResponse = {
 /** What the last visit settled on, per user (`CACHE_KEYS.reconcileBalances`). */
 type CachedReconcileBalances = {
   balances: Record<string, number>;
-  built: Record<string, number>;
   statementInputs: StatementBalanceInputs | null;
 };
 
@@ -1759,18 +1758,6 @@ export default function ReconcilePage() {
     [accountAnchors, activeAccounts, sheetExpenses, sheetTransfers, statementInputs],
   );
 
-  /**
-   * Stash's own count — statements and logged entries, ignoring the bank's
-   * figure — shown beside a bank-fed balance so a gap between them is visible.
-   */
-  const liveBuiltBalances = useMemo(
-    () =>
-      computeAccountBalances(sheetExpenses, sheetTransfers, accountAnchors, activeAccounts, statementInputs, {
-        bank: false,
-      }),
-    [accountAnchors, activeAccounts, sheetExpenses, sheetTransfers, statementInputs],
-  );
-
   /** Every balance input has had its first load, so the live figures are real. */
   const balancesSettled = userInputtedLoaded && anchorsLoaded && statementInputsLoaded;
 
@@ -1783,22 +1770,13 @@ export default function ReconcilePage() {
         : { ...liveAccountBalances, ...cachedBalances.balances },
     [balancesSettled, cachedBalances, liveAccountBalances],
   );
-  const builtBalances = useMemo(
-    () =>
-      balancesSettled || !cachedBalances
-        ? liveBuiltBalances
-        : { ...liveBuiltBalances, ...cachedBalances.built },
-    [balancesSettled, cachedBalances, liveBuiltBalances],
-  );
-
   useEffect(() => {
     if (!balancesSettled) return;
     writeScopedCache(CACHE_KEYS.reconcileBalances, userId, {
       balances: liveAccountBalances,
-      built: liveBuiltBalances,
       statementInputs,
     } satisfies CachedReconcileBalances);
-  }, [balancesSettled, liveAccountBalances, liveBuiltBalances, statementInputs, userId]);
+  }, [balancesSettled, liveAccountBalances, statementInputs, userId]);
 
   const statementRowsByAccount = useMemo(() => {
     const byAccount: Record<string, MatchResult[]> = {};
@@ -5363,9 +5341,7 @@ export default function ReconcilePage() {
           const looksReversed = statementDirectionLooksReversed(statement);
           // A bank connection feeds this account: its balance is the bank's.
           const bank = bankBalanceFor(statementInputs, activeTab);
-          const fromBank = bank !== null && !bank.stale;
-          const ownCount = builtBalances[activeTab];
-          const gap = fromBank && Number.isFinite(ownCount) ? Math.round((ownCount - bank.balance) * 100) / 100 : 0;
+          const fromBank = bank !== null;
           const asOf = (iso: string) =>
             new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
           return (
@@ -5405,30 +5381,10 @@ export default function ReconcilePage() {
                   Set balance
                 </button>
               )}
-              {/* A brokerage's figure moves with the market: a gap with Stash's
-                  count is gains, not something missing. */}
-              {fromBank && Number.isFinite(ownCount) && bank.type !== "investment" && (
-                <p className="basis-full text-xs text-gray-500">
-                  Stash&apos;s own count: {ownCount < 0 ? `(${fmtMoney(Math.abs(ownCount))})` : fmtMoney(ownCount)}
-                  {Math.abs(gap) >= 0.01 ? (
-                    <>
-                      {" "}
-                      — <span className="text-amber-300/90">{fmtMoney(Math.abs(gap))} off</span>. Usually a pending charge the bank hasn&apos;t posted, or something
-                      missing or logged twice.{" "}
-                      <Link href="/sync-status" className="text-[#50C878] hover:brightness-110">
-                        Sync status
-                      </Link>
-                    </>
-                  ) : (
-                    " — matches the bank."
-                  )}
-                </p>
-              )}
               {bank !== null && bank.stale && (
                 <p className="basis-full text-xs text-amber-200/90">
-                  {bank.institution ?? "The bank"}&apos;s balance through Plaid is from {asOf(bank.asOf)}, so this is
-                  Stash&apos;s own count. If the connection needs you to sign in again, do that under Settings → Bank
-                  connections.
+                  {bank.institution ?? "The bank"} hasn&apos;t updated through Plaid since {asOf(bank.asOf)}. If the
+                  connection needs you to sign in again, do that under Settings → Bank connections.
                 </p>
               )}
               {(() => {

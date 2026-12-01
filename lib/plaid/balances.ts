@@ -11,7 +11,7 @@ import { getBalances, PlaidApiError, type PlaidBalance, type PlaidCreds } from "
  * Plaid's figure is the bank's own as of Plaid's last update (usually within
  * the day). It is "current", the posted balance: a pending charge is in it
  * only once it posts. Past `STALE_DAYS` (a connection that needs signing in
- * again stops updating), Stash falls back to its own count and says so.
+ * again stops updating) it is still the balance; the page says how old it is.
  */
 
 export const BANK_BALANCE_STALE_DAYS = 3;
@@ -29,7 +29,7 @@ export type BankBalance = {
   asOf: string;
   institution: string | null;
   mask: string | null;
-  /** Older than BANK_BALANCE_STALE_DAYS: shown, but not used as the balance. */
+  /** Older than BANK_BALANCE_STALE_DAYS: still the balance, labelled as old. */
   stale: boolean;
 };
 

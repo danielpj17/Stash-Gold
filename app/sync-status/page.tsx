@@ -1,21 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, Building2, CheckCircle2, Loader2, Mail, RefreshCw } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
-import { useAccounts } from "@/contexts/AccountsContext";
-import { useExpensesData } from "@/contexts/ExpensesDataContext";
 import { fmtCents, fmtWhen, reasonLabel, statusLabel } from "@/lib/emailSyncLabels";
 import type { BankBalance } from "@/lib/plaid/balances";
 import type { Coverage, SourceStats } from "@/lib/syncStatus";
-import {
-  computeAccountBalances,
-  getAccountAnchors,
-  getStatementBalanceInputs,
-  type AccountAnchor,
-  type StatementBalanceInputs,
-} from "@/services/accountBalancesService";
 
 type Feed = {
   institution: string | null;
@@ -110,25 +101,15 @@ export default function SyncStatusPage() {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const { activeAccounts } = useAccounts();
-  const { allRows, allTransfers } = useExpensesData();
-  const [anchors, setAnchors] = useState<AccountAnchor[]>([]);
-  const [statementInputs, setStatementInputs] = useState<StatementBalanceInputs | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const [res, a, s] = await Promise.all([
-        fetch("/api/sync-status", { cache: "no-store" }),
-        getAccountAnchors().catch(() => [] as AccountAnchor[]),
-        getStatementBalanceInputs().catch(() => null),
-      ]);
+      const res = await fetch("/api/sync-status", { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error((data as { error?: string }).error || "Failed to load");
       setStatus(data as Status);
-      setAnchors(a);
-      setStatementInputs(s);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load");
     } finally {
@@ -139,12 +120,6 @@ export default function SyncStatusPage() {
   useEffect(() => {
     void load();
   }, [load]);
-
-  /** Stash's own count, ignoring the bank's figure — the same function every balance comes from. */
-  const ownCount = useMemo(
-    () => computeAccountBalances(allRows, allTransfers, anchors, activeAccounts, statementInputs, { bank: false }),
-    [allRows, allTransfers, anchors, activeAccounts, statementInputs],
-  );
 
   const email = status?.email;
   const emailTone: "ok" | "warn" | "bad" = !email
@@ -280,7 +255,7 @@ export default function SyncStatusPage() {
             <section className="space-y-3">
               <h2 className="text-white font-medium">Accounts</h2>
               {status.accounts.map((a) => (
-                <AccountCard key={a.id} account={a} ownCount={ownCount[a.id]} />
+                <AccountCard key={a.id} account={a} />
               ))}
             </section>
 
@@ -326,15 +301,13 @@ export default function SyncStatusPage() {
   );
 }
 
-function AccountCard({ account: a, ownCount }: { account: AccountStatus; ownCount: number | undefined }) {
+function AccountCard({ account: a }: { account: AccountStatus }) {
   const feeds = a.plaid.feeds;
   const bank = a.bankBalance;
   const c = a.coverage;
-  // A brokerage's figure moves with the market and its activity is never
-  // recorded (lib/plaid/sync.ts), so neither a gap with Stash's count nor a
-  // quiet feed means anything is missing.
+  // A brokerage's activity is never recorded (lib/plaid/sync.ts), so a quiet
+  // feed means nothing is missing.
   const investment = bank?.type === "investment";
-  const gap = bank && !investment && Number.isFinite(ownCount) ? Math.round(((ownCount as number) - bank.balance) * 100) / 100 : null;
   const hints: string[] = [];
   if (a.email.setUp && a.email.stats.total === 0) hints.push("Alert emails are set up, but none arrived in 30 days.");
   if (feeds.length > 0 && !a.email.setUp && !investment) hints.push("No alert emails for this account, so the bank feed (hours, not instant) is its only source.");
@@ -356,17 +329,6 @@ function AccountCard({ account: a, ownCount }: { account: AccountStatus; ownCoun
           <p className="text-xs text-gray-400">
             Bank says <span className="text-gray-100 tabular-nums">{fmtMoney(bank.balance)}</span>
             {bank.stale && <span className="text-amber-300/90"> (from {new Date(bank.asOf).toLocaleDateString()})</span>}
-            {Number.isFinite(ownCount) && !investment && (
-              <>
-                {" "}
-                · Stash&apos;s count <span className="text-gray-100 tabular-nums">{fmtMoney(ownCount as number)}</span>
-                {gap !== null && Math.abs(gap) >= 0.01 ? (
-                  <span className="text-amber-300/90"> · {fmtMoney(Math.abs(gap))} off</span>
-                ) : (
-                  <span className="text-[#50C878]"> · match</span>
-                )}
-              </>
-            )}
           </p>
         )}
       </div>

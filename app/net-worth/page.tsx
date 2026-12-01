@@ -328,7 +328,7 @@ export default function NetWorthPage() {
         continue;
       }
       const bank = bankBalanceFor(statementInputs, a.linkedAccountId);
-      if (!bank || bank.stale) continue;
+      if (!bank) continue;
       byLinked[a.linkedAccountId] = (byLinked[a.linkedAccountId] ?? 0) + move;
       linked += move;
     }
@@ -842,7 +842,7 @@ export default function NetWorthPage() {
                           >
                             live
                           </span>
-                        ) : bank && !bank.stale && (
+                        ) : bank && (
                           <span
                             className="ml-1.5 text-[11px] text-gray-500"
                             title={`What ${bank.institution ?? "the bank"} says, as of ${new Date(bank.asOf).toLocaleString()}`}

@@ -110,10 +110,9 @@ function entryDateKey(row: { date?: string; timestamp?: string }): string {
  * **Three sources, chosen per account.**
  *
  * - An account a bank connection feeds (`statementInputs.bankBalances`) takes
- *   what the bank says, as Plaid last saw it — the source of truth. Only a
- *   stale figure (a connection that stopped updating, lib/plaid/balances.ts)
- *   falls back to the two below. `{ bank: false }` skips it, to show Stash's
- *   own count beside the bank's.
+ *   what the bank says, as Plaid last saw it — the only source of truth, even
+ *   when it is stale (a connection that stopped updating; the page says so).
+ *   Stash's own count is never shown beside it.
  * - An account with uploaded statements (`statements.statements[id]`) takes its
  *   balance from them: anchor or opening balance, plus every statement row after
  *   the anchor (matched, unmatched and dismissed alike, because the money really
@@ -145,7 +144,6 @@ export function computeAccountBalances(
   accountAnchors: AccountAnchor[] = [],
   accounts: FinancialAccount[] = [],
   statementInputs: StatementBalanceInputs | null = null,
-  opts: { bank?: boolean } = {},
 ): Record<string, number> {
   const anchorByAccount = buildAnchorMap(accountAnchors);
   const statements = statementInputs?.statements ?? {};
@@ -229,12 +227,10 @@ export function computeAccountBalances(
   }
 
   // What the bank says replaces all of the above, for every account a bank
-  // connection feeds — unless that figure has gone stale.
-  if (opts.bank !== false) {
-    for (const [accountKey, bank] of Object.entries(statementInputs?.bankBalances ?? {})) {
-      if (balances[accountKey] === undefined || bank.stale || !Number.isFinite(bank.balance)) continue;
-      balances[accountKey] = bank.balance;
-    }
+  // connection feeds.
+  for (const [accountKey, bank] of Object.entries(statementInputs?.bankBalances ?? {})) {
+    if (balances[accountKey] === undefined || !Number.isFinite(bank.balance)) continue;
+    balances[accountKey] = bank.balance;
   }
 
   return balances;

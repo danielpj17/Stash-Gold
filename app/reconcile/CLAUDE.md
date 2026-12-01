@@ -428,9 +428,10 @@ them to whatever CSV rows the request carried, in one `findMatches` run.
 - **When it runs**: `rematchAllStoredAccounts` includes every account from
   `/api/reconciliation/feed-accounts`, and the page re-matches just those once
   per load (new lines arrive all day). `only` limits a rematch to some accounts.
-- **Balances**: a fed account's balance is the bank's. `lib/statementBalances.ts`
-  ignores `plaid:` claims when deciding which entries an uploaded statement
-  covers, or a feed-claimed entry would vanish from "Stash's own count".
+- **Balances**: a fed account's balance is the bank's, always.
+  `lib/statementBalances.ts` still ignores `plaid:` claims when deciding which
+  entries an uploaded statement covers, so a feed-claimed entry isn't treated
+  as covered by an upload.
 
 ### Pending-amount suggestion (email sync) — deliberately NOT part of findMatches
 

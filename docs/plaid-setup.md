@@ -259,11 +259,10 @@ balance**, on the dashboard, Reconcile and Net worth alike. It's the bank's
 A card's shows as what you owe. "Available" also subtracts pending holds and
 isn't used.
 
-Reconcile shows Stash's own count next to the bank's figure. A gap between
-them is usually a pending charge the bank hasn't posted yet, or something
-missing or logged twice. **Sync status** helps find which. If a connection
-stops updating for 3 days (it needs you to sign in again), that account goes
-back to Stash's own count until you reconnect, and Reconcile says so.
+Stash never shows its own count beside the bank's figure, so there is no
+"off by" warning to chase. If a connection stops updating for 3 days (it
+needs you to sign in again), the balance stays at the bank's last figure and
+Reconcile says how old it is until you reconnect.
 
 Accounts with no bank connection (cash, an account Plaid doesn't cover) keep
 working exactly as before: statements and logged entries.
@@ -343,9 +342,7 @@ Stash account for it or not:
   on hand.
 - **A Stash account** (say, one you log transfers into): that account's
   balance becomes the brokerage's figure, summed over every account picked
-  for it, and Net worth counts it there, once. Reconcile and Sync status
-  don't compare it with Stash's own count, because the gap would just be
-  market movement.
+  for it, and Net worth counts it there, once.
 
 ## Sync status
 
