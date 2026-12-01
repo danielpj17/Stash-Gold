@@ -136,8 +136,8 @@ route handler). Until then, what's open doesn't reach production:
 - **Server Actions, rewrites, WebSocket upgrades, i18n, CSP nonces,
   `beforeInteractive`, custom servers**: none used.
 - **Windows-hosted servers** (RCE): production is Vercel (Linux). The one
-  Windows server is local `next dev`, which listens on every interface unless
-  started with `-H localhost`, so don't run it on an untrusted network.
+  Windows server is local `next dev`, and `npm run dev` binds it to localhost
+  (`-H localhost`) so nothing else on the network can reach it.
 - **Middleware/cache poisoning**: middleware is a cookie check only
   (`requireUser()` is the real gate), and every API response is per-user.
 

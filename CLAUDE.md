@@ -33,6 +33,11 @@ everything else is verified manually in the browser. There is **no ESLint**
 the `npm` wrapper often leaves the `next dev` child alive holding the port, so
 check for orphans before assuming a restart worked.
 
+**`npm run dev` listens on localhost only** (`-H localhost`), so nothing else on
+the network can reach it — a dev server on Windows is exposed to a Next 14
+Windows-only RCE (`docs/security.md`). Run `npx next dev` without `-H` if you
+ever need it on the LAN.
+
 ## Environment Setup
 
 Copy `.env.example` to `.env.local` and populate `DATABASE_URL`, `AUTH_SECRET`,
