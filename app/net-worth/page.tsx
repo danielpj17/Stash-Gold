@@ -377,12 +377,14 @@ export default function NetWorthPage() {
     loadInvestments();
   }, [loadInvestments]);
 
-  // Live prices: every minute while the market is open and this page is in
-  // view; at once on coming back into view. Nothing while hidden or closed.
+  // Live prices: every minute while the market is open — or pre-market or
+  // after-hours trading is going on — and this page is in view; at once on
+  // coming back into view. Nothing while hidden or quiet.
   const marketOpen = investments?.live?.market?.open === true;
+  const trading = marketOpen || !!investments?.live?.market?.extended;
   const nextOpen = investments?.live?.market && !marketOpen ? investments.live.market.nextOpen : null;
   useEffect(() => {
-    if (!marketOpen) return;
+    if (!trading) return;
     const refresh = () => {
       if (document.visibilityState === "visible") void loadInvestments();
     };
@@ -392,7 +394,7 @@ export default function NetWorthPage() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [marketOpen, loadInvestments]);
+  }, [trading, loadInvestments]);
   // Left open before the bell: start when the market opens.
   useEffect(() => {
     if (!nextOpen) return;

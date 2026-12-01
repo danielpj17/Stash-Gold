@@ -7,6 +7,8 @@ export const CACHE_KEYS = {
   expenses: "stash_expenses_v1",
   budgets: "stash_budgets_v1",
   reconcile: "reconcile-page-state-v3",
+  /** Reconcile's last settled balances, shown while a visit's fresh inputs load. */
+  reconcileBalances: "stash_reconcile_balances_v1",
   investmentCalculator: "stash_investment_calculator_v1",
 } as const;
 

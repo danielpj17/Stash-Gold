@@ -560,11 +560,19 @@ rationale: `docs/plaid-setup.md`.
   delayed consolidated trade when IEX's is >5 min old, never a pre-market or
   after-hours trade; "today" from the provider's PREVIOUS SESSION CLOSE (never
   Plaid's, which can lag a session); closed → the last session's close and
-  move, labelled with its day, never a fake $0. One cache row per scope
+  move, labelled with its day, never a fake $0. **Pre-market and after-hours**
+  trading is `extended`, shown APART (holding, account, totals) and never in
+  price, value or "today", which stay at the official close so they keep
+  matching the brokerage: the delayed consolidated feed's `minuteBar` (IEX
+  barely trades outside regular hours; the bar skips the 8 PM official-close
+  prints), after-hours from 4:01 PM, pre-market today from 4:00 AM. One cache
+  row per scope
   (`live_quote_cache`, keyed `user_id` like every table): ≤1 Alpaca refresh a
-  minute per household while open, once after the close, then every 6 h at
+  minute per household while open or in `extendedWindow` (4:00–9:30 AM, the
+  close to 8:15 PM ET), once after the close, then every 6 h at
   most while anyone looks; failures back off and serve stale. Net Worth polls
-  every 60 s only while the market is open and the page visible, and adds the
+  every 60 s only while the market is open (or `market.extended`) and the page
+  visible, and adds the
   live move on display (`baseValue` vs `value`) rather than refetching the
   summary. Alpaca Basic is personal-use: one household's own Stash only.
 - **Sync status** (`/sync-status`, linked from Settings and from a
@@ -740,7 +748,9 @@ no hash and must not clear the match cache the way a remapping does.
 The reconcile page refetches the summary on a debounce keyed to the state every
 reconciliation handler ends by setting (matches, processed, claims, transfer
 status, dismissals, accounts), rather than threading a refetch through each
-handler.
+handler. Its inputs each arrive on their own request, so until all of them have
+loaded it shows the balances it last settled on (`CACHE_KEYS.reconcileBalances`,
+user-scoped like every cache) rather than walking through partial figures.
 
 ### CSV formats
 

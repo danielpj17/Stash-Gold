@@ -33,9 +33,13 @@ function signedMoney(n: number): string {
   return `${n > 0 ? "+" : n < 0 ? "−" : ""}${money(Math.abs(n))}`;
 }
 
+function pctText(n: number | null): string {
+  if (n === null) return "—";
+  return `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n).toFixed(2)}%`;
+}
+
 function signedPct(n: number | null): string {
-  if (n === null) return "";
-  return ` (${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n).toFixed(2)}%)`;
+  return n === null ? "" : ` (${pctText(n)})`;
 }
 
 function tone(n: number | null): string {
@@ -60,6 +64,21 @@ function dayLabel(sessionDate: string | null): string {
 function clockTime(isoTime: string): string {
   return new Date(isoTime).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
+
+function extendedLabel(session: "pre" | "post"): string {
+  return session === "pre" ? "Pre-market" : "After hours";
+}
+
+/** "7:59 PM", or "Fri 7:59 PM" when that wasn't today. */
+function tradeTime(isoTime: string): string {
+  const d = new Date(isoTime);
+  if (d.toDateString() === new Date().toDateString()) return clockTime(isoTime);
+  return `${d.toLocaleDateString("en-US", { weekday: "short" })} ${clockTime(isoTime)}`;
+}
+
+const EXTENDED_NOTE =
+  "Trading outside regular hours since the last close: every exchange, 15 minutes delayed. " +
+  "Like a brokerage's, it isn't added to Value or the day's change.";
 
 /** Where a holding's price came from, for its tooltip. */
 function priceOrigin(h: HoldingView): string {
@@ -140,50 +159,106 @@ function connectionNote(c: InvestmentConnection): ReactNode | null {
   }
 }
 
+/** A signed amount over its percent, green or red (a Fidelity positions cell); "—" with a reason when unknown. */
+function DeltaStack({ value, pct, unknown, title }: { value: number | null; pct: number | null; unknown: string; title?: string }) {
+  if (value === null) {
+    return (
+      <span className="text-gray-500" title={unknown}>
+        —
+      </span>
+    );
+  }
+  return (
+    <span className={`block ${tone(value)} tabular-nums`} title={title}>
+      <span className="block">{signedMoney(value)}</span>
+      {pct !== null && <span className="block text-xs">{pctText(pct)}</span>}
+    </span>
+  );
+}
+
+function signedPrice(n: number): string {
+  return `${n > 0 ? "+" : n < 0 ? "−" : ""}${price(Math.abs(n))}`;
+}
+
+/** The 52-week low and high with a dot where the price sits between them. */
+function RangeBar({ range, at }: { range: { low: number; high: number }; at: number | null }) {
+  const span = range.high - range.low;
+  const pos = at === null ? null : span > 0 ? Math.min(1, Math.max(0, (at - range.low) / span)) : 0.5;
+  return (
+    <div className="w-32 ml-auto" title={`52-week low ${price(range.low)} · high ${price(range.high)}`}>
+      <div className="relative h-1 mt-2 rounded-full bg-gray-600">
+        {pos !== null && (
+          <span
+            className="absolute top-1/2 w-2 h-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#50C878]"
+            style={{ left: `${pos * 100}%` }}
+            aria-hidden
+          />
+        )}
+      </div>
+      <div className="mt-1.5 flex justify-between gap-2 text-[11px] text-gray-500 tabular-nums">
+        <span>{price(range.low)}</span>
+        <span>{price(range.high)}</span>
+      </div>
+    </div>
+  );
+}
+
+const CELL = "py-2 px-2 text-right whitespace-nowrap";
+const NO_RANGE = "Mutual funds have no 52-week range here (one price a day, from the brokerage).";
+
+/**
+ * An account's positions, laid out like Fidelity's: last price and its change,
+ * today's and total gain/loss ($ over %), current value over percent of
+ * account, quantity, cost basis over average cost, 52-week range. Wider than
+ * a phone, so it scrolls sideways with the symbol column pinned.
+ */
 function HoldingsTable({ holdings, day }: { holdings: HoldingView[]; day: string }) {
   if (holdings.length === 0) {
     return <p className="px-4 pb-3 text-xs text-gray-500">No holdings read yet — only the balance.</p>;
   }
+  const sticky = "sticky left-0 z-10 bg-[#1F1F1F]";
   return (
-    <div className="overflow-x-auto px-2 pb-2">
-      <table className="w-full text-sm">
+    <div className="overflow-x-auto pb-2">
+      <table className="w-full min-w-[54rem] text-sm">
         <thead>
-          <tr className="text-left text-xs text-gray-400 border-b border-charcoal-dark">
-            <th className="py-1.5 px-2 font-medium">Holding</th>
-            <th className="py-1.5 px-2 font-medium text-right hidden sm:table-cell">Shares</th>
-            <th className="py-1.5 px-2 font-medium text-right hidden sm:table-cell">Price</th>
-            <th className="py-1.5 px-2 font-medium text-right">Value</th>
-            <th className="py-1.5 px-2 font-medium text-right">{day}</th>
-            <th className="py-1.5 px-2 font-medium text-right">Total</th>
+          <tr className="text-xs text-gray-400 border-b border-charcoal-dark">
+            <th className={`${sticky} py-1.5 pl-4 pr-2 font-medium text-left`}>Symbol</th>
+            <th className="py-1.5 px-2 font-medium text-right">Last price</th>
+            <th className="py-1.5 px-2 font-medium text-right">{day === "Today" ? "Today's" : day} gain/loss</th>
+            <th className="py-1.5 px-2 font-medium text-right">Total gain/loss</th>
+            <th className="py-1.5 px-2 font-medium text-right">Current value</th>
+            <th className="py-1.5 px-2 font-medium text-right">Quantity</th>
+            <th className="py-1.5 px-2 font-medium text-right">Cost basis</th>
+            <th className="py-1.5 pl-2 pr-4 font-medium text-right">52-week range</th>
           </tr>
         </thead>
         <tbody>
           {holdings.map((h) => (
             <tr key={h.securityId} className="border-b border-charcoal-dark/60 last:border-0 align-top">
-              <td className="py-1.5 px-2 min-w-[7rem]">
+              <td className={`${sticky} py-2 pl-4 pr-2 min-w-[8rem] max-w-[12rem]`}>
                 <span className="block text-white font-medium">{holdingLabel(h)}</span>
-                <span className="block text-xs text-gray-500 truncate max-w-[16rem]">
+                <span className="block text-xs text-gray-500 truncate">
                   {h.securityId === CASH_LINE_ID ? (h.ticker ?? "Uninvested cash (core money market)") : h.name}
                 </span>
               </td>
-              <td className="py-1.5 px-2 text-right text-gray-300 tabular-nums hidden sm:table-cell">
-                {h.isCash ? "" : quantity(h.quantity)}
+
+              <td className={`${CELL} tabular-nums`} title={h.isCash ? undefined : priceOrigin(h)}>
+                {!h.isCash && h.price !== null && (
+                  <>
+                    <span className="block text-gray-200">
+                      {price(h.price)}
+                      {(h.priceSource === "iex" || h.priceSource === "delayed") && (
+                        <span className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-[#50C878] align-middle" aria-label="live" />
+                      )}
+                    </span>
+                    {h.priceChange !== null && <span className={`block text-xs ${tone(h.priceChange)}`}>{signedPrice(h.priceChange)}</span>}
+                  </>
+                )}
               </td>
-              <td
-                className="py-1.5 px-2 text-right text-gray-300 tabular-nums hidden sm:table-cell"
-                title={h.isCash ? undefined : priceOrigin(h)}
-              >
-                {h.isCash || h.price === null ? "" : price(h.price)}
-                {h.priceSource === "iex" || h.priceSource === "delayed" ? (
-                  <span className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-[#50C878] align-middle" aria-label="live" />
-                ) : null}
-              </td>
-              <td className="py-1.5 px-2 text-right text-white tabular-nums">{h.value === null ? "—" : money(h.value)}</td>
-              <td className="py-1.5 px-2 text-right whitespace-nowrap">
-                {h.isCash ? (
-                  ""
-                ) : (
-                  <Delta
+
+              <td className={CELL}>
+                {!h.isCash && (
+                  <DeltaStack
                     value={h.dayChange}
                     pct={h.dayChangePct}
                     unknown={NO_TODAY}
@@ -196,9 +271,58 @@ function HoldingsTable({ holdings, day }: { holdings: HoldingView[]; day: string
                     }
                   />
                 )}
+                {h.extended && (
+                  <span
+                    className="block text-[11px] tabular-nums"
+                    title={`${extendedLabel(h.extended.session)}: ${price(h.extended.price)} at ${tradeTime(h.extended.asOf)}, ${signedMoney(h.extended.change)}. ${EXTENDED_NOTE}`}
+                  >
+                    <span className="text-gray-500">{h.extended.session === "pre" ? "Pre " : "After hrs "}</span>
+                    <span className={tone(h.extended.changePct)}>{pctText(h.extended.changePct)}</span>
+                  </span>
+                )}
               </td>
-              <td className="py-1.5 px-2 text-right whitespace-nowrap">
-                {h.isCash ? "" : <Delta value={h.gain} pct={h.gainPct} unknown={NO_TOTAL} title="Since bought, against cost basis" />}
+
+              <td className={CELL}>
+                {!h.isCash && <DeltaStack value={h.gain} pct={h.gainPct} unknown={NO_TOTAL} title="Since bought, against cost basis" />}
+              </td>
+
+              <td className={`${CELL} tabular-nums`}>
+                <span className="block text-white">{h.value === null ? "—" : money(h.value)}</span>
+                {h.percentOfAccount !== null && (
+                  <span className="block text-xs text-gray-500" title="Percent of account">
+                    {h.percentOfAccount.toFixed(2)}%
+                  </span>
+                )}
+              </td>
+
+              <td className={`${CELL} text-gray-300 tabular-nums`}>{h.isCash ? "" : quantity(h.quantity)}</td>
+
+              <td className={`${CELL} tabular-nums`}>
+                {!h.isCash &&
+                  (h.costBasis === null ? (
+                    <span className="text-gray-500" title={NO_TOTAL}>
+                      —
+                    </span>
+                  ) : (
+                    <>
+                      <span className="block text-gray-200">{money(h.costBasis)}</span>
+                      {h.averageCost !== null && (
+                        <span className="block text-xs text-gray-500" title="Average cost basis per share">
+                          {price(h.averageCost)}/sh
+                        </span>
+                      )}
+                    </>
+                  ))}
+              </td>
+
+              <td className="py-2 pl-2 pr-4 text-right">
+                {h.isCash ? null : h.range52 ? (
+                  <RangeBar range={h.range52} at={h.price} />
+                ) : (
+                  <span className="text-gray-500" title={h.priceSource === "brokerage" ? NO_RANGE : "Not read yet"}>
+                    —
+                  </span>
+                )}
               </td>
             </tr>
           ))}
@@ -241,6 +365,12 @@ function AccountRow({ account: a, labelFor, day }: { account: AccountView; label
             <span className="text-gray-500">{day} </span>
             <Delta value={a.dayChange} pct={a.dayChangePct} unknown={NO_TODAY} />
           </span>
+          {a.extended && (
+            <span className="block" title={EXTENDED_NOTE}>
+              <span className="text-gray-500">{extendedLabel(a.extended.session)} </span>
+              <Delta value={a.extended.change} pct={a.extended.changePct} unknown="" />
+            </span>
+          )}
           <span className="block">
             <span className="text-gray-500">Total </span>
             <Delta
@@ -326,6 +456,13 @@ export default function InvestmentsSection({ data, labelFor }: { data: Investmen
                 <p className="text-xl font-semibold">
                   <Delta value={totals.dayChange} pct={totals.dayChangePct} unknown={NO_TODAY} />
                 </p>
+                {totals.extended && (
+                  <p className="text-xs mt-0.5" title={EXTENDED_NOTE}>
+                    <span className="text-gray-400">{extendedLabel(totals.extended.session)} </span>
+                    <Delta value={totals.extended.change} pct={totals.extended.changePct} unknown="" />
+                    <span className="text-gray-500"> · {tradeTime(totals.extended.asOf)}</span>
+                  </p>
+                )}
               </div>
               <div>
                 <p className="text-xs text-gray-400">Total gain</p>
@@ -349,7 +486,7 @@ export default function InvestmentsSection({ data, labelFor }: { data: Investmen
                   : "Accounts that feed a Stash account count there; the rest are added to Total Net Worth. "}
               {day} is price movement since the previous close; Total is against what was paid.{" "}
               {anyLive
-                ? "Stocks and ETFs are priced live while this page is open and the market is; mutual funds price once a day after the close. Shares and cost basis update daily."
+                ? "Stocks and ETFs are priced live while this page is open and the market is; mutual funds price once a day after the close. Pre-market and after-hours trading shows on its own line (15 minutes delayed) and isn't added to Value. Shares and cost basis update daily."
                 : "Prices update daily, from the brokerage."}{" "}
               Nothing here touches your budget.
             </p>

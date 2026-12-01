@@ -18,8 +18,8 @@ import StashLogo from "./StashLogo";
 const navItems = [
   { href: "/new-expense", label: "New Expense", icon: PlusCircle },
   { href: "/", label: "Budget", icon: PiggyBank },
-  { href: "/net-worth", label: "Net Worth", icon: TrendingUp },
   { href: "/reconcile", label: "Reconcile", icon: ClipboardCheck },
+  { href: "/net-worth", label: "Net Worth", icon: TrendingUp },
   { href: "/investment-calculator", label: "Life-Stage Planner", icon: BarChart2 },
 ];
 

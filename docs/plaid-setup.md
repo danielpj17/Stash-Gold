@@ -307,6 +307,14 @@ close) and money markets stay $1.00, so both keep the brokerage's price.
 Shares and cost basis still come from Plaid daily, so a trade made today
 shows tomorrow.
 
+**Pre-market (4:00–9:30 AM ET) and after-hours (4:00–8:00 PM ET)** trading
+shows on a line of its own ("After hours −$12.40 (−0.05%)") for each holding,
+account and the total. It's every exchange's trading, 15 minutes delayed (the
+free real-time IEX feed barely trades then). Like a brokerage's, it is not
+added to Value or "today", which stay at the official close. The page keeps
+checking every minute during those hours too. On the few early-close days,
+after-hours shows from 4:01 PM.
+
 One cache row per household (`live_quote_cache`, migration 016): both
 people share one fetch a minute, and nothing is fetched while the market is
 closed or nobody is looking. Account Balances and the net worth totals on

@@ -1,14 +1,22 @@
 import type { Sql } from "@/lib/db";
 import { errorMessage } from "@/lib/logError";
-import { alpacaConfigured, getClock, getSnapshots, QuoteProviderError } from "@/lib/quotes/alpaca";
+import { alpacaConfigured, getCalendar, getClock, getDailyBars, getSnapshots, QuoteProviderError } from "@/lib/quotes/alpaca";
 import {
   backoffMs,
   carryForward,
   clockValid,
+  extendedWindow,
   marketPhase,
   needsRefresh,
+  nyDate,
   quotesFromSnapshots,
+  RANGE_DAYS,
+  rangesDue,
+  sessionsFromCalendar,
+  shiftDate,
   toProviderSymbol,
+  withYearRanges,
+  type SnapshotBar,
   type CacheState,
   type LiveQuote,
   type MarketClock,
@@ -36,6 +44,8 @@ import {
 export type MarketState = {
   open: boolean;
   phase: MarketPhase;
+  /** Pre-market or after-hours trading is going on now: Net Worth keeps asking every minute. */
+  extended: "pre" | "post" | null;
   nextOpen: string | null;
   nextClose: string | null;
 };
@@ -70,6 +80,13 @@ async function readRow(sql: Sql, userId: string): Promise<Row | null> {
   return rows[0] ?? null;
 }
 
+/** The latest trading day among the cached quotes. */
+function lastSession(row: Row | null): string | null {
+  let best: string | null = null;
+  for (const q of Object.values(row?.quotes ?? {})) if (q.sessionDate && (!best || q.sessionDate > best)) best = q.sessionDate;
+  return best;
+}
+
 function stateOf(row: Row | null): CacheState | null {
   if (!row) return null;
   return {
@@ -78,6 +95,7 @@ function stateOf(row: Row | null): CacheState | null {
     clock: row.clock,
     symbols: row.symbols ?? [],
     backoffUntil: iso(row.backoff_until),
+    sessionDate: lastSession(row),
   };
 }
 
@@ -85,14 +103,31 @@ async function refresh(sql: Sql, userId: string, wanted: string[], row: Row | nu
   const now = Date.now();
   let calls = 0;
   try {
-    // The clock only changes at an open or a close; between them, reuse it.
+    // The clock only changes at an open or a close; between them, reuse it
+    // (with the calendar's hours read alongside it).
     const cached = row?.clock && clockValid(row.clock, now) ? row.clock : null;
-    if (!cached) calls += 1;
-    const clock: MarketClock = cached ? { ...cached, timestamp: new Date(now).toISOString() } : await getClock();
+    let clock: MarketClock;
+    if (cached) {
+      clock = { ...cached, timestamp: new Date(now).toISOString() };
+    } else {
+      calls += 2;
+      clock = await getClock();
+      const today = nyDate(clock.timestamp);
+      // Early closes (1:00 PM, after-hours to 5:00 PM). Without it, normal hours.
+      const days = await getCalendar(shiftDate(today, -10), today).catch((err) => {
+        console.error("quotes: calendar failed", err instanceof QuoteProviderError ? err.message : errorMessage(err));
+        return null;
+      });
+      if (days) clock = { ...clock, sessions: sessionsFromCalendar(days) };
+    }
+    const today = nyDate(clock.timestamp);
 
     const symbols = Array.from(new Set(wanted.map(toProviderSymbol).filter((s): s is string => s !== null)));
+    // The 52-week range: a year of daily bars, once a day per ticker.
+    const due = rangesDue(wanted, row?.quotes, today);
+    const dueSymbols = Array.from(new Set(due.map(toProviderSymbol).filter((s): s is string => s !== null)));
     calls += 2 * Math.ceil(symbols.length / 100);
-    const [iex, delayed] = await Promise.all([
+    const [iex, delayed, year] = await Promise.all([
       getSnapshots(symbols, "iex"),
       // The official previous close. Its loss is survivable: IEX's own bars
       // stand in (one exchange's close, which can differ slightly).
@@ -100,8 +135,25 @@ async function refresh(sql: Sql, userId: string, wanted: string[], row: Row | nu
         console.error("quotes: delayed feed failed", err instanceof QuoteProviderError ? err.message : errorMessage(err));
         return null;
       }),
+      // Survivable too: yesterday's range stands in until tomorrow.
+      dueSymbols.length === 0
+        ? Promise.resolve(null)
+        : getDailyBars(dueSymbols, shiftDate(today, -RANGE_DAYS)).catch((err) => {
+            console.error("quotes: daily bars failed", err instanceof QuoteProviderError ? err.message : errorMessage(err));
+            return null;
+          }),
     ]);
-    const quotes = carryForward(quotesFromSnapshots(wanted, iex, delayed, clock), row?.quotes);
+    if (year) calls += year.calls;
+    const yearBars: Record<string, SnapshotBar[]> | null = year?.bars ?? null;
+    const quotes = withYearRanges(
+      carryForward(quotesFromSnapshots(wanted, iex, delayed, clock), row?.quotes),
+      row?.quotes,
+      yearBars,
+      due,
+      today,
+      iex,
+      delayed,
+    );
 
     await sql`
       INSERT INTO live_quote_cache (user_id, quotes, symbols, clock, fetched_at, fetched_open, failures, backoff_until, last_error)
@@ -131,14 +183,17 @@ async function refresh(sql: Sql, userId: string, wanted: string[], row: Row | nu
   }
 }
 
-function marketOf(clock: MarketClock | null): MarketState | null {
+function marketOf(row: Row): MarketState | null {
+  const clock = row.clock;
   if (!clock) return null;
   // A clock past its boundary has flipped (the cache is backing off).
-  const current = clockValid(clock, Date.now());
+  const now = Date.now();
+  const current = clockValid(clock, now);
   const open = current ? clock.is_open : !clock.is_open;
   return {
     open,
-    phase: open ? "open" : current ? marketPhase({ ...clock, timestamp: new Date().toISOString() }) : "closed",
+    phase: open ? "open" : current ? marketPhase({ ...clock, timestamp: new Date(now).toISOString() }) : "closed",
+    extended: current ? extendedWindow(open, clock.next_open ?? null, now, lastSession(row), clock.sessions) : null,
     nextOpen: clock.next_open ?? null,
     nextClose: clock.next_close ?? null,
   };
@@ -168,7 +223,7 @@ export async function getLiveQuotes(sql: Sql, userId: string, tickers: string[])
     if (!row) return null;
     const quotes: Record<string, LiveQuote> = {};
     for (const t of wanted) if (row.quotes?.[t]) quotes[t] = row.quotes[t];
-    return { quotes, market: marketOf(row.clock), fetchedAt: iso(row.fetched_at), stale: (row.failures ?? 0) > 0 };
+    return { quotes, market: marketOf(row), fetchedAt: iso(row.fetched_at), stale: (row.failures ?? 0) > 0 };
   } catch (err) {
     console.error("quotes: unavailable", errorMessage(err));
     return null;

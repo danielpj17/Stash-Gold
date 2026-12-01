@@ -3,7 +3,7 @@
 import { useMemo, useState, useCallback, useEffect, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import Papa from "papaparse";
-import { ArrowLeft, Ban, Brain, Check, DollarSign, Filter, History, Link2Off, Loader2, Pencil, PlusCircle, Search, Trash2, Upload, Wallet, X } from "lucide-react";
+import { ArrowLeft, Ban, Brain, Check, DollarSign, Filter, History, Link2Off, ListFilter, Loader2, Pencil, PlusCircle, Search, Trash2, Upload, Wallet, X } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import GlassDropdown, { type GlassDropdownOption } from "@/components/GlassDropdown";
 import DateField from "@/components/DateField";
@@ -34,7 +34,9 @@ import {
   type StatementBalanceInputs,
 } from "@/services/accountBalancesService";
 import Link from "next/link";
+import { useSession } from "next-auth/react";
 import { useAccounts } from "@/contexts/AccountsContext";
+import { CACHE_KEYS, readScopedCache, writeScopedCache } from "@/lib/clientCache";
 import CsvMappingModal from "@/components/CsvMappingModal";
 import ManageAccountsModal from "@/components/ManageAccountsModal";
 import UnconfirmedChip from "@/components/UnconfirmedChip";
@@ -51,6 +53,13 @@ type AccountOption = string;
 type MatchResponse = {
   bankTransactions: BankTransaction[];
   matches: MatchResult[];
+};
+
+/** What the last visit settled on, per user (`CACHE_KEYS.reconcileBalances`). */
+type CachedReconcileBalances = {
+  balances: Record<string, number>;
+  built: Record<string, number>;
+  statementInputs: StatementBalanceInputs | null;
 };
 
 type QuickAddState = {
@@ -739,6 +748,8 @@ export default function ReconcilePage() {
     loading: accountsLoading,
     setAccounts,
   } = useAccounts();
+  const { data: session } = useSession();
+  const userId = session?.user?.id ?? null;
 
   const accountIds = useMemo(() => new Set(accounts.map((a) => a.id)), [accounts]);
   const accountDropdownOptions = useMemo<GlassDropdownOption[]>(
@@ -871,6 +882,15 @@ export default function ReconcilePage() {
   const [homeAccountFilter, setHomeAccountFilter] = useState<AccountOption | typeof ALL_ACCOUNTS_OPTION>(
     ALL_ACCOUNTS_OPTION,
   );
+  /**
+   * The home filters (search, account, From alerts) stay folded behind the
+   * icon beside the list's title until asked for. Closing the row keeps what's
+   * set — and the search also narrows the matched list — so the icon stays lit
+   * while any filter is on, rather than filtering invisibly.
+   */
+  const [homeFiltersOpen, setHomeFiltersOpen] = useState(false);
+  const homeFiltersActive =
+    homeSearchQuery.trim() !== "" || homeAccountFilter !== ALL_ACCOUNTS_OPTION || homeFromAlertsOnly;
   const [userStatementClaimModal, setUserStatementClaimModal] = useState<UserStatementClaimModalState>({
     open: false,
     entry: null,
@@ -1510,6 +1530,9 @@ export default function ReconcilePage() {
     };
   }, []);
 
+  /** Logged entries have had their first load (or failed it) — a balance input. */
+  const [userInputtedLoaded, setUserInputtedLoaded] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -1547,6 +1570,8 @@ export default function ReconcilePage() {
         setTransferClaimStatusByRowId(transferClaimsData.statusByRowId ?? {});
       } catch {
         // Home view still works with partial/no user-inputted reconciliation data.
+      } finally {
+        if (!cancelled) setUserInputtedLoaded(true);
       }
     }
 
@@ -1592,9 +1617,23 @@ export default function ReconcilePage() {
     }
   }, []);
 
+  const [anchorsLoaded, setAnchorsLoaded] = useState(false);
   useEffect(() => {
-    void refreshAnchors();
+    void refreshAnchors().finally(() => setAnchorsLoaded(true));
   }, [refreshAnchors]);
+
+  /**
+   * The balances this page last settled on for this user. Every balance input
+   * — logged entries, anchors, the statement summary — arrives on its own
+   * request, so computing from whatever has landed so far walked each balance
+   * through several wrong figures in the first second. Until all of them are
+   * in, the page shows these instead, so a visit opens on last time's numbers
+   * and moves only by what actually changed since.
+   */
+  const cachedBalances = useMemo(
+    () => readScopedCache<CachedReconcileBalances>(CACHE_KEYS.reconcileBalances, userId),
+    [userId],
+  );
 
   const anchorByAccount = useMemo(() => {
     const map = new Map<string, AccountAnchor>();
@@ -1609,7 +1648,12 @@ export default function ReconcilePage() {
    * through each handler, it follows the state those handlers all end by
    * setting, debounced so one bulk approve costs one request.
    */
-  const [statementInputs, setStatementInputs] = useState<StatementBalanceInputs | null>(null);
+  // Seeded from the cache so the account header's bank line ("From … via
+  // Plaid") and reversed-direction check don't pop in after the fetch.
+  const [statementInputs, setStatementInputs] = useState<StatementBalanceInputs | null>(
+    () => cachedBalances?.statementInputs ?? null,
+  );
+  const [statementInputsLoaded, setStatementInputsLoaded] = useState(false);
 
   const refreshStatementInputs = useCallback(async () => {
     try {
@@ -1618,6 +1662,12 @@ export default function ReconcilePage() {
       // Keep the last good summary; with none, balances use logged entries alone.
     }
   }, []);
+
+  // The first read goes out at once rather than behind the debounce below,
+  // which the initial load's own state changes would keep pushing back.
+  useEffect(() => {
+    void refreshStatementInputs().finally(() => setStatementInputsLoaded(true));
+  }, [refreshStatementInputs]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void refreshStatementInputs(), 800);
@@ -1668,7 +1718,7 @@ export default function ReconcilePage() {
    * The same computation the dashboard and net-worth pages run, over state this
    * page already holds — so the number here can't disagree with those.
    */
-  const accountBalances = useMemo(
+  const liveAccountBalances = useMemo(
     () =>
       computeAccountBalances(
         sheetExpenses,
@@ -1684,13 +1734,42 @@ export default function ReconcilePage() {
    * Stash's own count — statements and logged entries, ignoring the bank's
    * figure — shown beside a bank-fed balance so a gap between them is visible.
    */
-  const builtBalances = useMemo(
+  const liveBuiltBalances = useMemo(
     () =>
       computeAccountBalances(sheetExpenses, sheetTransfers, accountAnchors, activeAccounts, statementInputs, {
         bank: false,
       }),
     [accountAnchors, activeAccounts, sheetExpenses, sheetTransfers, statementInputs],
   );
+
+  /** Every balance input has had its first load, so the live figures are real. */
+  const balancesSettled = userInputtedLoaded && anchorsLoaded && statementInputsLoaded;
+
+  // What the page shows: last visit's figures until this visit's settle. An
+  // account the cache doesn't know (new since) shows its live figure.
+  const accountBalances = useMemo(
+    () =>
+      balancesSettled || !cachedBalances
+        ? liveAccountBalances
+        : { ...liveAccountBalances, ...cachedBalances.balances },
+    [balancesSettled, cachedBalances, liveAccountBalances],
+  );
+  const builtBalances = useMemo(
+    () =>
+      balancesSettled || !cachedBalances
+        ? liveBuiltBalances
+        : { ...liveBuiltBalances, ...cachedBalances.built },
+    [balancesSettled, cachedBalances, liveBuiltBalances],
+  );
+
+  useEffect(() => {
+    if (!balancesSettled) return;
+    writeScopedCache(CACHE_KEYS.reconcileBalances, userId, {
+      balances: liveAccountBalances,
+      built: liveBuiltBalances,
+      statementInputs,
+    } satisfies CachedReconcileBalances);
+  }, [balancesSettled, liveAccountBalances, liveBuiltBalances, statementInputs, userId]);
 
   const statementRowsByAccount = useMemo(() => {
     const byAccount: Record<string, MatchResult[]> = {};
@@ -5360,10 +5439,35 @@ export default function ReconcilePage() {
             <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden min-w-0">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-3">
-                  <h2 className="text-white font-semibold">User-inputted: Unmatched / Questionable</h2>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h2 className="text-white font-semibold">User-inputted: Unmatched / Questionable</h2>
+                    <button
+                      type="button"
+                      onClick={() => setHomeFiltersOpen((v) => !v)}
+                      aria-expanded={homeFiltersOpen}
+                      aria-controls="home-reconcile-filters"
+                      aria-label={homeFiltersOpen ? "Hide filters" : "Show filters"}
+                      title={
+                        homeFiltersActive && !homeFiltersOpen
+                          ? "Filters are on — show them"
+                          : homeFiltersOpen
+                            ? "Hide filters"
+                            : "Search and filter"
+                      }
+                      className={`relative shrink-0 rounded-md p-1 transition-colors hover:bg-white/5 ${
+                        homeFiltersOpen || homeFiltersActive ? "text-[#50C878]" : "text-gray-400 hover:text-white"
+                      }`}
+                    >
+                      <ListFilter className="w-4 h-4" aria-hidden />
+                      {homeFiltersActive && !homeFiltersOpen && (
+                        <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-[#50C878]" aria-hidden />
+                      )}
+                    </button>
+                  </div>
                   <span className="text-xs text-gray-300">{homeFilteredIncompleteRows.length}</span>
                 </div>
-                <div className="flex flex-col sm:flex-row flex-wrap gap-3 sm:items-end">
+                {homeFiltersOpen && (
+                <div id="home-reconcile-filters" className="flex flex-col sm:flex-row flex-wrap gap-3 sm:items-end">
                   <div className="flex flex-1 min-w-[200px] items-center gap-2">
                     <Search className="w-4 h-4 text-gray-500 shrink-0" aria-hidden />
                     <label htmlFor="home-reconcile-search" className="sr-only">
@@ -5408,6 +5512,7 @@ export default function ReconcilePage() {
                     From alerts
                   </button>
                 </div>
+                )}
               </div>
               <div className="p-3 text-sm">
                 {userInputtedReviewRows.length === 0 ? (
@@ -5450,7 +5555,7 @@ export default function ReconcilePage() {
                               </p>
                               <p
                                 className={`text-sm truncate ${
-                                  entry.source === "Expenses" ? "text-yellow-300" : "text-green-300"
+                                  entry.source === "Expenses" ? "text-green-300" : "text-blue-300"
                                 }`}
                               >
                                 {entry.title}
@@ -5612,7 +5717,7 @@ export default function ReconcilePage() {
                                 </>
                               ) : match.matchedSheetTransfer ? (
                                 <>
-                                  <p className="text-green-300 text-sm truncate">
+                                  <p className="text-blue-300 text-sm truncate">
                                     {labelFor(match.matchedSheetTransfer.transferFrom) || "—"} →{" "}
                                     {labelFor(match.matchedSheetTransfer.transferTo) || "—"}
                                   </p>
@@ -5778,7 +5883,7 @@ export default function ReconcilePage() {
                             </p>
                             <p
                               className={`text-sm truncate ${
-                                entry.source === "Expenses" ? "text-yellow-300" : "text-green-300"
+                                entry.source === "Expenses" ? "text-green-300" : "text-blue-300"
                               }`}
                             >
                               {entry.title}
@@ -6075,7 +6180,7 @@ export default function ReconcilePage() {
                                 <>
                                   <p
                                     className={`text-sm truncate ${
-                                      match.matchType === "transfer" ? "text-green-300" : match.matchType === "suggested_match" ? "text-blue-300" : "text-yellow-300"
+                                      match.matchType === "questionable_match_fuzzy" ? "text-yellow-300" : "text-blue-300"
                                     }`}
                                   >
                                     {labelFor(match.matchedSheetTransfer.transferFrom) || "—"} →{" "}
@@ -6222,7 +6327,7 @@ export default function ReconcilePage() {
                                 </>
                               ) : match.matchedSheetTransfer ? (
                                 <>
-                                  <p className="text-green-300 text-sm truncate">
+                                  <p className="text-blue-300 text-sm truncate">
                                     {labelFor(match.matchedSheetTransfer.transferFrom) || "—"} →{" "}
                                     {labelFor(match.matchedSheetTransfer.transferTo) || "—"}
                                   </p>
@@ -7427,7 +7532,7 @@ export default function ReconcilePage() {
             </div>
             <div className="px-4 py-3 space-y-3">
               <div className="rounded-lg bg-charcoal px-3 py-2 text-sm">
-                <p className={editEntryModal.entry.source === "Expenses" ? "text-yellow-300 truncate" : "text-green-300 truncate"}>
+                <p className={editEntryModal.entry.source === "Expenses" ? "text-green-300 truncate" : "text-blue-300 truncate"}>
                   {editEntryModal.entry.title}
                 </p>
                 <p className="text-xs text-gray-400 mt-0.5">
@@ -7549,7 +7654,7 @@ export default function ReconcilePage() {
             </div>
             <div className="px-4 py-3 space-y-3">
               <div className="rounded-lg bg-charcoal px-3 py-2 text-sm">
-                <p className={deleteEntryModal.entry.source === "Expenses" ? "text-yellow-300 truncate" : "text-green-300 truncate"}>
+                <p className={deleteEntryModal.entry.source === "Expenses" ? "text-green-300 truncate" : "text-blue-300 truncate"}>
                   {deleteEntryModal.entry.title}
                 </p>
                 <p className="text-xs text-gray-400 mt-0.5">

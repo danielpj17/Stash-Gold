@@ -313,8 +313,16 @@ export type HoldingView = {
   quantity: number;
   price: number | null;
   priceDate: string | null;
+  /** Per share, since the previous close (Fidelity's "Last price change"); null while unknown. */
+  priceChange: number | null;
   value: number | null;
+  /** This holding's share of its account's value, in percent (Fidelity's "Percent of account"). */
+  percentOfAccount: number | null;
   costBasis: number | null;
+  /** Cost basis per share (Fidelity's "Average cost basis"). */
+  averageCost: number | null;
+  /** The 52-week low and high (stocks and ETFs, from the live-price provider). */
+  range52?: { low: number; high: number } | null;
   gain: number | null;
   gainPct: number | null;
   /** Market movement since the previous stored price; null while unknown. */
@@ -331,6 +339,31 @@ export type HoldingView = {
   priceAsOf: string | null;
   /** Live session, but this holding's price for it isn't out yet (a mutual fund before its NAV): today is $0. */
   pendingToday?: boolean;
+  /**
+   * Market closed: the latest pre-market or after-hours trade (every
+   * exchange, 15 minutes delayed) against the close `price` is. Shown apart,
+   * as brokerages do — never in `value` or `dayChange`.
+   */
+  extended?: ExtendedView | null;
+};
+
+export type ExtendedView = {
+  session: "pre" | "post";
+  price: number;
+  asOf: string;
+  change: number;
+  changePct: number | null;
+};
+
+/** An account's (or every account's) pre-market or after-hours move since the close. */
+export type ExtendedMove = {
+  /** pre when any holding has traded before today's open, else post. */
+  session: "pre" | "post";
+  /** The latest such trade. */
+  asOf: string;
+  /** Holdings with no trade since the close count as unchanged. */
+  change: number;
+  changePct: number | null;
 };
 
 export type AccountView = Omit<StoredInvestmentAccount, "balance" | "balanceAsOf"> & {
@@ -350,6 +383,8 @@ export type AccountView = Omit<StoredInvestmentAccount, "balance" | "balanceAsOf
   live: boolean;
   /** The value before live quotes moved it: the brokerage's balance (or listed holdings). */
   baseValue: number | null;
+  /** Pre-market or after-hours, apart from `value`; null when none of its holdings has traded since the close. */
+  extended: ExtendedMove | null;
   holdings: HoldingView[];
 };
 
@@ -359,6 +394,7 @@ export type InvestmentsSummary = {
     value: number;
     dayChange: number | null;
     dayChangePct: number | null;
+    extended: ExtendedMove | null;
     gain: number | null;
     gainPct: number | null;
     /** Accounts no Stash account counts yet — what Net Worth adds on its own. */
@@ -382,8 +418,11 @@ function cashLine(value: number, tickers: string[]): HoldingView {
     quantity: value,
     price: 1,
     priceDate: null,
+    priceChange: null,
     value,
+    percentOfAccount: null,
     costBasis: value,
+    averageCost: null,
     gain: 0,
     gainPct: 0,
     dayChange: 0,
@@ -408,10 +447,34 @@ function pct(change: number, base: number): number | null {
   return base > 0 ? Math.round((change / base) * 10000) / 100 : null;
 }
 
+/** A per-share figure, to the hundredth of a cent. */
+function perShare(n: number): number {
+  return Math.round(n * 10000) / 10000;
+}
+
+function averageCostOf(costBasis: number | null, quantity: number, isCash: boolean): number | null {
+  return !isCash && costBasis !== null && quantity > 0 ? perShare(costBasis / quantity) : null;
+}
+
 function maxDate(dates: Array<string | null>): string | null {
   let best: string | null = null;
   for (const d of dates) if (d && (!best || d > best)) best = d;
   return best;
+}
+
+/** Several pre-market/after-hours moves as one, as a share of `base` (the value at the close). */
+function combineExtended(
+  moves: Array<{ session: "pre" | "post"; asOf: string; change: number }>,
+  base: number | null,
+): ExtendedMove | null {
+  if (moves.length === 0) return null;
+  const change = cents(moves.reduce((s, m) => s + m.change, 0));
+  return {
+    session: moves.some((m) => m.session === "pre") ? "pre" : "post",
+    asOf: maxDate(moves.map((m) => m.asOf)) as string,
+    change,
+    changePct: base !== null ? pct(change, base) : null,
+  };
 }
 
 export function holdingView(
@@ -428,6 +491,8 @@ export function holdingView(
     const costBasis = h.costBasis;
     const gain = costBasis !== null ? cents(value - costBasis) : null;
     const dayChange = live.prevClose !== null ? cents(h.quantity * (live.price - live.prevClose)) : null;
+    // Only against a session's close: while the market is open, today is the price.
+    const ext = live.source === "close" ? (live.extended ?? null) : null;
     return {
       securityId: h.securityId,
       ticker: security?.ticker ?? null,
@@ -437,8 +502,12 @@ export function holdingView(
       quantity: h.quantity,
       price: live.price,
       priceDate: live.sessionDate,
+      priceChange: live.prevClose !== null ? perShare(live.price - live.prevClose) : null,
       value,
+      percentOfAccount: null,
       costBasis,
+      averageCost: averageCostOf(costBasis, h.quantity, isCash),
+      range52: live.range52 ?? null,
       gain,
       gainPct: gain !== null && costBasis !== null ? pct(gain, costBasis) : null,
       dayChange,
@@ -446,11 +515,21 @@ export function holdingView(
       changeSince: dayChange !== null ? live.prevSessionDate : null,
       priceSource: live.source,
       priceAsOf: live.priceAsOf,
+      extended: ext
+        ? {
+            session: ext.session,
+            price: ext.price,
+            asOf: ext.asOf,
+            change: cents(h.quantity * (ext.price - live.price)),
+            changePct: pct(ext.price - live.price, live.price),
+          }
+        : null,
     };
   }
   let dayChange: number | null = null;
   let dayChangePct: number | null = null;
   let changeSince: string | null = null;
+  let priceChange: number | null = null;
   if (isCash) {
     dayChange = 0;
     dayChangePct = 0;
@@ -460,6 +539,7 @@ export function holdingView(
       dayChange = cents(h.quantity * (h.price - prev.price));
       dayChangePct = pct(h.price - prev.price, prev.price);
       changeSince = prev.priceDate;
+      priceChange = perShare(h.price - prev.price);
     }
   }
   const costBasis = h.costBasis ?? (isCash ? h.value : null);
@@ -473,8 +553,11 @@ export function holdingView(
     quantity: h.quantity,
     price: h.price,
     priceDate: h.priceDate,
+    priceChange,
     value: h.value,
+    percentOfAccount: null,
     costBasis,
+    averageCost: averageCostOf(costBasis, h.quantity, isCash),
     gain,
     gainPct: gain !== null && costBasis !== null ? pct(gain, costBasis) : null,
     dayChange,
@@ -519,7 +602,7 @@ export function summarizeInvestments(input: {
     const session = maxDate(priced.filter((h) => h.priceSource !== "brokerage").map((h) => h.priceDate));
     const listed = priced.map((h) =>
       session && !h.isCash && h.priceSource === "brokerage" && (h.priceDate === null || h.priceDate < session)
-        ? { ...h, dayChange: 0, dayChangePct: 0, changeSince: null, pendingToday: true }
+        ? { ...h, dayChange: 0, dayChangePct: 0, priceChange: 0, changeSince: null, pendingToday: true }
         : h,
     );
 
@@ -547,7 +630,7 @@ export function summarizeInvestments(input: {
     const holdings = [
       ...listed.filter((h) => !h.isCash).sort((x, y) => (y.value ?? 0) - (x.value ?? 0)),
       ...(cash >= 0.01 ? [cashLine(cash, cashTickers)] : []),
-    ];
+    ].map((h) => ({ ...h, percentOfAccount: value !== null && h.value !== null ? pct(h.value, value) : null }));
 
     // Gain is the invested positions' (cash gains nothing), and its percent
     // is against what they cost — cash in the base would only dilute it.
@@ -580,6 +663,10 @@ export function summarizeInvestments(input: {
       priceDate: maxDate(holdings.map((h) => h.priceDate)),
       live: listed.some((h) => h.priceSource !== "brokerage"),
       baseValue: base === null ? null : cents(base),
+      extended: combineExtended(
+        holdings.flatMap((h) => (h.extended ? [h.extended] : [])),
+        value,
+      ),
       holdings,
     };
   });
@@ -598,6 +685,10 @@ export function summarizeInvestments(input: {
       value,
       dayChange,
       dayChangePct: dayChange !== null ? pct(dayChange, value - dayChange) : null,
+      extended: combineExtended(
+        accounts.flatMap((a) => (a.extended ? [a.extended] : [])),
+        value,
+      ),
       gain: gainTotal,
       gainPct: gainTotal !== null ? pct(gainTotal, basisTotal) : null,
       unlinkedValue: cents(accounts.filter((a) => !a.linkedAccountId).reduce((s, a) => s + (a.value ?? 0), 0)),

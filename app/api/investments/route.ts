@@ -15,8 +15,9 @@ export const dynamic = "force-dynamic";
  *
  * `?live=1` also prices the stocks and ETFs held from live quotes
  * (lib/quotes/), through the household's shared cache: Net Worth asks every
- * minute while it's open and the market is. `live` in the answer says whether
- * the market is open, so the page knows when to stop asking.
+ * minute while it's open and the market is (or pre-market/after-hours
+ * trading is going on). `live` in the answer says which, so the page knows
+ * when to stop asking.
  *
  * `available: false` before migration 014 runs, so Net Worth just leaves the
  * section out.

@@ -401,6 +401,86 @@ describe("summarizeInvestments", () => {
     expect(etf).toMatchObject({ value: 520, dayChange: null, changeSince: null, priceSource: "close" });
   });
 
+  it("shows after-hours trading apart: never in value or today", () => {
+    const prices: StoredPrice[] = [...read.prices, { securityId: "sec-fund", priceDate: "2026-11-26", price: 98 }];
+    const live = {
+      EXGR: {
+        symbol: "EXGR",
+        price: 260,
+        priceAsOf: null,
+        source: "close" as const,
+        sessionDate: "2026-12-01",
+        prevClose: 255,
+        prevSessionDate: "2026-11-30",
+        extended: { session: "post" as const, price: 262.6, asOf: "2026-12-02T00:44:00Z" },
+      },
+    };
+    const s = summarizeInvestments({ accounts, holdings: read.holdings, securities, prices, live });
+    const roth = s.accounts.find((a) => a.accountId === "acct-roth")!;
+    const etf = roth.holdings.find((h) => h.ticker === "EXGR")!;
+    // Value and today stay at the official close…
+    expect(etf).toMatchObject({ price: 260, value: 520, dayChange: 10 });
+    expect(roth.value).toBe(1530.5 + (520 - 500.5));
+    // …and after hours is its own figure: 2 × (262.60 − 260).
+    expect(etf.extended).toMatchObject({ session: "post", price: 262.6, change: 5.2 });
+    expect(etf.extended?.changePct).toBeCloseTo(1, 2);
+    expect(roth.extended).toMatchObject({ session: "post", change: 5.2, asOf: "2026-12-02T00:44:00Z" });
+    expect(roth.extended?.changePct).toBeCloseTo((5.2 / roth.value!) * 100, 2);
+    // Holdings that haven't traded since the close (the fund, cash) add nothing; nor does an account without any.
+    expect(roth.holdings.filter((h) => h.extended).length).toBe(1);
+    expect(s.accounts.find((a) => a.accountId === "acct-hsa")?.extended).toBeNull();
+    expect(s.totals.extended).toMatchObject({ session: "post", change: 5.2 });
+    expect(s.totals.value).toBe(1530.5 + 19.5 + 200);
+  });
+
+  it("fills Fidelity's position columns: last price change, percent of account, average cost, 52-week range", () => {
+    const prices: StoredPrice[] = [...read.prices, { securityId: "sec-fund", priceDate: "2026-11-26", price: 98 }];
+    const live = {
+      EXGR: {
+        symbol: "EXGR",
+        price: 260,
+        priceAsOf: "2026-12-01T15:00:00Z",
+        source: "iex" as const,
+        sessionDate: "2026-12-01",
+        prevClose: 255.5,
+        prevSessionDate: "2026-11-30",
+        range52: { low: 200, high: 270 },
+      },
+    };
+    const s = summarizeInvestments({ accounts, holdings: read.holdings, securities, prices, live });
+    const roth = s.accounts.find((a) => a.accountId === "acct-roth")!;
+    const etf = roth.holdings.find((h) => h.ticker === "EXGR")!;
+    expect(etf).toMatchObject({ priceChange: 4.5, range52: { low: 200, high: 270 }, averageCost: null }); // no cost basis
+    const fund = roth.holdings.find((h) => h.ticker === "EXTMF")!;
+    // Pending its NAV for the live session: unchanged, like today's gain.
+    expect(fund).toMatchObject({ priceChange: 0, averageCost: 80 }); // 800 paid for 10 shares
+    expect(fund.range52 ?? null).toBeNull(); // no provider range for a mutual fund
+    // Each line's share of the account adds up to the whole.
+    expect(roth.holdings.reduce((sum, h) => sum + (h.percentOfAccount ?? 0), 0)).toBeCloseTo(100, 1);
+    expect(etf.percentOfAccount).toBeCloseTo((520 / roth.value!) * 100, 2);
+    const hsa = s.accounts.find((a) => a.accountId === "acct-hsa")!;
+    expect(hsa.holdings[0]).toMatchObject({ priceChange: 2, percentOfAccount: 100 }); // brokerage price: 100 vs 98
+  });
+
+  it("ignores an extended trade on a quote that isn't a close, and has none without live quotes", () => {
+    const live = {
+      EXGR: {
+        symbol: "EXGR",
+        price: 260,
+        priceAsOf: "2026-12-01T15:00:00Z",
+        source: "iex" as const,
+        sessionDate: "2026-12-01",
+        prevClose: 255,
+        prevSessionDate: "2026-11-30",
+        extended: { session: "pre" as const, price: 250, asOf: "2026-12-01T13:00:00Z" },
+      },
+    };
+    const s = summarizeInvestments({ accounts, holdings: read.holdings, securities, prices: read.prices, live });
+    expect(s.accounts.find((a) => a.accountId === "acct-roth")?.extended).toBeNull();
+    expect(s.totals.extended).toBeNull();
+    expect(summarizeInvestments({ accounts, holdings: read.holdings, securities, prices: read.prices }).totals.extended).toBeNull();
+  });
+
   it("sums gain over holdings with a cost basis, and says when that's partial", () => {
     const s = summarizeInvestments({ accounts, holdings: read.holdings, securities, prices: read.prices });
     const roth = s.accounts.find((a) => a.accountId === "acct-roth")!;
