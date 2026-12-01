@@ -3,7 +3,7 @@
 import { useMemo, useState, useCallback, useEffect, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import Papa from "papaparse";
-import { ArrowLeft, Ban, Brain, Check, DollarSign, Filter, History, Link2Off, ListFilter, Loader2, Pencil, PlusCircle, Search, Trash2, Upload, Wallet, X } from "lucide-react";
+import { ArrowLeft, Ban, BookmarkCheck, Brain, Check, DollarSign, Filter, History, Link2Off, ListFilter, Loader2, Pencil, PlusCircle, Search, Trash2, Upload, Wallet, X } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import GlassDropdown, { type GlassDropdownOption } from "@/components/GlassDropdown";
 import DateField from "@/components/DateField";
@@ -231,13 +231,13 @@ type DismissModalState = {
   error: string;
 };
 
-type UserDismissModalState = {
-  open: boolean;
-  entry: UserInputtedEntry | null;
-  note: string;
-  submitting: boolean;
-  error: string;
-};
+/**
+ * The note stored for "Keep entry without a match". That action is a user
+ * dismissal under another name — `/user-dismissals` requires a note, and the
+ * kept list hides this one rather than repeating it on every row. Notes typed
+ * into the old "Dismiss this entry" modal still show.
+ */
+const KEPT_WITHOUT_MATCH_NOTE = "Kept without a statement match";
 
 type ResetReconcileModalState = {
   open: boolean;
@@ -673,7 +673,9 @@ function summarizeActivityPayload(
     case "dismiss_delete":
       return `Removed dismissal for hash ${String(p.hash ?? "").slice(0, 12)}…`;
     case "user_dismiss_create":
-      return `Dismissed sheet row ${p.sheetName}:${p.sheetRowId} — ${p.note ?? ""}`;
+      return p.note === KEPT_WITHOUT_MATCH_NOTE
+        ? `Kept without a match: ${p.sheetName}:${p.sheetRowId}`
+        : `Dismissed sheet row ${p.sheetName}:${p.sheetRowId} — ${p.note ?? ""}`;
     case "user_dismiss_delete":
       return `Restored sheet row ${p.sheetName}:${p.sheetRowId}`;
     case "processed_mark":
@@ -928,13 +930,8 @@ export default function ReconcilePage() {
     submitting: false,
     error: "",
   });
-  const [userDismissModal, setUserDismissModal] = useState<UserDismissModalState>({
-    open: false,
-    entry: null,
-    note: "",
-    submitting: false,
-    error: "",
-  });
+  /** Entry id whose keep / undo-keep request is in flight (drives its row spinner). */
+  const [keepBusyEntryId, setKeepBusyEntryId] = useState<string | null>(null);
   const [editEntryModal, setEditEntryModal] = useState<EditEntryModalState>({
     open: false,
     entry: null,
@@ -4001,34 +3998,22 @@ export default function ReconcilePage() {
     }
   }, [dismissModal.match, dismissModal.note]);
 
-  const openUserDismissModal = useCallback((entry: UserInputtedEntry) => {
-    setUserDismissModal({
-      open: true,
-      entry,
-      note: "",
-      submitting: false,
-      error: "",
-    });
-  }, []);
-
-  const closeUserDismissModal = useCallback(() => {
-    setUserDismissModal({ open: false, entry: null, note: "", submitting: false, error: "" });
-  }, []);
-
-  const handleUserDismissSubmit = useCallback(async () => {
-    const entry = userDismissModal.entry;
-    if (!entry) return;
+  /**
+   * "Keep entry without a match": for an entry no single statement line lines
+   * up with (one charge split across entries, a rounded or partial amount). It
+   * is a user dismissal, which is exactly the right record: it leaves the review
+   * list, the budget never reads dismissals so it still counts there, and a
+   * statement-backed balance treats it as already on the statement rather than
+   * counting it twice. One click — Undo in the kept list reverses it.
+   */
+  const handleKeepWithoutMatch = useCallback(async (entry: UserInputtedEntry) => {
     const parsed = parseSheetDismissKeyFromEntryId(entry.id);
     if (!parsed) {
-      setUserDismissModal((prev) => ({ ...prev, error: "This row cannot be dismissed (missing row id)." }));
+      setActionError("This entry can't be kept without a match (missing row id).");
       return;
     }
-    const note = userDismissModal.note.trim();
-    if (!note) {
-      setUserDismissModal((prev) => ({ ...prev, error: "Enter a note." }));
-      return;
-    }
-    setUserDismissModal((prev) => ({ ...prev, submitting: true, error: "" }));
+    setKeepBusyEntryId(entry.id);
+    setActionError("");
     try {
       const res = await fetch("/api/reconciliation/user-dismissals", {
         method: "POST",
@@ -4036,24 +4021,54 @@ export default function ReconcilePage() {
         body: JSON.stringify({
           sheetName: parsed.sheetName,
           sheetRowId: parsed.sheetRowId,
-          note,
+          note: KEPT_WITHOUT_MATCH_NOTE,
         }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: res.statusText }));
-        throw new Error(err.error || `Failed to save dismissal (${res.status})`);
+        throw new Error(err.error || `Failed to keep the entry (${res.status})`);
       }
       setUserDismissedRowKeys((prev) => new Set(prev).add(entry.id));
-      setUserDismissalNotesByEntryId((prev) => ({ ...prev, [entry.id]: note }));
-      setUserDismissModal({ open: false, entry: null, note: "", submitting: false, error: "" });
+      setUserDismissalNotesByEntryId((prev) => ({ ...prev, [entry.id]: KEPT_WITHOUT_MATCH_NOTE }));
     } catch (err) {
-      setUserDismissModal((prev) => ({
-        ...prev,
-        submitting: false,
-        error: err instanceof Error ? err.message : "Failed to dismiss.",
-      }));
+      setActionError(err instanceof Error ? err.message : "Failed to keep the entry.");
+    } finally {
+      setKeepBusyEntryId(null);
     }
-  }, [userDismissModal.entry, userDismissModal.note]);
+  }, []);
+
+  /** Undo a keep (or an older dismissal): the entry goes back to the review list. */
+  const handleUndoKeep = useCallback(async (entry: UserInputtedEntry) => {
+    const parsed = parseSheetDismissKeyFromEntryId(entry.id);
+    if (!parsed) return;
+    setKeepBusyEntryId(entry.id);
+    setActionError("");
+    try {
+      const res = await fetch("/api/reconciliation/user-dismissals", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sheetName: parsed.sheetName, sheetRowId: parsed.sheetRowId }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: res.statusText }));
+        throw new Error(err.error || `Failed to undo (${res.status})`);
+      }
+      setUserDismissedRowKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(entry.id);
+        return next;
+      });
+      setUserDismissalNotesByEntryId((prev) => {
+        const next = { ...prev };
+        delete next[entry.id];
+        return next;
+      });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to undo.");
+    } finally {
+      setKeepBusyEntryId(null);
+    }
+  }, []);
 
   const openEditEntryModal = useCallback((entry: UserInputtedEntry) => {
     const rowId = rowIdFromEntryId(entry.id);
@@ -5595,7 +5610,7 @@ export default function ReconcilePage() {
                               </button>
                               <RowActionMenu
                                 aria-label="More actions for this entry"
-                                busy={Boolean(match) && processingId === id}
+                                busy={(Boolean(match) && processingId === id) || keepBusyEntryId === entry.id}
                                 actions={[
                                   {
                                     key: "approve",
@@ -5632,12 +5647,13 @@ export default function ReconcilePage() {
                                     onSelect: () => match && openDismissModal(match),
                                   },
                                   {
-                                    key: "dismiss-entry",
-                                    label: "Dismiss this entry",
-                                    icon: <X className="w-4 h-4" />,
+                                    key: "keep-entry",
+                                    label: "Keep entry without a match",
+                                    icon: <BookmarkCheck className="w-4 h-4" />,
                                     disabled: !parseSheetDismissKeyFromEntryId(entry.id),
-                                    title: "Dismiss the user-inputted row with a note",
-                                    onSelect: () => openUserDismissModal(entry),
+                                    title:
+                                      "Leave this list but stay in the budget — for an entry no single statement line lines up with",
+                                    onSelect: () => void handleKeepWithoutMatch(entry),
                                   },
                                   {
                                     key: "delete",
@@ -5856,31 +5872,30 @@ export default function ReconcilePage() {
 
             <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden min-w-0">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
-                <h2 className="text-white font-semibold">User-inputted: Dismissed</h2>
+                <h2 className="text-white font-semibold">User-inputted: Kept without a match</h2>
                 <span className="text-xs text-gray-300">{homeFilteredUserDismissedRows.length}</span>
               </div>
               <div className="p-3 text-sm">
                 {userDismissedRowKeys.size === 0 ? (
-                  <p className="text-gray-400">No user-inputted rows dismissed yet.</p>
+                  <p className="text-gray-400">
+                    Nothing kept without a match. Entries kept here still count in the budget.
+                  </p>
                 ) : homeFilteredUserDismissedRows.length === 0 ? (
                   <p className="text-gray-400">No rows match your search or account filter.</p>
                 ) : (
                   <div className="space-y-2">
-                    {/* Same header treatment as the review list above. */}
-                    <div className="hidden md:grid gap-3 md:grid-cols-2 px-3 text-[11px] uppercase tracking-wide text-gray-500">
-                      <span>User-inputted</span>
-                      <span>Note</span>
-                    </div>
-                    {homeFilteredUserDismissedRows.map((entry, index) => (
-                      <div
-                        key={`${entry.id}-${index}`}
-                        className="rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2"
-                      >
-                        <div className="grid gap-3 md:grid-cols-2 items-start">
+                    {homeFilteredUserDismissedRows.map((entry, index) => {
+                      const note = userDismissalNotesByEntryId[entry.id];
+                      // Notes typed into the old "Dismiss this entry" modal still say
+                      // something; the keep action's fixed note would only repeat
+                      // the section title on every row.
+                      const customNote = note && note !== KEPT_WITHOUT_MATCH_NOTE ? note : null;
+                      return (
+                        <div
+                          key={`${entry.id}-${index}`}
+                          className="rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2 flex items-start justify-between gap-3"
+                        >
                           <div className="min-w-0">
-                            <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                              User-inputted
-                            </p>
                             <p
                               className={`text-sm truncate ${
                                 entry.source === "Expenses" ? "text-green-300" : "text-blue-300"
@@ -5893,18 +5908,25 @@ export default function ReconcilePage() {
                               {entry.detailLine}
                               {entry.unconfirmed && <UnconfirmedChip transactionId={entry.rowId} className="ml-1.5" />}
                             </p>
+                            {customNote && (
+                              <p className="text-xs text-amber-200/90 mt-0.5 whitespace-pre-wrap break-words">
+                                Note: {customNote}
+                              </p>
+                            )}
                           </div>
-                          <div className="min-w-0">
-                            <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                              Note
-                            </p>
-                            <p className="text-amber-200/90 text-sm whitespace-pre-wrap break-words">
-                              {userDismissalNotesByEntryId[entry.id] ?? "—"}
-                            </p>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleUndoKeep(entry)}
+                            disabled={keepBusyEntryId === entry.id}
+                            title="Put this entry back in Unmatched / Questionable"
+                            className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-charcoal-dark text-[11px] text-gray-300 hover:text-white hover:bg-charcoal transition-colors disabled:opacity-50"
+                          >
+                            {keepBusyEntryId === entry.id && <Loader2 className="w-3 h-3 animate-spin" />}
+                            Undo
+                          </button>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -6879,78 +6901,6 @@ export default function ReconcilePage() {
                 className="px-3 py-1.5 rounded-lg text-sm bg-amber-700/90 text-white hover:bg-amber-700 transition-colors disabled:opacity-60 inline-flex items-center gap-1.5"
               >
                 {dismissModal.submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Save dismissal
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      {userDismissModal.open && userDismissModal.entry && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
-          {...backdropDismissProps(closeUserDismissModal)}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="dismiss-user-sheet-title"
-        >
-          <div
-            className="w-full max-w-md rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={handleModalEnterKey}
-          >
-            <div {...modalDragHandleProps()} className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between">
-              <h2 id="dismiss-user-sheet-title" className="text-white font-semibold">
-                Dismiss user-inputted row
-              </h2>
-              <button
-                type="button"
-                onClick={closeUserDismissModal}
-                className="p-1 rounded-md text-gray-400 hover:text-white hover:bg-charcoal transition-colors"
-                aria-label="Close modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 space-y-3">
-              <div className="rounded-md border border-charcoal-dark bg-charcoal px-3 py-2 text-sm text-gray-300">
-                <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">
-                  {userDismissModal.entry.source}
-                </p>
-                <p className="text-gray-100 truncate">{userDismissModal.entry.title}</p>
-                <p className="text-xs text-gray-400 mt-0.5">
-                  {userDismissModal.entry.subtitle}
-                </p>
-              </div>
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">Note (saved to Neon)</label>
-                <textarea
-                  value={userDismissModal.note}
-                  onChange={(e) =>
-                    setUserDismissModal((prev) => ({ ...prev, note: e.target.value, error: "" }))
-                  }
-                  rows={4}
-                  placeholder="e.g. Duplicate entry; entered in error."
-                  className="w-full px-3 py-2 rounded-lg bg-charcoal border border-charcoal-dark text-gray-200 text-sm focus:border-accent focus:ring-1 focus:ring-accent outline-none resize-y min-h-[96px]"
-                />
-              </div>
-              {userDismissModal.error && <p className="text-xs text-red-400">{userDismissModal.error}</p>}
-            </div>
-            <div className="px-4 py-3 border-t border-charcoal-dark flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={closeUserDismissModal}
-                className="px-3 py-1.5 rounded-lg text-sm text-gray-400 hover:text-white transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleUserDismissSubmit()}
-                data-modal-submit
-                disabled={userDismissModal.submitting}
-                className="px-3 py-1.5 rounded-lg text-sm bg-amber-700/90 text-white hover:bg-amber-700 transition-colors disabled:opacity-60 inline-flex items-center gap-1.5"
-              >
-                {userDismissModal.submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Save dismissal
               </button>
             </div>

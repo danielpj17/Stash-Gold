@@ -992,6 +992,15 @@ The page header uses the same component for its page-level actions, so the two
 read as one control family. It passes no `busy` — every header action just opens
 a modal.
 
+**"Keep entry without a match"** (home review list) is a user dismissal under
+another name, one click with a fixed note (`KEPT_WITHOUT_MATCH_NOTE`) instead of
+the old note modal. It is for an entry no single statement line lines up with:
+it leaves the review list, still counts in the budget (the budget never reads
+dismissals), and a statement-backed balance treats it as covered rather than
+counting it twice. The home section that lists them is "Kept without a match",
+with a per-row **Undo** (`DELETE /user-dismissals`); notes from older
+dismissals still show there.
+
 ### `handleQuickAddSubmit()`
 
 Creates a logged expense straight from an unmatched bank line, then claims it.

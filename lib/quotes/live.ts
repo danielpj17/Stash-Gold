@@ -69,7 +69,7 @@ export type SessionHours = { closeMinutes: number; endMinutes: number };
 
 /** Alpaca's /v2/calendar days → hours by date ("13:00" and "1700" style times). */
 export function sessionsFromCalendar(
-  days: Array<{ date?: unknown; close?: unknown; session_close?: unknown }>,
+  days: Array<{ date?: unknown; open?: unknown; close?: unknown; session_open?: unknown; session_close?: unknown }>,
 ): Record<string, SessionHours> {
   const minutes = (v: unknown): number | null => {
     const m = /^(\d{1,2}):?(\d{2})$/.exec(String(v ?? "").trim());
