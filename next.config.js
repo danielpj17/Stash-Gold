@@ -49,6 +49,12 @@ const securityHeaders = [
 const nextConfig = {
   // Don't advertise the framework in every response.
   poweredByHeader: false,
+  // Stash never uses next/image, so the /_next/image optimizer has no job.
+  // Turned off it answers 404 (and Vercel provisions no optimizer), which
+  // takes the image-optimizer advisories open on Next 14 off the table:
+  // RCE via crafted SVG/AVIF, disk-cache growth, DoS. Using next/image later
+  // means removing this line.
+  images: { unoptimized: true },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

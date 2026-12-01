@@ -125,18 +125,28 @@ this.
 Run `npm audit` now and then. Turn on Dependabot alerts under the repo's
 Settings → Code security.
 
-Next.js is on 14.2.35, the last 14.x release. The advisories still open there
-are fixed only in 15.5+, so the real fix is a Next 15 upgrade, which is its own
-project. Much of what's open doesn't reach Stash: it uses no `next/image`, no
-Server Actions and no rewrites, it doesn't run on Windows, and middleware is a
-cookie check only (`requireUser()` is the real gate).
+Next.js is on 14.2.35, the last 14.x release, and `npm audit` reports nothing
+else. Next's advisories are fixed only in 15.5.29+, so the real fix is a Next 15
+upgrade, which is its own project (React 19, async `params` in every dynamic
+route handler). Until then, what's open doesn't reach production:
 
-The rest of the audit output is tooling:
+- **Image optimizer** (the RCEs via SVG/AVIF, disk growth, DoS): Stash uses no
+  `next/image`, and `images.unoptimized` in `next.config.js` turns
+  `/_next/image` into a 404.
+- **Server Actions, rewrites, WebSocket upgrades, i18n, CSP nonces,
+  `beforeInteractive`, custom servers**: none used.
+- **Windows-hosted servers** (RCE): production is Vercel (Linux). The one
+  Windows server is local `next dev`, which listens on every interface unless
+  started with `-H localhost`, so don't run it on an untrusted network.
+- **Middleware/cache poisoning**: middleware is a cookie check only
+  (`requireUser()` is the real gate), and every API response is per-user.
 
-- **Build time only:** workbox-build and serialize-javascript (via next-pwa)
-  and Next's bundled postcss. They process Stash's own code during the build.
-- **Dev only:** eslint-config-next brings glob, minimatch and brace-expansion.
-  ESLint isn't configured here, so none of it runs.
+Build tooling is pinned past its advisories through `overrides` in
+`package.json`: `serialize-javascript` ^7 (workbox-build's minifier, via
+next-pwa) and `postcss` (Next pins its own 8.4.31). ESLint and
+eslint-config-next were removed — no config was ever checked in, so they never
+ran, and they were the only source of the vulnerable glob/minimatch. Drop
+the overrides once Next 15 and a newer next-pwa make them unnecessary.
 
 ## Accounts (outside the code)
 

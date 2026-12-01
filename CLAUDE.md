@@ -24,9 +24,9 @@ the bank feed's mapping, decisions, balances and investment holdings
 (`lib/plaid/*.test.ts`), live prices (`lib/quotes/*.test.ts`), Sync
 status's tallies (`lib/syncStatus.test.ts`) and the dashboard's budget-load
 retry rule (`lib/budgetLoad.test.ts`);
-everything else is verified manually in the browser. `npm run lint` is present
-but there is **no ESLint config checked in**, so `next lint` just prompts for
-setup; `next build` is the real typecheck gate.
+everything else is verified manually in the browser. There is **no ESLint**
+(it was never configured, and was removed with its vulnerable deps — see
+`docs/security.md`); `next build` is the real typecheck gate.
 
 **`AUTH_URL` is pinned to `http://localhost:3000`.** If port 3000 is taken,
 `next dev` silently falls back to 3001 and magic-link callbacks break. Stopping
