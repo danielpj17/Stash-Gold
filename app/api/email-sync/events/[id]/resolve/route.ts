@@ -16,11 +16,11 @@ export const dynamic = "force-dynamic";
  * Body: { transactionId } applies it to that purchase; { dismiss: true }
  * records it ignored (e.g. the purchases were already right).
  */
-export async function POST(request: NextRequest, context: { params: { id: string } }) {
+export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
-  const eventId = String(context.params.id ?? "").trim();
+  const eventId = String((await context.params).id ?? "").trim();
 
   let body: Record<string, unknown>;
   try {

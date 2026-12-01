@@ -35,13 +35,13 @@ type ActivityRow = {
  */
 export async function POST(
   _request: NextRequest,
-  context: { params: { id: string } },
+  context: { params: Promise<{ id: string }> },
 ) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
 
-  const id = String(context.params.id ?? "").trim();
+  const id = String((await context.params).id ?? "").trim();
   if (!id) {
     return NextResponse.json({ error: "id is required" }, { status: 400 });
   }

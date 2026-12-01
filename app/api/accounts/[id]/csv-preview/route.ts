@@ -27,12 +27,12 @@ function toNullableInt(value: unknown): number | null {
  * node:crypto, so the browser can't call it — and previewing with a
  * reimplementation would defeat the purpose.
  */
-export async function POST(request: NextRequest, context: { params: { id: string } }) {
+export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
 
-  const accountId = String(context.params.id ?? "").trim();
+  const accountId = String((await context.params).id ?? "").trim();
 
   let body: { rows?: unknown; profile?: Record<string, unknown> | null };
   try {

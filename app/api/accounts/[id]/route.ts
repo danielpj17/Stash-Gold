@@ -23,12 +23,12 @@ function toNullableInt(value: unknown): number | null {
  * `name` is display-only — the account's UUID is what every reconciliation row
  * references — so renaming is always safe and never orphans anything.
  */
-export async function PATCH(request: NextRequest, context: { params: { id: string } }) {
+export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
 
-  const accountId = String(context.params.id ?? "").trim();
+  const accountId = String((await context.params).id ?? "").trim();
   if (!accountId) {
     return NextResponse.json({ error: "id is required" }, { status: 400 });
   }
@@ -303,12 +303,12 @@ export async function PATCH(request: NextRequest, context: { params: { id: strin
  * contributing to any balance, because the account is no longer in the live
  * set that `computeAccountBalances` seeds from.
  */
-export async function DELETE(_request: NextRequest, context: { params: { id: string } }) {
+export async function DELETE(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
 
-  const accountId = String(context.params.id ?? "").trim();
+  const accountId = String((await context.params).id ?? "").trim();
   if (!accountId) {
     return NextResponse.json({ error: "id is required" }, { status: 400 });
   }

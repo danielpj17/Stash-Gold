@@ -34,8 +34,8 @@ the `npm` wrapper often leaves the `next dev` child alive holding the port, so
 check for orphans before assuming a restart worked.
 
 **`npm run dev` listens on localhost only** (`-H localhost`), so nothing else on
-the network can reach it — a dev server on Windows is exposed to a Next 14
-Windows-only RCE (`docs/security.md`). Run `npx next dev` without `-H` if you
+the network can reach a dev server (Next has shipped network-reachable bugs,
+one Windows-only — `docs/security.md`). Run `npx next dev` without `-H` if you
 ever need it on the LAN.
 
 ## Environment Setup
@@ -64,7 +64,7 @@ readable token). Rotate with `scripts/rotate-plaid-token-key.mjs`
 
 ## Architecture
 
-**Stash** is a multi-user Next.js 14 personal finance dashboard. All data lives
+**Stash** is a multi-user Next.js 15 (React 19) personal finance dashboard. All data lives
 in **Neon Postgres** — transactions, budgets, accounts, reconciliation state,
 and Auth.js sessions. There are no external data systems. (Transactions used to
 live in Google Sheets, and there was a SnapTrade brokerage integration; both are
@@ -133,6 +133,9 @@ silent and expensive.
 ### Data Flow
 
 - All pages are client components fetching internal API routes (`/api/*`)
+- Dynamic route handlers take `context: { params: Promise<{ id: string }> }`
+  and read `(await context.params).id` (Next 15); client pages use
+  `useParams()`, never a `params` prop
 - `/api/transactions` — expenses, income and transfers (replaced `/api/sheets`)
 - `/api/accounts` — user-defined accounts and their CSV parsing profiles;
   `PATCH` with `{ order }` sets `sort_order` (drag-to-reorder)
@@ -194,8 +197,8 @@ than 6 digits.
 mode force-inverts messages that don't declare color-scheme support, and its
 inversion is tuned for light designs — a dark-built email came out washed out.
 
-`middleware.ts` only checks for a session *cookie* — Next 14.2 middleware is
-Edge-only and database sessions need a DB read, so **middleware is UX, not
+`middleware.ts` only checks for a session *cookie* — it runs on the Edge
+runtime and database sessions need a DB read, so **middleware is UX, not
 security**. The real check is `requireUser()` inside each Node route handler.
 
 **Security headers** are set for every path in `next.config.js` (framing

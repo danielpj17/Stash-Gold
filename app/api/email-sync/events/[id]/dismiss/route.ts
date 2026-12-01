@@ -13,11 +13,11 @@ export const dynamic = "force-dynamic";
  * touched: the email stays stored, now `ignored`, so Re-read leaves it alone.
  * An `unknown_account` email is answered by assigning an account instead.
  */
-export async function POST(_request: Request, context: { params: { id: string } }) {
+export async function POST(_request: Request, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
-  const id = String(context.params.id ?? "").trim();
+  const id = String((await context.params).id ?? "").trim();
   if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: "Event not found" }, { status: 404 });
 
   try {

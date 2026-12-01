@@ -23,11 +23,11 @@ export const dynamic = "force-dynamic";
  * Refused for a row matched in Reconcile: its claim is an 'Expenses' link, and
  * a transfer can't hold one. Reconcile's own Dismiss is for that case.
  */
-export async function POST(request: NextRequest, context: { params: { id: string } }) {
+export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId, actorId } = ctx;
-  const id = String(context.params.id ?? "").trim();
+  const id = String((await context.params).id ?? "").trim();
   if (!id || id.length > 100) return NextResponse.json({ error: "id is required" }, { status: 400 });
 
   let body: Record<string, unknown> = {};

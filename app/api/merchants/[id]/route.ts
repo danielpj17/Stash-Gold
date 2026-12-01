@@ -11,11 +11,11 @@ export const dynamic = "force-dynamic";
  * Rule changes NEVER touch past rows. Re-filing history is a separate,
  * explicit step (POST, below) that shows a count first.
  */
-export async function PATCH(request: NextRequest, context: { params: { id: string } }) {
+export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
-  const id = String(context.params.id ?? "");
+  const id = String((await context.params).id ?? "");
 
   let body: Record<string, unknown>;
   try {
@@ -79,11 +79,11 @@ export async function PATCH(request: NextRequest, context: { params: { id: strin
  * POST { category } re-files them in one statement scoped on user_id AND
  * merchant_id. Expenses only; nothing's amount or claim changes.
  */
-export async function GET(request: NextRequest, context: { params: { id: string } }) {
+export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
-  const id = String(context.params.id ?? "");
+  const id = String((await context.params).id ?? "");
   const category = request.nextUrl.searchParams.get("category") ?? "";
   if (!isExpenseCategory(category)) return NextResponse.json({ error: "Unknown category" }, { status: 400 });
 
@@ -106,11 +106,11 @@ export async function GET(request: NextRequest, context: { params: { id: string 
   }
 }
 
-export async function POST(request: NextRequest, context: { params: { id: string } }) {
+export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId, actorId } = ctx;
-  const id = String(context.params.id ?? "");
+  const id = String((await context.params).id ?? "");
 
   let body: Record<string, unknown>;
   try {

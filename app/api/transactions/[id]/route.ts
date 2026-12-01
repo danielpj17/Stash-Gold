@@ -28,12 +28,12 @@ function resolveDate(raw: unknown): string | null {
 /** Why an amount changed, for transaction_amount_changes. 'csv' = Reconcile's "Correct to $X & link". */
 const AMOUNT_REASONS = new Set(["manual", "csv"]);
 
-export async function PATCH(request: NextRequest, context: { params: { id: string } }) {
+export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId, actorId } = ctx;
 
-  const id = String(context.params.id ?? "").trim();
+  const id = String((await context.params).id ?? "").trim();
   if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 });
 
   let body: Record<string, unknown>;
@@ -189,12 +189,12 @@ export async function PATCH(request: NextRequest, context: { params: { id: strin
   }
 }
 
-export async function DELETE(_request: NextRequest, context: { params: { id: string } }) {
+export async function DELETE(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
 
-  const id = String(context.params.id ?? "").trim();
+  const id = String((await context.params).id ?? "").trim();
   if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 });
 
   try {

@@ -19,14 +19,14 @@ export const maxDuration = 300;
  * webhook), and pull whatever Plaid already has. The webhook and the
  * heartbeat do the second part on their own.
  */
-export async function POST(_request: NextRequest, context: { params: { id: string } }) {
+export async function POST(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
   const off = notConfigured();
   if (off) return off;
 
-  const id = String(context.params.id ?? "");
+  const id = String((await context.params).id ?? "");
   if (!UUID_RE.test(id)) return NextResponse.json({ error: "id is invalid" }, { status: 400 });
 
   let refreshed = false;

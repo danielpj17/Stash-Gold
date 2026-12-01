@@ -12,11 +12,11 @@ export const dynamic = "force-dynamic";
 type Row = Parameters<typeof mapQueueRow>[0] & { reviewed_by: string | null; email_event_id: string | null };
 
 /** One item for /categorize/[id]: the row, its merchant rule, its amount history. */
-export async function GET(_request: NextRequest, context: { params: { id: string } }) {
+export async function GET(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
-  const id = String(context.params.id ?? "").trim();
+  const id = String((await context.params).id ?? "").trim();
 
   try {
     const rows = (await sql(
@@ -104,11 +104,11 @@ export async function GET(_request: NextRequest, context: { params: { id: string
  * `always` sets the merchant to auto; `addToShortlist` switches it to a
  * shortlist. A guess never creates a rule — only these explicit toggles do.
  */
-export async function POST(request: NextRequest, context: { params: { id: string } }) {
+export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId, actorId } = ctx;
-  const id = String(context.params.id ?? "").trim();
+  const id = String((await context.params).id ?? "").trim();
 
   let body: Record<string, unknown>;
   try {

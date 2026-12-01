@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useParams } from "next/navigation";
 import { Check, Loader2, Users } from "lucide-react";
 
 /**
@@ -16,8 +17,8 @@ import { Check, Loader2, Users } from "lucide-react";
  * transactions render exactly as they do today, with no name after the date,
  * which is a perfectly fine end state.
  */
-export default function InvitePage({ params }: { params: { token: string } }) {
-  const token = params.token;
+export default function InvitePage() {
+  const token = useParams<{ token: string }>().token;
 
   const [state, setState] = useState<"loading" | "ready" | "error" | "done">("loading");
   const [inviterLabel, setInviterLabel] = useState("");

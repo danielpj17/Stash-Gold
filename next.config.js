@@ -55,6 +55,10 @@ const nextConfig = {
   // RCE via crafted SVG/AVIF, disk-cache growth, DoS. Using next/image later
   // means removing this line.
   images: { unoptimized: true },
+  // This folder is the project root. Without it, Next 15 picks the folder of
+  // any package-lock.json further up the disk (one exists in the home dir on
+  // the dev machine) and traces server files relative to that.
+  outputFileTracingRoot: __dirname,
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

@@ -25,12 +25,12 @@ export const maxDuration = 300;
  * creating each one in Reconcile first. It is still a person's pick: it only
  * ever creates, never matches a bank account to an existing Stash account.
  */
-export async function PATCH(request: NextRequest, context: { params: { id: string } }) {
+export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId, actorId } = ctx;
 
-  const plaidAccountId = String(context.params.id ?? "").trim();
+  const plaidAccountId = String((await context.params).id ?? "").trim();
   if (!plaidAccountId || plaidAccountId.length > 200) {
     return NextResponse.json({ error: "id is invalid" }, { status: 400 });
   }

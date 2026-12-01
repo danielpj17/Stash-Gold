@@ -18,11 +18,11 @@ export const dynamic = "force-dynamic";
  * events are kept. Every heuristic mistake is therefore one tap to undo.
  * One transaction; every statement filters on user_id.
  */
-export async function POST(_request: NextRequest, context: { params: { id: string } }) {
+export async function POST(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId, actorId } = ctx;
-  const id = String(context.params.id ?? "").trim();
+  const id = String((await context.params).id ?? "").trim();
 
   try {
     const rows = (await sql`

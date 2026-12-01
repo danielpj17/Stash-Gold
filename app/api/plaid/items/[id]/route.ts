@@ -16,12 +16,12 @@ export const dynamic = "force-dynamic";
  * minutes and on app open (lib/plaid/refresh.ts): off for a Plaid plan that
  * bills each check.
  */
-export async function PATCH(request: NextRequest, context: { params: { id: string } }) {
+export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
 
-  const id = String(context.params.id ?? "");
+  const id = String((await context.params).id ?? "");
   if (!UUID_RE.test(id)) return NextResponse.json({ error: "id is invalid" }, { status: 400 });
   let body: Record<string, unknown>;
   try {
@@ -57,12 +57,12 @@ export async function PATCH(request: NextRequest, context: { params: { id: strin
  * forgets it. Deletes nothing else: every transaction it created stays, and
  * its lines stay in the activity log.
  */
-export async function DELETE(_request: NextRequest, context: { params: { id: string } }) {
+export async function DELETE(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
 
-  const id = String(context.params.id ?? "");
+  const id = String((await context.params).id ?? "");
   if (!UUID_RE.test(id)) return NextResponse.json({ error: "id is invalid" }, { status: 400 });
 
   const rows = (await sql`

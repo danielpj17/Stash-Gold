@@ -125,28 +125,29 @@ this.
 Run `npm audit` now and then. Turn on Dependabot alerts under the repo's
 Settings → Code security.
 
-Next.js is on 14.2.35, the last 14.x release, and `npm audit` reports nothing
-else. Next's advisories are fixed only in 15.5.29+, so the real fix is a Next 15
-upgrade, which is its own project (React 19, async `params` in every dynamic
-route handler). Until then, what's open doesn't reach production:
+Next.js is on 15.5.29 (React 19), the first release with every advisory open
+against 14.x fixed, and `npm audit` is clean. Next 16 is the next step, but it
+builds with Turbopack by default and next-pwa is a webpack plugin, so the
+service worker (and push) needs a plan first. Defence in depth that stays
+regardless of version:
 
 - **Image optimizer** (the RCEs via SVG/AVIF, disk growth, DoS): Stash uses no
   `next/image`, and `images.unoptimized` in `next.config.js` turns
   `/_next/image` into a 404.
 - **Server Actions, rewrites, WebSocket upgrades, i18n, CSP nonces,
   `beforeInteractive`, custom servers**: none used.
-- **Windows-hosted servers** (RCE): production is Vercel (Linux). The one
-  Windows server is local `next dev`, and `npm run dev` binds it to localhost
-  (`-H localhost`) so nothing else on the network can reach it.
+- **Dev server**: production is Vercel (Linux); the one Windows server is
+  local `next dev`, and `npm run dev` binds it to localhost (`-H localhost`)
+  so nothing else on the network can reach it.
 - **Middleware/cache poisoning**: middleware is a cookie check only
   (`requireUser()` is the real gate), and every API response is per-user.
 
 Build tooling is pinned past its advisories through `overrides` in
 `package.json`: `serialize-javascript` ^7 (workbox-build's minifier, via
-next-pwa) and `postcss` (Next pins its own 8.4.31). ESLint and
+next-pwa) and `postcss` (Next 15.5 still pins its own 8.4.31; 16 doesn't). ESLint and
 eslint-config-next were removed — no config was ever checked in, so they never
 ran, and they were the only source of the vulnerable glob/minimatch. Drop
-the overrides once Next 15 and a newer next-pwa make them unnecessary.
+the overrides once Next 16 and a newer next-pwa make them unnecessary.
 
 ## Accounts (outside the code)
 
