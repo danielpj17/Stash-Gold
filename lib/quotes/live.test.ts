@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   backoffMs,
+  carryForward,
   marketPhase,
   needsRefresh,
   nyDate,
@@ -160,6 +161,31 @@ describe("symbols", () => {
     );
     expect(Object.keys(quotes).sort()).toEqual(["BRK-B", "VTI"]);
     expect(quotes["BRK-B"]).toMatchObject({ symbol: "BRK-B", price: 101, prevClose: 100 });
+  });
+});
+
+describe("carryForward", () => {
+  const monday = {
+    symbol: "VTI",
+    price: 101,
+    priceAsOf: null,
+    source: "close" as const,
+    sessionDate: "2026-11-30",
+    prevClose: 100,
+    prevSessionDate: "2026-11-27",
+  };
+
+  it("keeps the last fetch's previous close for the same session when the new one lost it", () => {
+    const preBell = { ...monday, prevClose: null, prevSessionDate: null };
+    expect(carryForward({ VTI: preBell }, { VTI: monday }).VTI).toMatchObject({ prevClose: 100, prevSessionDate: "2026-11-27" });
+  });
+
+  it("never carries across sessions, nor over a previous close the new quote has", () => {
+    const tuesday = { ...monday, sessionDate: "2026-12-01", prevClose: null, prevSessionDate: null };
+    expect(carryForward({ VTI: tuesday }, { VTI: monday }).VTI.prevClose).toBeNull();
+    const fresh = { ...monday, prevClose: 99.5 };
+    expect(carryForward({ VTI: fresh }, { VTI: monday }).VTI.prevClose).toBe(99.5);
+    expect(carryForward({ VTI: fresh }, null).VTI.prevClose).toBe(99.5);
   });
 });
 

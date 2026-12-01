@@ -3,6 +3,7 @@ import { errorMessage } from "@/lib/logError";
 import { alpacaConfigured, getClock, getSnapshots, QuoteProviderError } from "@/lib/quotes/alpaca";
 import {
   backoffMs,
+  carryForward,
   clockValid,
   marketPhase,
   needsRefresh,
@@ -100,7 +101,7 @@ async function refresh(sql: Sql, userId: string, wanted: string[], row: Row | nu
         return null;
       }),
     ]);
-    const quotes = quotesFromSnapshots(wanted, iex, delayed, clock);
+    const quotes = carryForward(quotesFromSnapshots(wanted, iex, delayed, clock), row?.quotes);
 
     await sql`
       INSERT INTO live_quote_cache (user_id, quotes, symbols, clock, fetched_at, fetched_open, failures, backoff_until, last_error)

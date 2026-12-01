@@ -224,14 +224,15 @@ function AccountRow({ account: a, labelFor, day }: { account: AccountView; label
           <ChevronRight className="w-4 h-4 mt-0.5 shrink-0 text-gray-400" aria-hidden />
         )}
         <span className="flex-1 min-w-0">
+          {/* The name you gave it in Stash when it feeds a Stash account; the brokerage's below. */}
           <span className="block text-white truncate">
-            {a.name}
-            {a.mask && <span className="text-gray-500"> ••{a.mask}</span>}
+            {a.linkedAccountId ? labelFor(a.linkedAccountId) : a.name}
+            {!a.linkedAccountId && a.mask && <span className="text-gray-500"> ••{a.mask}</span>}
           </span>
           <span className="block text-xs text-gray-500 truncate">
+            {a.linkedAccountId ? `${a.name}${a.mask ? ` ••${a.mask}` : ""} · ` : ""}
             {investmentAccountKind(a.subtype)}
             {a.institution ? ` · ${a.institution}` : ""}
-            {a.linkedAccountId ? ` · in ${labelFor(a.linkedAccountId)}` : ""}
           </span>
         </span>
         <span className="text-right shrink-0 text-xs">

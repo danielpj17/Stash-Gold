@@ -227,6 +227,27 @@ export function quotesFromSnapshots(
   return out;
 }
 
+/**
+ * Before the bell, a daily bar pre-market trading has started for today
+ * pushes the session before the last one out of the snapshot, so a fresh
+ * quote can't say how the last session moved. The previous fetch knew (same
+ * session, its previous close): keep that rather than lose it.
+ */
+export function carryForward(
+  next: Record<string, LiveQuote>,
+  previous: Record<string, LiveQuote> | null | undefined,
+): Record<string, LiveQuote> {
+  if (!previous) return next;
+  const out: Record<string, LiveQuote> = { ...next };
+  for (const [ticker, q] of Object.entries(next)) {
+    const old = previous[ticker];
+    if (q.prevClose === null && old && old.sessionDate === q.sessionDate && old.prevClose !== null) {
+      out[ticker] = { ...q, prevClose: old.prevClose, prevSessionDate: old.prevSessionDate };
+    }
+  }
+  return out;
+}
+
 // ---- when to ask again (the shared cache's rules) -------------------------------
 
 /** While open, a quote is fresh for this long. */
