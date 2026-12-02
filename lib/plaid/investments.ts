@@ -477,6 +477,36 @@ function combineExtended(
   };
 }
 
+/**
+ * "Today" as Net Worth shows it: the day's move with pre-market or after-hours
+ * trading folded in. `value` and `dayChange` themselves stay at the official
+ * close (they keep matching the brokerage); only this display figure moves.
+ *
+ * - After hours (the same session): the session's move plus the trading since
+ *   its close — ext price against the previous close.
+ * - Pre-market (`preMarket`: something has traded before today's open): the
+ *   last session's move is yesterday's, so today is only the trading since
+ *   that close. A row with none is unchanged.
+ */
+export function todayWithExtended(
+  row: {
+    value: number | null;
+    dayChange: number | null;
+    dayChangePct: number | null;
+    extended?: { change: number } | null;
+  },
+  preMarket: boolean,
+): { change: number | null; pct: number | null } {
+  if (preMarket) {
+    const change = cents(row.extended?.change ?? 0);
+    return { change, pct: row.value !== null ? pct(change, row.value) : null };
+  }
+  if (!row.extended) return { change: row.dayChange, pct: row.dayChangePct };
+  if (row.dayChange === null) return { change: null, pct: null };
+  const change = cents(row.dayChange + row.extended.change);
+  return { change, pct: row.value !== null ? pct(change, row.value - row.dayChange) : null };
+}
+
 export function holdingView(
   h: StoredHolding,
   security: StoredSecurity | undefined,

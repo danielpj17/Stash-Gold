@@ -9,6 +9,7 @@ import {
   CASH_LINE_ID,
   holdingLabel,
   investmentAccountKind,
+  todayWithExtended,
   type AccountView,
   type HoldingView,
   type InvestmentsSummary,
@@ -76,9 +77,13 @@ function tradeTime(isoTime: string): string {
   return `${d.toLocaleDateString("en-US", { weekday: "short" })} ${clockTime(isoTime)}`;
 }
 
-const EXTENDED_NOTE =
-  "Trading outside regular hours since the last close: every exchange, 15 minutes delayed. " +
-  "Like a brokerage's, it isn't added to Value or the day's change.";
+/** The tooltip on a "Today" figure that has pre-market or after-hours trading folded in. */
+function extendedNote(ext: { session: "pre" | "post"; asOf: string; change: number }): string {
+  return (
+    `Includes ${extendedLabel(ext.session).toLowerCase()}: ${signedMoney(ext.change)} as of ${tradeTime(ext.asOf)} ` +
+    "(every exchange, 15 minutes delayed). Value stays at the official close, like the brokerage's."
+  );
+}
 
 /** Where a holding's price came from, for its tooltip. */
 function priceOrigin(h: HoldingView): string {
@@ -212,7 +217,7 @@ const NO_RANGE = "Mutual funds have no 52-week range here (one price a day, from
  * account, quantity, cost basis over average cost, 52-week range. Wider than
  * a phone, so it scrolls sideways with the symbol column pinned.
  */
-function HoldingsTable({ holdings, day }: { holdings: HoldingView[]; day: string }) {
+function HoldingsTable({ holdings, day, preMarket }: { holdings: HoldingView[]; day: string; preMarket: boolean }) {
   if (holdings.length === 0) {
     return <p className="px-4 pb-3 text-xs text-gray-500">No holdings read yet — only the balance.</p>;
   }
@@ -233,7 +238,9 @@ function HoldingsTable({ holdings, day }: { holdings: HoldingView[]; day: string
           </tr>
         </thead>
         <tbody>
-          {holdings.map((h) => (
+          {holdings.map((h) => {
+            const today = todayWithExtended(h, preMarket);
+            return (
             <tr key={h.securityId} className="border-b border-charcoal-dark/60 last:border-0 align-top">
               <td className={`${sticky} py-2 pl-4 pr-2 min-w-[8rem] max-w-[12rem]`}>
                 <span className="block text-white font-medium">{holdingLabel(h)}</span>
@@ -259,26 +266,19 @@ function HoldingsTable({ holdings, day }: { holdings: HoldingView[]; day: string
               <td className={CELL}>
                 {!h.isCash && (
                   <DeltaStack
-                    value={h.dayChange}
-                    pct={h.dayChangePct}
+                    value={today.change}
+                    pct={today.pct}
                     unknown={NO_TODAY}
                     title={
-                      h.pendingToday
-                        ? "Priced once a day, after the close: today's price isn't out yet"
-                        : h.changeSince
-                          ? `Since the ${shortDate(h.changeSince)} close`
-                          : undefined
+                      h.extended
+                        ? `${extendedLabel(h.extended.session)} ${price(h.extended.price)} at ${tradeTime(h.extended.asOf)}. ${extendedNote(h.extended)}`
+                        : h.pendingToday && !preMarket
+                          ? "Priced once a day, after the close: today's price isn't out yet"
+                          : h.changeSince && !preMarket
+                            ? `Since the ${shortDate(h.changeSince)} close`
+                            : undefined
                     }
                   />
-                )}
-                {h.extended && (
-                  <span
-                    className="block text-[11px] tabular-nums"
-                    title={`${extendedLabel(h.extended.session)}: ${price(h.extended.price)} at ${tradeTime(h.extended.asOf)}, ${signedMoney(h.extended.change)}. ${EXTENDED_NOTE}`}
-                  >
-                    <span className="text-gray-500">{h.extended.session === "pre" ? "Pre " : "After hrs "}</span>
-                    <span className={tone(h.extended.changePct)}>{pctText(h.extended.changePct)}</span>
-                  </span>
                 )}
               </td>
 
@@ -325,15 +325,27 @@ function HoldingsTable({ holdings, day }: { holdings: HoldingView[]; day: string
                 )}
               </td>
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>
   );
 }
 
-function AccountRow({ account: a, labelFor, day }: { account: AccountView; labelFor: (id: string) => string; day: string }) {
+function AccountRow({
+  account: a,
+  labelFor,
+  day,
+  preMarket,
+}: {
+  account: AccountView;
+  labelFor: (id: string) => string;
+  day: string;
+  preMarket: boolean;
+}) {
   const [open, setOpen] = useState(false);
+  const today = todayWithExtended(a, preMarket);
   return (
     <li>
       <button
@@ -363,14 +375,13 @@ function AccountRow({ account: a, labelFor, day }: { account: AccountView; label
           <span className="block text-sm text-white font-semibold tabular-nums">{a.value === null ? "—" : money(a.value)}</span>
           <span className="block">
             <span className="text-gray-500">{day} </span>
-            <Delta value={a.dayChange} pct={a.dayChangePct} unknown={NO_TODAY} />
+            <Delta
+              value={today.change}
+              pct={today.pct}
+              unknown={NO_TODAY}
+              title={a.extended ? extendedNote(a.extended) : undefined}
+            />
           </span>
-          {a.extended && (
-            <span className="block" title={EXTENDED_NOTE}>
-              <span className="text-gray-500">{extendedLabel(a.extended.session)} </span>
-              <Delta value={a.extended.change} pct={a.extended.changePct} unknown="" />
-            </span>
-          )}
           <span className="block">
             <span className="text-gray-500">Total </span>
             <Delta
@@ -385,7 +396,7 @@ function AccountRow({ account: a, labelFor, day }: { account: AccountView; label
       {open && (
         <div className="bg-[#1F1F1F] border-t border-charcoal-dark">
           {a.priceDate && !a.live && <p className="px-4 pt-2 text-xs text-gray-500">Prices as of {shortDate(a.priceDate)}</p>}
-          <HoldingsTable holdings={a.holdings} day={day} />
+          <HoldingsTable holdings={a.holdings} day={day} preMarket={preMarket} />
         </div>
       )}
     </li>
@@ -402,7 +413,12 @@ export default function InvestmentsSection({ data, labelFor }: { data: Investmen
   if (data.accounts.length === 0 && notes.length === 0) return null;
   const { totals } = data;
   const linked = data.accounts.filter((a) => a.linkedAccountId);
-  const day = dayLabel(totals.priceDate);
+  // Pre-market trading has started: "today" is the new day, measured from the
+  // last close, not that session's move (lib/plaid/investments.ts todayWithExtended).
+  const preMarket = totals.extended?.session === "pre";
+  const day = preMarket ? "Today" : dayLabel(totals.priceDate);
+  const since = preMarket ? totals.priceDate : totals.changeSince;
+  const today = todayWithExtended(totals, preMarket);
   const anyLive = data.accounts.some((a) => a.live);
   const market = data.live?.market ?? null;
   let status: ReactNode = totals.priceDate ? `Prices as of ${shortDate(totals.priceDate)}` : null;
@@ -451,18 +467,17 @@ export default function InvestmentsSection({ data, labelFor }: { data: Investmen
               <div>
                 <p className="text-xs text-gray-400">
                   {day}
-                  {totals.changeSince ? ` (since the ${shortDate(totals.changeSince)} close)` : ""}
+                  {since ? ` (since the ${shortDate(since)} close)` : ""}
+                  {totals.extended ? ` · incl. ${extendedLabel(totals.extended.session).toLowerCase()}` : ""}
                 </p>
                 <p className="text-xl font-semibold">
-                  <Delta value={totals.dayChange} pct={totals.dayChangePct} unknown={NO_TODAY} />
+                  <Delta
+                    value={today.change}
+                    pct={today.pct}
+                    unknown={NO_TODAY}
+                    title={totals.extended ? extendedNote(totals.extended) : undefined}
+                  />
                 </p>
-                {totals.extended && (
-                  <p className="text-xs mt-0.5" title={EXTENDED_NOTE}>
-                    <span className="text-gray-400">{extendedLabel(totals.extended.session)} </span>
-                    <Delta value={totals.extended.change} pct={totals.extended.changePct} unknown="" />
-                    <span className="text-gray-500"> · {tradeTime(totals.extended.asOf)}</span>
-                  </p>
-                )}
               </div>
               <div>
                 <p className="text-xs text-gray-400">Total gain</p>
@@ -474,7 +489,7 @@ export default function InvestmentsSection({ data, labelFor }: { data: Investmen
 
             <ul className="rounded-lg border border-charcoal-dark divide-y divide-charcoal-dark overflow-hidden">
               {data.accounts.map((a) => (
-                <AccountRow key={a.accountId} account={a} labelFor={labelFor} day={day} />
+                <AccountRow key={a.accountId} account={a} labelFor={labelFor} day={day} preMarket={preMarket} />
               ))}
             </ul>
 
@@ -486,7 +501,7 @@ export default function InvestmentsSection({ data, labelFor }: { data: Investmen
                   : "Accounts that feed a Stash account count there; the rest are added to Total Net Worth. "}
               {day} is price movement since the previous close; Total is against what was paid.{" "}
               {anyLive
-                ? "Stocks and ETFs are priced live while this page is open and the market is; mutual funds price once a day after the close. Pre-market and after-hours trading shows on its own line (15 minutes delayed) and isn't added to Value. Shares and cost basis update daily."
+                ? "Stocks and ETFs are priced live while this page is open and the market is; mutual funds price once a day after the close. Pre-market and after-hours trading (15 minutes delayed) is included in Today but not in Value, which stays at the official close like the brokerage's. Shares and cost basis update daily."
                 : "Prices update daily, from the brokerage."}{" "}
               Nothing here touches your budget.
             </p>

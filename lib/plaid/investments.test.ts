@@ -7,6 +7,7 @@ import {
   previousPrice,
   readHoldings,
   summarizeInvestments,
+  todayWithExtended,
   type PlaidHoldingsResponse,
   type StoredInvestmentAccount,
   type StoredPrice,
@@ -401,7 +402,7 @@ describe("summarizeInvestments", () => {
     expect(etf).toMatchObject({ value: 520, dayChange: null, changeSince: null, priceSource: "close" });
   });
 
-  it("shows after-hours trading apart: never in value or today", () => {
+  it("keeps after-hours trading apart: never in value or dayChange", () => {
     const prices: StoredPrice[] = [...read.prices, { securityId: "sec-fund", priceDate: "2026-11-26", price: 98 }];
     const live = {
       EXGR: {
@@ -431,6 +432,25 @@ describe("summarizeInvestments", () => {
     expect(s.accounts.find((a) => a.accountId === "acct-hsa")?.extended).toBeNull();
     expect(s.totals.extended).toMatchObject({ session: "post", change: 5.2 });
     expect(s.totals.value).toBe(1530.5 + 19.5 + 200);
+    // Net Worth's "Today" folds it in: 2 × (262.60 − 255), against the previous close.
+    const today = todayWithExtended(etf, false);
+    expect(today.change).toBe(15.2);
+    expect(today.pct).toBeCloseTo(((262.6 - 255) / 255) * 100, 2);
+    expect(todayWithExtended(s.accounts.find((a) => a.accountId === "acct-hsa")!, false)).toEqual({
+      change: s.accounts.find((a) => a.accountId === "acct-hsa")!.dayChange,
+      pct: s.accounts.find((a) => a.accountId === "acct-hsa")!.dayChangePct,
+    });
+  });
+
+  it("folds trading into today: after hours adds to the session's move, pre-market replaces yesterday's", () => {
+    const row = { value: 1000, dayChange: 20, dayChangePct: 2.04, extended: { change: 5 } };
+    expect(todayWithExtended(row, false)).toEqual({ change: 25, pct: 2.55 }); // 25 / 980
+    // Before the open, the session's +20 was yesterday: today is only the +5 since that close.
+    expect(todayWithExtended(row, true)).toEqual({ change: 5, pct: 0.5 });
+    // Nothing traded before the open on this row: unchanged today.
+    expect(todayWithExtended({ ...row, extended: null }, true)).toEqual({ change: 0, pct: 0 });
+    // An unknown day's move stays unknown after hours.
+    expect(todayWithExtended({ ...row, dayChange: null }, false)).toEqual({ change: null, pct: null });
   });
 
   it("fills Fidelity's position columns: last price change, percent of account, average cost, 52-week range", () => {

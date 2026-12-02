@@ -580,9 +580,11 @@ rationale: `docs/plaid-setup.md`.
   after-hours trade; "today" from the provider's PREVIOUS SESSION CLOSE (never
   Plaid's, which can lag a session); closed → the last session's close and
   move, labelled with its day, never a fake $0. **Pre-market and after-hours**
-  trading is `extended`, shown APART (holding, account, totals) and never in
-  price, value or "today", which stay at the official close so they keep
-  matching the brokerage: the delayed consolidated feed's `minuteBar` (IEX
+  trading is `extended`, kept APART in the data and never in price, value or
+  `dayChange`, which stay at the official close so they keep matching the
+  brokerage. Net Worth's "Today" folds it in on display (`todayWithExtended`:
+  after hours adds to the session's move; once pre-market trading starts,
+  today is only the move since the last close). It comes from the delayed consolidated feed's `minuteBar` (IEX
   barely trades outside regular hours; the bar skips the 8 PM official-close
   prints), after-hours from 4:01 PM, pre-market today from 4:00 AM. One cache
   row per scope
