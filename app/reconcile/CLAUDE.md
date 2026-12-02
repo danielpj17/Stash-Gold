@@ -434,6 +434,12 @@ them to whatever CSV rows the request carried, in one `findMatches` run.
   wins** because claims made against it stay put; a feed line with a claim
   of its own is never left out. After the statement's last day the feed
   alone is the statement.
+- **Sync buttons** (Statement Accounts): each fed account's card has one,
+  and the header has **Sync all**. Both run Settings' Sync now
+  (`/api/plaid/items/[id]/sync`) on the account's bank connections
+  (`itemIds` from `/feed-accounts`) — a connection syncs every account it
+  feeds, so their icons spin together — then re-match those accounts and
+  refetch balances. What Plaid's bank check finds comes minutes later.
 - **Pending lines are not statement rows.** A transfer whose Plaid lines are
   still pending shows as unmatched until they post; the posted line names its
   pending one, so it lands on the same row (`decideFeedSibling`).

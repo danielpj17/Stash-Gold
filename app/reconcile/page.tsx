@@ -3,7 +3,7 @@
 import { useMemo, useState, useCallback, useEffect, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import Papa from "papaparse";
-import { ArrowLeft, Ban, BookmarkCheck, Brain, Check, DollarSign, Filter, History, Link2Off, ListFilter, Loader2, Pencil, PlusCircle, Search, Trash2, Upload, Wallet, X } from "lucide-react";
+import { ArrowLeft, Ban, BookmarkCheck, Brain, Check, DollarSign, Filter, History, Link2Off, ListFilter, Loader2, Pencil, PlusCircle, RefreshCw, Search, Trash2, Upload, Wallet, X } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import GlassDropdown, { type GlassDropdownOption } from "@/components/GlassDropdown";
 import DateField from "@/components/DateField";
@@ -126,7 +126,17 @@ type TransferLegResult = {
 type ReconcileViewMode = "home" | "accountDetail";
 
 /** `/api/reconciliation/feed-accounts`: an account a bank connection feeds. */
-type FeedAccountInfo = { accountId: string; institution: string | null; since: string | null };
+type FeedAccountInfo = { accountId: string; institution: string | null; since: string | null; itemIds?: string[] };
+
+/** `/api/plaid/items/[id]/sync`'s answer, as far as this page reads it. */
+type BankSyncResult = {
+  status?: "synced" | "busy" | "login_required" | "error";
+  stored?: number;
+  cancelled?: number;
+  refreshed?: boolean;
+  refreshUnsupported?: boolean;
+  error?: string;
+};
 
 type UserInputtedEntry = {
   id: string;
@@ -988,6 +998,9 @@ export default function ReconcilePage() {
   const feedAccountsRef = useRef<FeedAccountInfo[]>([]);
   const [feedMatching, setFeedMatching] = useState(false);
   const feedMatchStartedRef = useRef(false);
+  /** Bank connections (`plaid_items.id`) a sync button is running on. */
+  const [syncingItemIds, setSyncingItemIds] = useState<Set<string>>(() => new Set());
+  const [bankSyncNote, setBankSyncNote] = useState<{ text: string; tone: "ok" | "warn" } | null>(null);
   // Watermark: any completed match with updated_at >= this date has been loaded.
   // Suggested/unmatched/questionable matches are always loaded regardless of date.
   const [matchCacheSinceDate, setMatchCacheSinceDate] = useState<string>(() =>
@@ -3237,6 +3250,89 @@ export default function ReconcilePage() {
       }
     })();
   }, [neonStateLoading, rematchAllStoredAccounts]);
+
+  /**
+   * The Statement Accounts sync buttons: Settings' "Sync now" for each bank
+   * connection given (ask Plaid to check the bank, then pull what it has),
+   * then re-match every account those connections feed and refetch balances.
+   * A connection syncs all of its accounts, so syncing WF Checking also
+   * syncs WF Savings on the same login. What Plaid finds after its check
+   * arrives a few minutes later through the webhook.
+   */
+  const syncBankConnections = useCallback(
+    async (itemIds: string[]) => {
+      const ids = Array.from(new Set(itemIds)).filter((id) => !syncingItemIds.has(id));
+      if (ids.length === 0) return;
+      setBankSyncNote(null);
+      setSyncingItemIds((prev) => new Set([...prev, ...ids]));
+      const nameOf = (id: string) =>
+        feedAccountsRef.current.find((a) => a.itemIds?.includes(id))?.institution ?? "Your bank";
+      try {
+        const results = await Promise.all(
+          ids.map(async (id) => {
+            try {
+              const res = await fetch(`/api/plaid/items/${id}/sync`, { method: "POST" });
+              const body = (await res.json().catch(() => ({}))) as BankSyncResult;
+              return { id, body: res.ok || body.status ? body : { ...body, status: "error" as const } };
+            } catch {
+              return { id, body: { status: "error" as const } };
+            }
+          }),
+        );
+
+        const parts: string[] = [];
+        let warn = false;
+        let anyChecking = false;
+        for (const { id, body } of results) {
+          const name = nameOf(id);
+          if (body.status === "busy") {
+            parts.push(`${name}: already syncing — try again in a minute.`);
+          } else if (body.status === "login_required") {
+            warn = true;
+            parts.push(`${name} needs you to sign in again (Settings → Bank connections).`);
+          } else if (body.status === "error") {
+            warn = true;
+            parts.push(`${name}: couldn't sync${body.error ? ` (${body.error})` : ""}.`);
+          } else {
+            const stored = body.stored ?? 0;
+            const cancelled = body.cancelled ?? 0;
+            parts.push(
+              (stored ? `${name}: ${stored} new line${stored === 1 ? "" : "s"}.` : `${name}: nothing new yet.`) +
+                (cancelled ? ` ${cancelled} cancelled pending charge${cancelled === 1 ? "" : "s"} removed.` : ""),
+            );
+            if (body.refreshed) anyChecking = true;
+          }
+        }
+        if (anyChecking) parts.push("Plaid is also checking the bank now; anything it finds arrives in a few minutes — sync again then.");
+
+        const synced = new Set(ids);
+        const accounts = feedAccountsRef.current
+          .filter((a) => (a.itemIds ?? []).some((id) => synced.has(id)))
+          .map((a) => a.accountId);
+        if (accounts.length > 0) {
+          setFeedMatching(true);
+          try {
+            await rematchAllStoredAccounts({ only: accounts });
+          } finally {
+            setFeedMatching(false);
+          }
+        }
+        void refreshStatementInputs();
+        setBankSyncNote({ text: parts.join(" "), tone: warn ? "warn" : "ok" });
+      } finally {
+        setSyncingItemIds((prev) => {
+          const next = new Set(prev);
+          for (const id of ids) next.delete(id);
+          return next;
+        });
+      }
+    },
+    [syncingItemIds, rematchAllStoredAccounts, refreshStatementInputs],
+  );
+  const allFeedItemIds = useMemo(
+    () => Array.from(new Set(feedAccounts.flatMap((a) => a.itemIds ?? []))),
+    [feedAccounts],
+  );
 
   const handleApprove = useCallback(
     async (match: MatchResult, userEntry?: UserInputtedEntry) => {
@@ -6022,14 +6118,48 @@ export default function ReconcilePage() {
             <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden min-w-0">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
                 <h2 className="text-white font-semibold">Statement Accounts</h2>
-                <span className="text-xs text-gray-300">
-                  {tabAccounts.reduce(
-                    (sum, account) => sum + (statementReviewRowsByAccount[account]?.length ?? 0),
-                    0,
-                  )}{" "}
-                  to reconcile
+                <span className="flex items-center gap-3">
+                  <span className="text-xs text-gray-300">
+                    {tabAccounts.reduce(
+                      (sum, account) => sum + (statementReviewRowsByAccount[account]?.length ?? 0),
+                      0,
+                    )}{" "}
+                    to reconcile
+                  </span>
+                  {allFeedItemIds.length > 0 && (() => {
+                    const busy = allFeedItemIds.every((id) => syncingItemIds.has(id));
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => void syncBankConnections(allFeedItemIds)}
+                        disabled={busy}
+                        title="Sync every connected bank"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-charcoal-dark bg-[#2c2c2c] text-xs text-gray-200 hover:bg-[#333] hover:border-gray-600 disabled:opacity-60 transition-colors"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${syncingItemIds.size > 0 ? "animate-spin" : ""}`} />
+                        {busy ? "Syncing…" : "Sync all"}
+                      </button>
+                    );
+                  })()}
                 </span>
               </div>
+              {bankSyncNote && (
+                <div
+                  className={`px-4 py-2 text-xs border-b border-charcoal-dark flex items-start justify-between gap-3 ${
+                    bankSyncNote.tone === "warn" ? "text-amber-300" : "text-gray-300"
+                  }`}
+                >
+                  <span>{bankSyncNote.text}</span>
+                  <button
+                    type="button"
+                    onClick={() => setBankSyncNote(null)}
+                    aria-label="Dismiss"
+                    className="shrink-0 text-gray-500 hover:text-gray-300"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
               {/* One row per account, whole row clickable.
                   These used to be three-row cards carrying a "See all
                   transactions" link, the balance's confirmation date and a Set
@@ -6046,12 +6176,21 @@ export default function ReconcilePage() {
                   // so there is no opening balance to run from.
                   const balance = accountBalances[account];
                   const pending = reviewRows.length;
+                  // A fed account syncs through its bank connection. The
+                  // button sits beside the card's click target, not inside
+                  // it (a button can't hold a button).
+                  const feed = feedAccounts.find((a) => a.accountId === account);
+                  const itemIds = feed?.itemIds ?? [];
+                  const syncing = itemIds.some((id) => syncingItemIds.has(id));
                   return (
+                    <div
+                      key={account}
+                      className="flex items-stretch rounded-lg border border-charcoal-dark bg-[#2c2c2c] hover:border-gray-600 transition-colors overflow-hidden"
+                    >
                     <button
                       type="button"
-                      key={account}
                       onClick={() => openAccountDetail(account)}
-                      className="w-full text-left rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2 flex items-center justify-between gap-3 hover:bg-[#333] hover:border-gray-600 transition-colors"
+                      className="flex-1 min-w-0 text-left px-3 py-2 flex items-center justify-between gap-3 hover:bg-[#333] transition-colors"
                     >
                       <span className="min-w-0">
                         <span className="block text-gray-100 font-medium truncate">
@@ -6082,6 +6221,19 @@ export default function ReconcilePage() {
                             : fmtMoney(balance)}
                       </span>
                     </button>
+                    {itemIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void syncBankConnections(itemIds)}
+                        disabled={syncing}
+                        title={`Sync ${feed?.institution ?? "this bank"} (every account on that connection)`}
+                        aria-label={`Sync ${feed?.institution ?? "this bank"}`}
+                        className="shrink-0 px-3 border-l border-charcoal-dark text-gray-400 hover:text-white hover:bg-[#333] disabled:text-gray-500 transition-colors"
+                      >
+                        <RefreshCw className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`} />
+                      </button>
+                    )}
+                    </div>
                   );
                 })}
               </div>

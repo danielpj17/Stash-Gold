@@ -16,13 +16,20 @@ export type FeedAccount = {
   institution: string | null;
   /** The earliest connection day: the feed's statement starts here. */
   since: string | null;
+  /**
+   * The bank connections (`plaid_items.id`) that feed it — what Reconcile's
+   * sync button runs `/api/plaid/items/[id]/sync` on. A connection syncs
+   * every account it feeds, not only this one.
+   */
+  itemIds: string[];
 };
 
 export async function loadFeedAccounts(sql: Sql, userId: string): Promise<FeedAccount[]> {
   const rows = (await sql`
     SELECT pa.financial_account_id::text AS account_id,
            MIN(i.institution_name) AS institution,
-           to_char(MIN(i.start_date), 'YYYY-MM-DD') AS since
+           to_char(MIN(i.start_date), 'YYYY-MM-DD') AS since,
+           array_agg(DISTINCT i.id::text) AS item_ids
       FROM plaid_accounts pa
       JOIN plaid_items i ON i.user_id = pa.user_id AND i.id = pa.plaid_item_id
      WHERE pa.user_id = ${userId}
@@ -31,8 +38,13 @@ export async function loadFeedAccounts(sql: Sql, userId: string): Promise<FeedAc
        AND COALESCE(pa.type, '') <> 'investment'
        AND i.removed_at IS NULL
      GROUP BY pa.financial_account_id
-  `) as Array<{ account_id: string; institution: string | null; since: string | null }>;
-  return rows.map((r) => ({ accountId: String(r.account_id), institution: r.institution, since: r.since }));
+  `) as Array<{ account_id: string; institution: string | null; since: string | null; item_ids: string[] | null }>;
+  return rows.map((r) => ({
+    accountId: String(r.account_id),
+    institution: r.institution,
+    since: r.since,
+    itemIds: Array.isArray(r.item_ids) ? r.item_ids.map(String) : [],
+  }));
 }
 
 /** Every posted bank-feed line on one Stash account, as statement lines. */
