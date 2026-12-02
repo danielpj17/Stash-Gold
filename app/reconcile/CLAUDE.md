@@ -434,8 +434,9 @@ them to whatever CSV rows the request carried, in one `findMatches` run.
   wins** because claims made against it stay put; a feed line with a claim
   of its own is never left out. After the statement's last day the feed
   alone is the statement.
-- **Sync buttons** (Statement Accounts): each fed account's card has one,
-  and the header has **Sync all**. Both run Settings' Sync now
+- **Sync buttons** (Statement Accounts): an icon beside each fed account's
+  name, and one beside the header title that syncs all. No per-bank result
+  note (removed as noise; Settings shows a bank needing sign-in). Both run Settings' Sync now
   (`/api/plaid/items/[id]/sync`) on the account's bank connections
   (`itemIds` from `/feed-accounts`) — a connection syncs every account it
   feeds, so their icons spin together — then re-match those accounts and

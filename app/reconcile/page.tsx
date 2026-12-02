@@ -128,16 +128,6 @@ type ReconcileViewMode = "home" | "accountDetail";
 /** `/api/reconciliation/feed-accounts`: an account a bank connection feeds. */
 type FeedAccountInfo = { accountId: string; institution: string | null; since: string | null; itemIds?: string[] };
 
-/** `/api/plaid/items/[id]/sync`'s answer, as far as this page reads it. */
-type BankSyncResult = {
-  status?: "synced" | "busy" | "login_required" | "error";
-  stored?: number;
-  cancelled?: number;
-  refreshed?: boolean;
-  refreshUnsupported?: boolean;
-  error?: string;
-};
-
 type UserInputtedEntry = {
   id: string;
   source: "Expenses" | "Transfers";
@@ -1000,7 +990,6 @@ export default function ReconcilePage() {
   const feedMatchStartedRef = useRef(false);
   /** Bank connections (`plaid_items.id`) a sync button is running on. */
   const [syncingItemIds, setSyncingItemIds] = useState<Set<string>>(() => new Set());
-  const [bankSyncNote, setBankSyncNote] = useState<{ text: string; tone: "ok" | "warn" } | null>(null);
   // Watermark: any completed match with updated_at >= this date has been loaded.
   // Suggested/unmatched/questionable matches are always loaded regardless of date.
   const [matchCacheSinceDate, setMatchCacheSinceDate] = useState<string>(() =>
@@ -3263,47 +3252,13 @@ export default function ReconcilePage() {
     async (itemIds: string[]) => {
       const ids = Array.from(new Set(itemIds)).filter((id) => !syncingItemIds.has(id));
       if (ids.length === 0) return;
-      setBankSyncNote(null);
       setSyncingItemIds((prev) => new Set([...prev, ...ids]));
-      const nameOf = (id: string) =>
-        feedAccountsRef.current.find((a) => a.itemIds?.includes(id))?.institution ?? "Your bank";
       try {
-        const results = await Promise.all(
-          ids.map(async (id) => {
-            try {
-              const res = await fetch(`/api/plaid/items/${id}/sync`, { method: "POST" });
-              const body = (await res.json().catch(() => ({}))) as BankSyncResult;
-              return { id, body: res.ok || body.status ? body : { ...body, status: "error" as const } };
-            } catch {
-              return { id, body: { status: "error" as const } };
-            }
-          }),
+        // No per-bank report here on purpose (it was noise). A bank that
+        // needs signing in again says so in Settings → Bank connections.
+        await Promise.all(
+          ids.map((id) => fetch(`/api/plaid/items/${id}/sync`, { method: "POST" }).catch(() => undefined)),
         );
-
-        const parts: string[] = [];
-        let warn = false;
-        let anyChecking = false;
-        for (const { id, body } of results) {
-          const name = nameOf(id);
-          if (body.status === "busy") {
-            parts.push(`${name}: already syncing — try again in a minute.`);
-          } else if (body.status === "login_required") {
-            warn = true;
-            parts.push(`${name} needs you to sign in again (Settings → Bank connections).`);
-          } else if (body.status === "error") {
-            warn = true;
-            parts.push(`${name}: couldn't sync${body.error ? ` (${body.error})` : ""}.`);
-          } else {
-            const stored = body.stored ?? 0;
-            const cancelled = body.cancelled ?? 0;
-            parts.push(
-              (stored ? `${name}: ${stored} new line${stored === 1 ? "" : "s"}.` : `${name}: nothing new yet.`) +
-                (cancelled ? ` ${cancelled} cancelled pending charge${cancelled === 1 ? "" : "s"} removed.` : ""),
-            );
-            if (body.refreshed) anyChecking = true;
-          }
-        }
-        if (anyChecking) parts.push("Plaid is also checking the bank now; anything it finds arrives in a few minutes — sync again then.");
 
         const synced = new Set(ids);
         const accounts = feedAccountsRef.current
@@ -3318,7 +3273,6 @@ export default function ReconcilePage() {
           }
         }
         void refreshStatementInputs();
-        setBankSyncNote({ text: parts.join(" "), tone: warn ? "warn" : "ok" });
       } finally {
         setSyncingItemIds((prev) => {
           const next = new Set(prev);
@@ -6117,15 +6071,8 @@ export default function ReconcilePage() {
 
             <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden min-w-0">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
-                <h2 className="text-white font-semibold">Statement Accounts</h2>
-                <span className="flex items-center gap-3">
-                  <span className="text-xs text-gray-300">
-                    {tabAccounts.reduce(
-                      (sum, account) => sum + (statementReviewRowsByAccount[account]?.length ?? 0),
-                      0,
-                    )}{" "}
-                    to reconcile
-                  </span>
+                <span className="flex items-center gap-2 min-w-0">
+                  <h2 className="text-white font-semibold">Statement Accounts</h2>
                   {allFeedItemIds.length > 0 && (() => {
                     const busy = allFeedItemIds.every((id) => syncingItemIds.has(id));
                     return (
@@ -6134,32 +6081,22 @@ export default function ReconcilePage() {
                         onClick={() => void syncBankConnections(allFeedItemIds)}
                         disabled={busy}
                         title="Sync every connected bank"
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-charcoal-dark bg-[#2c2c2c] text-xs text-gray-200 hover:bg-[#333] hover:border-gray-600 disabled:opacity-60 transition-colors"
+                        aria-label="Sync every connected bank"
+                        className="p-1 rounded text-gray-400 hover:text-white hover:bg-[#444] disabled:text-gray-500 transition-colors"
                       >
-                        <RefreshCw className={`w-3.5 h-3.5 ${syncingItemIds.size > 0 ? "animate-spin" : ""}`} />
-                        {busy ? "Syncing…" : "Sync all"}
+                        <RefreshCw className={`w-4 h-4 ${syncingItemIds.size > 0 ? "animate-spin" : ""}`} />
                       </button>
                     );
                   })()}
                 </span>
+                <span className="text-xs text-gray-300 shrink-0">
+                  {tabAccounts.reduce(
+                    (sum, account) => sum + (statementReviewRowsByAccount[account]?.length ?? 0),
+                    0,
+                  )}{" "}
+                  to reconcile
+                </span>
               </div>
-              {bankSyncNote && (
-                <div
-                  className={`px-4 py-2 text-xs border-b border-charcoal-dark flex items-start justify-between gap-3 ${
-                    bankSyncNote.tone === "warn" ? "text-amber-300" : "text-gray-300"
-                  }`}
-                >
-                  <span>{bankSyncNote.text}</span>
-                  <button
-                    type="button"
-                    onClick={() => setBankSyncNote(null)}
-                    aria-label="Dismiss"
-                    className="shrink-0 text-gray-500 hover:text-gray-300"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
               {/* One row per account, whole row clickable.
                   These used to be three-row cards carrying a "See all
                   transactions" link, the balance's confirmation date and a Set
@@ -6176,25 +6113,46 @@ export default function ReconcilePage() {
                   // so there is no opening balance to run from.
                   const balance = accountBalances[account];
                   const pending = reviewRows.length;
-                  // A fed account syncs through its bank connection. The
-                  // button sits beside the card's click target, not inside
-                  // it (a button can't hold a button).
+                  // A fed account syncs through its bank connection. Its
+                  // icon sits beside the name, so the card is a div acting
+                  // as a button (a <button> can't hold a button) and the
+                  // icon stops its click from opening the account.
                   const feed = feedAccounts.find((a) => a.accountId === account);
                   const itemIds = feed?.itemIds ?? [];
                   const syncing = itemIds.some((id) => syncingItemIds.has(id));
                   return (
                     <div
                       key={account}
-                      className="flex items-stretch rounded-lg border border-charcoal-dark bg-[#2c2c2c] hover:border-gray-600 transition-colors overflow-hidden"
-                    >
-                    <button
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => openAccountDetail(account)}
-                      className="flex-1 min-w-0 text-left px-3 py-2 flex items-center justify-between gap-3 hover:bg-[#333] transition-colors"
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openAccountDetail(account);
+                        }
+                      }}
+                      className="w-full cursor-pointer text-left rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2 flex items-center justify-between gap-3 hover:bg-[#333] hover:border-gray-600 transition-colors"
                     >
                       <span className="min-w-0">
-                        <span className="block text-gray-100 font-medium truncate">
-                          {labelFor(account)}
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-gray-100 font-medium truncate">{labelFor(account)}</span>
+                          {itemIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void syncBankConnections(itemIds);
+                              }}
+                              disabled={syncing}
+                              title={`Sync ${feed?.institution ?? "this bank"} (every account on that connection)`}
+                              aria-label={`Sync ${feed?.institution ?? "this bank"}`}
+                              className="shrink-0 p-0.5 rounded text-gray-500 hover:text-white hover:bg-[#444] disabled:text-gray-500 transition-colors"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
+                            </button>
+                          )}
                         </span>
                         <span
                           className={`block text-[11px] ${
@@ -6220,19 +6178,6 @@ export default function ReconcilePage() {
                             ? `(${fmtMoney(Math.abs(balance))})`
                             : fmtMoney(balance)}
                       </span>
-                    </button>
-                    {itemIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => void syncBankConnections(itemIds)}
-                        disabled={syncing}
-                        title={`Sync ${feed?.institution ?? "this bank"} (every account on that connection)`}
-                        aria-label={`Sync ${feed?.institution ?? "this bank"}`}
-                        className="shrink-0 px-3 border-l border-charcoal-dark text-gray-400 hover:text-white hover:bg-[#333] disabled:text-gray-500 transition-colors"
-                      >
-                        <RefreshCw className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`} />
-                      </button>
-                    )}
                     </div>
                   );
                 })}
