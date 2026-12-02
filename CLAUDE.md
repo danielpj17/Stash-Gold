@@ -834,6 +834,7 @@ statement row moves a balance (see "Balances").
 | `lib/retention.ts` | 90-day raw email purge plus expired sessions/sign-in tokens, run from the heartbeat |
 | `lib/logError.ts` | `errorMessage(err)`: all a route logs about a caught error |
 | `docs/security.md` | Where secrets live, how to rotate each one, open dependency advisories |
+| `components/PullToRefresh.tsx` | Installed PWA only: pull down at the top to reload (new data and a new deploy). Ignores pulls inside fixed or scrolled elements |
 | `lib/push.ts`, `worker/index.ts` | Web push fan-out and the service-worker push handlers |
 | `app/categorize/`, `components/CategorizeQueue.tsx` | To categorize — the queue is self-contained so it can move into Reconcile (D5) |
 | `app/rules/page.tsx` | Merchant rules |

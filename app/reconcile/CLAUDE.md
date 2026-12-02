@@ -436,7 +436,9 @@ them to whatever CSV rows the request carried, in one `findMatches` run.
   alone is the statement.
 - **Sync buttons** (Statement Accounts): an icon beside each fed account's
   name, and one beside the header title that syncs all. No per-bank result
-  note (removed as noise; Settings shows a bank needing sign-in). Both run Settings' Sync now
+  note (removed as noise; Settings shows a bank needing sign-in). The
+  installed PWA also gets a **Sync** button beside "How this works"
+  (`standalone:` only). All of them run Settings' Sync now
   (`/api/plaid/items/[id]/sync`) on the account's bank connections
   (`itemIds` from `/feed-accounts`) — a connection syncs every account it
   feeds, so their icons spin together — then re-match those accounts and

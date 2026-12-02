@@ -4,6 +4,7 @@ import { Menu } from "lucide-react";
 import Sidebar from "./Sidebar";
 import BottomNav from "./BottomNav";
 import PlaidRefreshOnOpen from "./PlaidRefreshOnOpen";
+import PullToRefresh from "./PullToRefresh";
 import { SidebarProvider, useSidebar } from "@/contexts/SidebarContext";
 function DashboardContent({ children }: { children: React.ReactNode }) {
   const { collapsed, toggleMobile } = useSidebar();
@@ -29,6 +30,8 @@ function DashboardContent({ children }: { children: React.ReactNode }) {
       <BottomNav />
       {/* Opening Stash asks Plaid to check the banks now. */}
       <PlaidRefreshOnOpen />
+      {/* The installed app's pull-down-to-reload; renders nothing on the web. */}
+      <PullToRefresh />
     </div>
   );
 }

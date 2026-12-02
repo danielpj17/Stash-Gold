@@ -5295,6 +5295,20 @@ export default function ReconcilePage() {
             >
               How this works
             </Link>
+            {/* The installed app's one-tap sync of every bank (the web has
+                the icons on Statement Accounts instead). */}
+            {allFeedItemIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void syncBankConnections(allFeedItemIds)}
+                disabled={allFeedItemIds.every((id) => syncingItemIds.has(id))}
+                aria-label="Sync every connected bank"
+                className="hidden standalone:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 text-sm hover:text-white hover:bg-[#2d2d2d] disabled:opacity-60 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingItemIds.size > 0 ? "animate-spin" : ""}`} />
+                {syncingItemIds.size > 0 ? "Syncing…" : "Sync"}
+              </button>
+            )}
           </div>
           <div className="flex items-center gap-2 flex-wrap justify-end">
             {viewMode === "accountDetail" && (
