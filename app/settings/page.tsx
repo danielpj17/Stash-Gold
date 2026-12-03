@@ -1,20 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, Bell, ChevronRight, Landmark, Mail, Smartphone, Tags, UserRound } from "lucide-react";
+import { ArrowLeft, Bell, ChevronRight, Landmark, Mail, Smartphone, Store, Tags, UserRound } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 
 /**
  * Settings — one card per section, each opening its own page:
- * Account (name, sharing, sign-out), Categorize, Notifications, Bank
- * connections, Email sync and the iOS Shortcut. Two columns on a wide
- * screen, one on a phone, read left to right then down, all the same size.
+ * Account (name, sharing, sign-out), Categorize, Merchant rules,
+ * Notifications, Bank connections, Email sync and the iOS Shortcut. Two
+ * columns on a wide screen, one on a phone, read left to right then down, all
+ * the same size.
  *
  * Email sync and Notifications were added deliberately with the email
  * transaction sync work (plan C22); Bank connections with the Plaid feed
- * (docs/plaid-setup.md); /CLAUDE.md records both. Merchant rules get their
- * own page (/rules), linked from Email sync.
+ * (docs/plaid-setup.md); /CLAUDE.md records both. Merchant rules keep their
+ * own page (/rules); the card links straight to it.
  *
  * Reached from the gear on New Expense, which is deliberate: `Sidebar` is
  * `standalone:hidden` and `BottomNav` has five fixed icons with no overflow,
@@ -40,6 +41,12 @@ const CARDS: Array<{ href: string; title: string; blurb: string; icon: LucideIco
     title: "Categorize",
     blurb: "Purchases from alerts and the bank feed waiting for a category.",
     icon: Tags,
+  },
+  {
+    href: "/rules",
+    title: "Merchant Rules",
+    blurb: "How each store's purchases get filed, and names for money coming in.",
+    icon: Store,
   },
   {
     href: "/settings/notifications",

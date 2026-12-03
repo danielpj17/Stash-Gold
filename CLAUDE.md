@@ -262,9 +262,10 @@ Account** (`/settings/account`). See "Settings" below for how it is reached.
 
 ### Settings
 
-`/settings` is six equal cards (two columns on the web, one on a phone), each
+`/settings` is seven equal cards (two columns on the web, one on a phone), each
 opening its own page: **Account** (`/settings/account`: name, sharing,
-sign-out), **Categorize** (`/categorize`), **Notifications**
+sign-out), **Categorize** (`/categorize`), **Merchant Rules** (`/rules`),
+**Notifications**
 (`/settings/notifications`), **Bank connections**
 (`/settings/bank-connections`, where Plaid's OAuth return lands), **Email
 sync** (`/settings/email` — `/settings/email-sync` is the older Email
@@ -812,7 +813,7 @@ statement row moves a balance (see "Balances").
 | `app/page.tsx` | Main dashboard: charts, budget bars, account balances |
 | `app/reconcile/page.tsx` | Bank CSV upload and matching UI (~6600 lines) — see its own CLAUDE.md |
 | `app/new-expense/page.tsx` | Expense form + Transfer and Categorize rows + the gear into `/settings` |
-| `app/settings/page.tsx`, `app/settings/*/page.tsx` | The six Settings cards and their pages (`components/SettingsSubpage.tsx`); `ShortcutSetupCard alwaysOpen` on `/settings/shortcut`. The PWA's only route here is that gear |
+| `app/settings/page.tsx`, `app/settings/*/page.tsx` | The Settings cards and their pages (`components/SettingsSubpage.tsx`); `ShortcutSetupCard alwaysOpen` on `/settings/shortcut`. The PWA's only route here is that gear |
 | `app/guide/reconcile/page.tsx` | In-app user guide |
 | `app/guide/bank-feed/page.tsx` | New-user guide: a free Plaid Trial of their own → connected, named accounts. Shareable link |
 | `services/transactionsApi.ts` | Client transaction fetch/submit + type normalization |
