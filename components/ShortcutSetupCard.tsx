@@ -71,11 +71,10 @@ function CopyLink({ text }: { text: string }) {
 /**
  * iOS Shortcut setup, collapsed by default.
  *
- * This sits under the New Expense form because that is the same job done a
- * different way — but it is a once-per-phone task, so it stays out of the way
- * until asked for. Tokens are fetched on first expand rather than on mount:
- * New Expense is the app's hot path and shouldn't pay for a panel nobody
- * opened.
+ * Lives in Settings (it used to sit under the New Expense form): it is a
+ * once-per-phone task, so it stays out of the way until asked for. Tokens are
+ * fetched on first expand rather than on mount, so opening Settings doesn't
+ * pay for a panel nobody opened.
  */
 export default function ShortcutSetupCard() {
   const [open, setOpen] = useState(false);

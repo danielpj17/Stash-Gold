@@ -324,7 +324,7 @@ export default function EmailSyncPanel() {
           Email activity{attention > 0 ? ` (${attention} need a look)` : ""}
         </Link>
         <Link href="/categorize" className="text-[#50C878] hover:brightness-110">
-          To categorize{status && status.toCategorize > 0 ? ` (${status.toCategorize})` : ""}
+          Categorize{status && status.toCategorize > 0 ? ` (${status.toCategorize})` : ""}
         </Link>
         <Link href="/rules" className="text-[#50C878] hover:brightness-110">
           Merchant rules

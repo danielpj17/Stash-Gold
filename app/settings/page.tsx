@@ -8,15 +8,19 @@ import DashboardLayout from "@/components/DashboardLayout";
 import EmailSyncPanel from "@/components/EmailSyncPanel";
 import HouseholdPanel from "@/components/HouseholdPanel";
 import NotificationsPanel from "@/components/NotificationsPanel";
+import ShortcutSetupCard from "@/components/ShortcutSetupCard";
 import SignOutButton from "@/components/SignOutButton";
 
 /**
- * Settings — sharing, email sync, bank connections, notifications and sign-out.
+ * Settings — sharing, email sync, bank connections, notifications, the iOS
+ * Shortcut and sign-out.
  *
  * Email sync and Notifications were added deliberately with the email
  * transaction sync work (plan C22); Bank connections with the Plaid feed
  * (docs/plaid-setup.md); /CLAUDE.md records both. Merchant rules get their
- * own page (/rules), linked from the Email sync section.
+ * own page (/rules), linked from the Email sync section. The iOS Shortcut
+ * card moved here from New Expense, whose spot under the form now holds the
+ * Transfer and Categorize rows.
  *
  * Reached from the gear on New Expense, which is deliberate rather than a nav
  * entry: `Sidebar` is `standalone:hidden` and `BottomNav` has five fixed icons
@@ -110,6 +114,9 @@ export default function SettingsPage() {
             <NotificationsPanel />
           </div>
         </section>
+
+        {/* Collapsed until opened; tokens load on first expand. */}
+        <ShortcutSetupCard />
 
         <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
           <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">

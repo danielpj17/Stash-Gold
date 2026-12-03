@@ -22,7 +22,7 @@ export default function CategorizePage() {
             <ArrowLeft className="w-4 h-4" aria-hidden />
             Back
           </Link>
-          <h1 className="text-xl font-semibold text-white flex-1">To categorize</h1>
+          <h1 className="text-xl font-semibold text-white flex-1">Categorize</h1>
           <Link
             href="/rules"
             title="Merchant rules"

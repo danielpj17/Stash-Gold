@@ -188,7 +188,7 @@ export default function RulesPage() {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 text-sm hover:text-white hover:bg-[#2d2d2d] transition-colors"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden />
-            To categorize
+            Categorize
           </Link>
           <h1 className="text-xl font-semibold text-white flex-1">Merchant rules</h1>
           {busy && <Loader2 className="w-4 h-4 animate-spin text-gray-400" />}

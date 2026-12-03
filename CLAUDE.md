@@ -263,10 +263,12 @@ section of `/settings`. See "Settings" below for how that page is reached.
 ### Settings
 
 `/settings` holds **sharing**, **email sync**, **bank connections**,
-**notifications** and **sign-out**, and nothing else. Email sync and
-Notifications were added deliberately with email transaction sync
-(`docs/email-sync-plan.md` C22), Bank connections with the Plaid feed;
-merchant rules got their own page (`/rules`). (Accounts live under Reconcile;
+**notifications**, the **iOS Shortcut** and **sign-out**, and nothing else.
+Email sync and Notifications were added deliberately with email transaction
+sync (`docs/email-sync-plan.md` C22), Bank connections with the Plaid feed;
+the iOS Shortcut card moved here from New Expense, where its spot now holds a
+**Transfer** row (opens `TransferModal`) and a **Categorize** row (to
+`/categorize`); merchant rules got their own page (`/rules`). (Accounts live under Reconcile;
 an older, broader `/settings` was deleted before the multi-user migration —
 this is not a revival of it.)
 
@@ -277,8 +279,8 @@ How it is reached is load-bearing, not cosmetic:
   a page-level control is the *only* thing that can reach this page. New Expense
   is the landing surface on a phone. Don't remove that gear without giving the
   PWA another route in.
-- **The sidebar's email line on the web**, which links here. No nav item — this
-  is a page you visit twice a year.
+- **On the web, a Settings item in the sidebar's account block**, beside
+  Sign out (and the email line links here too) — not in the nav list.
 
 Sign-out appears both here and in the sidebar deliberately: the sidebar is the
 desktop habit and doesn't exist in the PWA. Both render `SignOutButton`, so the
@@ -803,8 +805,8 @@ statement row moves a balance (see "Balances").
 | `lib/signInCode.ts`, `lib/signInEmail.ts` | Sign-in code generation and the email template |
 | `app/page.tsx` | Main dashboard: charts, budget bars, account balances |
 | `app/reconcile/page.tsx` | Bank CSV upload and matching UI (~6600 lines) — see its own CLAUDE.md |
-| `app/new-expense/page.tsx` | Expense form + collapsed `ShortcutSetupCard` (token issue/revoke) + the gear into `/settings` |
-| `app/settings/page.tsx` | Sharing + sign-out. The PWA's only route here is that gear |
+| `app/new-expense/page.tsx` | Expense form + Transfer and Categorize rows + the gear into `/settings` |
+| `app/settings/page.tsx` | Sharing, email sync, bank connections, notifications, the collapsed `ShortcutSetupCard` (token issue/revoke), sign-out. The PWA's only route here is that gear |
 | `app/guide/reconcile/page.tsx` | In-app user guide |
 | `app/guide/bank-feed/page.tsx` | New-user guide: a free Plaid Trial of their own → connected, named accounts. Shareable link |
 | `services/transactionsApi.ts` | Client transaction fetch/submit + type normalization |

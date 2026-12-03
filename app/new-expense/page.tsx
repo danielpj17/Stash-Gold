@@ -4,7 +4,7 @@ import { useState } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import GlassDropdown from "@/components/GlassDropdown";
 import NumberField from "@/components/NumberField";
-import ShortcutSetupCard from "@/components/ShortcutSetupCard";
+import TransferModal from "@/components/TransferModal";
 import CategorizeBanner from "@/components/CategorizeBanner";
 import { useRefresh } from "@/contexts/RefreshContext";
 import {
@@ -15,7 +15,7 @@ import {
 } from "@/services/transactionsApi";
 import { EXPENSE_TYPE_OPTIONS } from "@/lib/constants";
 import { fmtDollars } from "@/lib/emailSyncLabels";
-import { Loader2, Settings } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, Loader2, Settings, Tags } from "lucide-react";
 import Link from "next/link";
 
 // No account picker: the server routes an accountless expense to the user's
@@ -36,6 +36,8 @@ export default function NewExpensePage() {
   const [matched, setMatched] = useState<{ email: MatchedEmail; payload: ExpensePayload } | null>(null);
   const [possibleDuplicate, setPossibleDuplicate] = useState(false);
   const [keepingBoth, setKeepingBoth] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferSaved, setTransferSaved] = useState(false);
 
   const handleKeepBoth = async () => {
     if (!matched) return;
@@ -175,7 +177,7 @@ export default function NewExpensePage() {
                 {possibleDuplicate && (
                   <span className="block text-xs text-yellow-200/90 mt-1">
                     A card alert for the same amount was already filed — both are listed under Possible duplicates in
-                    To categorize.
+                    Categorize.
                   </span>
                 )}
               </p>
@@ -225,8 +227,59 @@ export default function NewExpensePage() {
           </form>
         </div>
 
-        <ShortcutSetupCard />
+        {/*
+          Full-width rows under the form, shaped like the iOS Shortcut row that
+          used to sit here (it moved to Settings). Transfer opens a modal;
+          Categorize is the always-there way into the queue — the banner above
+          only appears while something is waiting.
+        */}
+        <div className="space-y-3">
+          <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
+            <button
+              type="button"
+              onClick={() => {
+                setTransferSaved(false);
+                setTransferOpen(true);
+              }}
+              className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-[#2c2c2c] transition-colors"
+            >
+              <ArrowLeftRight className="w-4 h-4 shrink-0 text-[#50C878]" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm text-white font-medium">Transfer</span>
+                <span className="block text-xs text-gray-400 truncate">
+                  {transferSaved ? "Transfer saved." : "Move money between your accounts."}
+                </span>
+              </span>
+              <ChevronRight className="w-4 h-4 shrink-0 text-gray-400" />
+            </button>
+          </section>
+          <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
+            <Link
+              href="/categorize"
+              className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-[#2c2c2c] transition-colors"
+            >
+              <Tags className="w-4 h-4 shrink-0 text-[#50C878]" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm text-white font-medium">Categorize</span>
+                <span className="block text-xs text-gray-400 truncate">
+                  Purchases from alerts and the bank feed waiting for a category.
+                </span>
+              </span>
+              <ChevronRight className="w-4 h-4 shrink-0 text-gray-400" />
+            </Link>
+          </section>
+        </div>
       </div>
+      {transferOpen && (
+        <TransferModal
+          onClose={() => setTransferOpen(false)}
+          onSaved={() => {
+            setTransferOpen(false);
+            setTransferSaved(true);
+            triggerRefresh();
+          }}
+        />
+      )}
     </DashboardLayout>
   );
 }

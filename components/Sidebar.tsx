@@ -10,6 +10,7 @@ import {
   ClipboardCheck,
   Menu,
   BarChart2,
+  Settings,
 } from "lucide-react";
 import { useSidebar } from "@/contexts/SidebarContext";
 import SignOutButton from "./SignOutButton";
@@ -119,10 +120,10 @@ export default function Sidebar() {
       {/* Account */}
       <div className="p-3 border-t border-charcoal-dark shrink-0 space-y-1">
         {/*
-          The address doubles as the desktop way into Settings — no nav item,
-          since it's a page you visit twice a year. Sign-out stays here as well
-          as on that page: this is the habit on desktop, and the sidebar doesn't
-          exist in the installed PWA.
+          Settings sits with the account controls rather than in the nav (the
+          address links there too). Sign-out stays here as well as on that
+          page: this is the habit on desktop, and the sidebar doesn't exist in
+          the installed PWA.
         */}
         {!collapsed && email && (
           <Link
@@ -134,6 +135,19 @@ export default function Sidebar() {
             {email}
           </Link>
         )}
+        <Link
+          href="/settings"
+          onClick={closeMobile}
+          title="Settings"
+          className={`flex items-center gap-3 w-full px-3 py-2.5 rounded-lg transition-colors ${
+            pathname.startsWith("/settings")
+              ? "bg-[#50C878] text-white"
+              : "text-gray-300 hover:bg-charcoal hover:text-white"
+          } ${collapsed ? "justify-center px-2" : ""}`}
+        >
+          <Settings className="w-5 h-5 shrink-0" />
+          {!collapsed && <span>Settings</span>}
+        </Link>
         <SignOutButton collapsed={collapsed} />
         {!collapsed && (
           <p className="text-xs text-gray-500 px-3">Stash v1</p>
