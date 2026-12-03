@@ -5,6 +5,7 @@ import Sidebar from "./Sidebar";
 import BottomNav from "./BottomNav";
 import PlaidRefreshOnOpen from "./PlaidRefreshOnOpen";
 import PullToRefresh from "./PullToRefresh";
+import CategorizeReturnTracker from "./CategorizeReturnTracker";
 import { SidebarProvider, useSidebar } from "@/contexts/SidebarContext";
 function DashboardContent({ children }: { children: React.ReactNode }) {
   const { collapsed, toggleMobile } = useSidebar();
@@ -32,6 +33,8 @@ function DashboardContent({ children }: { children: React.ReactNode }) {
       <PlaidRefreshOnOpen />
       {/* The installed app's pull-down-to-reload; renders nothing on the web. */}
       <PullToRefresh />
+      {/* Remembers this page so Categorize's Back can return to it. */}
+      <CategorizeReturnTracker />
     </div>
   );
 }

@@ -107,7 +107,7 @@ export default function NewExpensePage() {
             href="/settings"
             aria-label="Settings"
             title="Settings"
-            className="shrink-0 p-2 -m-2 rounded-lg text-gray-400 hover:text-[#50C878] hover:bg-[#2c2c2c] transition-colors"
+            className="shrink-0 p-2 -my-2 rounded-lg text-gray-400 hover:text-[#50C878] hover:bg-[#2c2c2c] transition-colors"
           >
             <Settings className="w-5 h-5" />
           </Link>
