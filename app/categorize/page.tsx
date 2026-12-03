@@ -13,7 +13,7 @@ import { CATEGORIZE_RETURN_FALLBACK, readCategorizeReturn } from "@/components/C
  * (D5). The list is CategorizeQueue so it can later move into Reconcile.
  *
  * Back returns to the page you came from (Settings, New Expense, the
- * dashboard…), not a fixed one — see CategorizeReturnTracker.
+ * dashboardâ€¦), not a fixed one â€” see CategorizeReturnTracker.
  */
 export default function CategorizePage() {
   // Read after mount: sessionStorage doesn't exist during the server render.
