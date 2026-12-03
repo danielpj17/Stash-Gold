@@ -142,7 +142,7 @@ function Delta({
 /** One line per connection whose holdings aren't flowing, saying what fixes it. */
 function connectionNote(c: InvestmentConnection): ReactNode | null {
   const settings = (
-    <Link href="/settings" className="text-[#50C878] hover:brightness-110">
+    <Link href="/settings/bank-connections" className="text-[#50C878] hover:brightness-110">
       Settings → Bank connections
     </Link>
   );

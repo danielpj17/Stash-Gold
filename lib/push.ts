@@ -175,7 +175,7 @@ export async function sendTestToActor(sql: Sql, actorId: string): Promise<{ sent
         title: "Stash",
         body: "Test notification — notifications are working.",
         tag: "stash-test",
-        url: "/settings#notifications",
+        url: "/settings/notifications",
       })
     ) {
       sent += 1;

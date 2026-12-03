@@ -5256,7 +5256,7 @@ export default function ReconcilePage() {
             </p>
             <p className="text-sm text-gray-400">
               Connecting your banks through Plaid? Skip this:{" "}
-              <Link href="/settings#bank-connections" className="text-[#50C878] hover:brightness-110">
+              <Link href="/settings/bank-connections" className="text-[#50C878] hover:brightness-110">
                 Settings → Bank connections
               </Link>{" "}
               adds your accounts for you.

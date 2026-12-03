@@ -25,7 +25,7 @@ function labelForMember(member: HouseholdMember): string {
 /**
  * The body of the sharing UI, with no chrome of its own.
  *
- * Lives inside the "Sharing" section of /settings, which supplies the heading
+ * Lives inside the "Name and sharing" section of /settings/account, which supplies the heading
  * and the card. Keeping the chrome out here is what let this survive being
  * moved off New Expense without touching any of the logic below.
  */

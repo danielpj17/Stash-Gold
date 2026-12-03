@@ -1,53 +1,80 @@
 "use client";
 
 import Link from "next/link";
-import { useSession } from "next-auth/react";
-import { ArrowLeft } from "lucide-react";
-import BankConnectionsPanel from "@/components/BankConnectionsPanel";
+import { ArrowLeft, Bell, ChevronRight, Landmark, Mail, Smartphone, Tags, UserRound } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
-import EmailSyncPanel from "@/components/EmailSyncPanel";
-import HouseholdPanel from "@/components/HouseholdPanel";
-import NotificationsPanel from "@/components/NotificationsPanel";
-import ShortcutSetupCard from "@/components/ShortcutSetupCard";
-import SignOutButton from "@/components/SignOutButton";
 
 /**
- * Settings — sharing, email sync, bank connections, notifications, the iOS
- * Shortcut and sign-out.
+ * Settings — one card per section, each opening its own page:
+ * Account (name, sharing, sign-out), Categorize, Notifications, Bank
+ * connections, Email sync and the iOS Shortcut. Two columns on a wide
+ * screen, one on a phone, read left to right then down, all the same size.
  *
  * Email sync and Notifications were added deliberately with the email
  * transaction sync work (plan C22); Bank connections with the Plaid feed
  * (docs/plaid-setup.md); /CLAUDE.md records both. Merchant rules get their
- * own page (/rules), linked from the Email sync section. The iOS Shortcut
- * card moved here from New Expense, whose spot under the form now holds the
- * Transfer and Categorize rows.
+ * own page (/rules), linked from Email sync.
  *
- * Reached from the gear on New Expense, which is deliberate rather than a nav
- * entry: `Sidebar` is `standalone:hidden` and `BottomNav` has five fixed icons
- * with no overflow, so in the installed PWA a page-level control is the only
- * thing that can reach here. The gear sits on New Expense because that is the
- * app's landing surface on a phone.
+ * Reached from the gear on New Expense, which is deliberate: `Sidebar` is
+ * `standalone:hidden` and `BottomNav` has five fixed icons with no overflow,
+ * so in the installed PWA a page-level control is the only thing that can
+ * reach here. On the web the sidebar has a Settings item too.
  *
- * Sign-out is duplicated here and in the sidebar on purpose: the sidebar is the
- * habit on desktop, and it doesn't exist in the PWA. Both go through
- * `SignOutButton` so the client-cache purge can't be forgotten in one of them.
+ * Sign-out is on the Account page and in the sidebar on purpose: the sidebar
+ * is the habit on desktop, and it doesn't exist in the PWA. Both go through
+ * `SignOutButton` so the client-cache purge can't be forgotten in one.
  *
  * (An earlier `/settings` route existed for account management and was removed;
  * accounts still live under Reconcile → Accounts. This one is not that page.)
  */
-export default function SettingsPage() {
-  const { data: session } = useSession();
-  const email = session?.user?.email ?? "";
+const CARDS: Array<{ href: string; title: string; blurb: string; icon: LucideIcon }> = [
+  {
+    href: "/settings/account",
+    title: "Account",
+    blurb: "Your name, who shares this Stash, and sign out.",
+    icon: UserRound,
+  },
+  {
+    href: "/categorize",
+    title: "Categorize",
+    blurb: "Purchases from alerts and the bank feed waiting for a category.",
+    icon: Tags,
+  },
+  {
+    href: "/settings/notifications",
+    title: "Notifications",
+    blurb: "Get asked about new purchases on this device, per account.",
+    icon: Bell,
+  },
+  {
+    href: "/settings/bank-connections",
+    title: "Bank Connections",
+    blurb: "Banks and brokerages linked through Plaid.",
+    icon: Landmark,
+  },
+  {
+    href: "/settings/email",
+    title: "Email Sync",
+    blurb: "Bank, card and Venmo alert emails turned into transactions.",
+    icon: Mail,
+  },
+  {
+    href: "/settings/shortcut",
+    title: "iOS Shortcut",
+    blurb: "Log an expense from your phone without opening the app.",
+    icon: Smartphone,
+  },
+];
 
+export default function SettingsPage() {
   return (
     <DashboardLayout>
-      {/* Centred to match New Expense — same narrow-column shape, same reason. */}
-      <div className="space-y-6 max-w-2xl mx-auto">
+      <div className="space-y-6 max-w-3xl mx-auto">
         {/*
           A link to New Expense rather than history.back(): Settings is also
-          reachable from the sidebar's email line, and from there "back" would
-          be wherever you happened to be. This always lands where the gear was.
-          Styled to match the "← All" control on Reconcile.
+          reachable from the sidebar, and from there "back" would be wherever
+          you happened to be. This always lands where the gear was.
         */}
         <div className="flex items-center gap-3">
           <Link
@@ -61,76 +88,25 @@ export default function SettingsPage() {
           <h1 className="text-xl font-semibold text-white">Settings</h1>
         </div>
 
-        <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
-          <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
-            <h2 className="text-white font-medium">Sharing</h2>
-            <p className="text-xs text-gray-400 mt-0.5">
-              Let someone else sign in with their own email and use this same budget.
-            </p>
-          </div>
-          <div className="p-4">
-            <HouseholdPanel />
-          </div>
-        </section>
-
-        <section id="email-sync" className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden scroll-mt-20">
-          <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
-            <h2 className="text-white font-medium">Email sync</h2>
-            <p className="text-xs text-gray-400 mt-0.5">
-              Turn bank, card and Venmo alert emails into transactions automatically.{" "}
-              <Link href="/sync-status" className="text-[#50C878] hover:brightness-110">
-                Sync status
-              </Link>
-            </p>
-          </div>
-          <div className="p-4">
-            <EmailSyncPanel />
-          </div>
-        </section>
-
-        <section id="bank-connections" className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden scroll-mt-20">
-          <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
-            <h2 className="text-white font-medium">Bank connections</h2>
-            <p className="text-xs text-gray-400 mt-0.5">
-              Fill in what alert emails miss with each bank&apos;s posted transactions, through Plaid.{" "}
-              <Link href="/sync-status" className="text-[#50C878] hover:brightness-110">
-                Sync status
-              </Link>
-            </p>
-          </div>
-          <div className="p-4">
-            <BankConnectionsPanel />
-          </div>
-        </section>
-
-        <section id="notifications" className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden scroll-mt-20">
-          <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
-            <h2 className="text-white font-medium">Notifications</h2>
-            <p className="text-xs text-gray-400 mt-0.5">
-              Get asked to categorize card-alert purchases on your phone. Yours alone — your partner sets their own.
-            </p>
-          </div>
-          <div className="p-4">
-            <NotificationsPanel />
-          </div>
-        </section>
-
-        {/* Collapsed until opened; tokens load on first expand. */}
-        <ShortcutSetupCard />
-
-        <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
-          <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
-            <h2 className="text-white font-medium">Account</h2>
-          </div>
-          <div className="p-4 space-y-3">
-            {email && (
-              <p className="text-sm text-gray-400 break-all">
-                Signed in as <span className="text-gray-200">{email}</span>
-              </p>
-            )}
-            <SignOutButton />
-          </div>
-        </section>
+        {/* auto-rows-fr: every card as tall as the tallest, in both layouts. */}
+        <div className="grid grid-cols-1 md:grid-cols-2 auto-rows-fr gap-4">
+          {CARDS.map(({ href, title, blurb, icon: Icon }) => (
+            <Link
+              key={href}
+              href={href}
+              className="group h-full flex items-center gap-4 rounded-xl bg-[#252525] border border-charcoal-dark px-4 py-5 hover:bg-[#2c2c2c] hover:border-gray-600 transition-colors"
+            >
+              <span className="shrink-0 w-10 h-10 rounded-lg bg-[#50C878]/10 flex items-center justify-center">
+                <Icon className="w-5 h-5 text-[#50C878]" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-white font-medium">{title}</span>
+                <span className="block text-xs text-gray-400 mt-0.5">{blurb}</span>
+              </span>
+              <ChevronRight className="w-4 h-4 shrink-0 text-gray-500 group-hover:text-gray-300" aria-hidden />
+            </Link>
+          ))}
+        </div>
       </div>
     </DashboardLayout>
   );

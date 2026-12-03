@@ -58,7 +58,7 @@ export default function PlaidOAuthPage() {
           const data = await res.json().catch(() => ({}));
           throw new Error(data.error || "Couldn't finish connecting the bank");
         }
-        router.replace("/settings#bank-connections");
+        router.replace("/settings/bank-connections");
       } catch (err) {
         setFailed(true);
         setMessage(err instanceof Error ? err.message : "Couldn't finish connecting the bank");
@@ -75,7 +75,7 @@ export default function PlaidOAuthPage() {
           {message}
         </p>
         {failed && (
-          <Link href="/settings#bank-connections" className="text-sm text-[#50C878] hover:brightness-110">
+          <Link href="/settings/bank-connections" className="text-sm text-[#50C878] hover:brightness-110">
             Back to Settings →
           </Link>
         )}

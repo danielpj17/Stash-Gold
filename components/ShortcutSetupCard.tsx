@@ -76,8 +76,9 @@ function CopyLink({ text }: { text: string }) {
  * fetched on first expand rather than on mount, so opening Settings doesn't
  * pay for a panel nobody opened.
  */
-export default function ShortcutSetupCard() {
-  const [open, setOpen] = useState(false);
+export default function ShortcutSetupCard({ alwaysOpen = false }: { alwaysOpen?: boolean } = {}) {
+  // On /settings/shortcut the page is the card, so it starts (and stays) open.
+  const [open, setOpen] = useState(alwaysOpen);
   /** Null until the panel is first opened — see the lazy-load note above. */
   const [tokens, setTokens] = useState<TokenSummary[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -212,6 +213,7 @@ export default function ShortcutSetupCard() {
 
   return (
     <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
+      {!alwaysOpen && (
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -230,9 +232,10 @@ export default function ShortcutSetupCard() {
           className={`w-4 h-4 shrink-0 text-gray-400 transition-transform ${open ? "rotate-180" : ""}`}
         />
       </button>
+      )}
 
       {open && (
-        <div id="shortcut-setup-panel" className="border-t border-charcoal-dark p-4 space-y-4">
+        <div id="shortcut-setup-panel" className={`${alwaysOpen ? "" : "border-t border-charcoal-dark "}p-4 space-y-4`}>
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <p className="text-xs text-gray-400">
               One token per phone. Create it here, paste it into the Shortcut once.

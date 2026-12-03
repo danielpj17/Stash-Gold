@@ -78,7 +78,7 @@ export default function EmailSyncGuidePage() {
           <p>
             In the Stash account, create an Apps Script project from <code>apps-script/poller.gs</code> and{" "}
             <code>appsscript.json</code>, set <code>STASH_URL</code> and <code>STASH_TOKEN</code> (create the key in{" "}
-            <A href="/settings#email-sync">Settings → Email sync</A>), and run <code>setup</code>. The full steps
+            <A href="/settings/email">Settings → Email sync</A>), and run <code>setup</code>. The full steps
             are in <code>apps-script/README.md</code>. Settings shows <B>Last check-in</B> within a minute.
           </p>
         </Section>
@@ -132,7 +132,7 @@ export default function EmailSyncGuidePage() {
 
         <Section id="notifications" title="6. Notifications (optional, per person)">
           <p>
-            <A href="/settings#notifications">Settings → Notifications</A> → Enable, then tick the accounts you
+            <A href="/settings/notifications">Settings → Notifications</A> → Enable, then tick the accounts you
             want to be asked about. On iPhone this works only from the Home Screen app (iOS 16.4+).
           </p>
           <Note>

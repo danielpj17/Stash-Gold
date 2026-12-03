@@ -213,7 +213,7 @@ export default function SyncStatusPage() {
                 {status.plaid.connections.length === 0 ? (
                   <p className="text-sm text-gray-400">
                     No banks connected.{" "}
-                    <Link href="/settings#bank-connections" className="text-[#50C878] hover:brightness-110">
+                    <Link href="/settings/bank-connections" className="text-[#50C878] hover:brightness-110">
                       Connect one
                     </Link>
                   </p>

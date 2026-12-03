@@ -257,13 +257,19 @@ date. The server suppresses `enteredByName` unless the scope is actually shared
 *and* that person set a name, so a solo Stash is byte-identical to before and
 there is no fallback to a guessed name.
 
-UI lives in `HouseholdPanel` (chrome-free body), rendered in the **Sharing**
-section of `/settings`. See "Settings" below for how that page is reached.
+UI lives in `HouseholdPanel` (chrome-free body), rendered on **Settings →
+Account** (`/settings/account`). See "Settings" below for how it is reached.
 
 ### Settings
 
-`/settings` holds **sharing**, **email sync**, **bank connections**,
-**notifications**, the **iOS Shortcut** and **sign-out**, and nothing else.
+`/settings` is six equal cards (two columns on the web, one on a phone), each
+opening its own page: **Account** (`/settings/account`: name, sharing,
+sign-out), **Categorize** (`/categorize`), **Notifications**
+(`/settings/notifications`), **Bank connections**
+(`/settings/bank-connections`, where Plaid's OAuth return lands), **Email
+sync** (`/settings/email` — `/settings/email-sync` is the older Email
+activity page) and the **iOS Shortcut** (`/settings/shortcut`). Each page
+is `SettingsSubpage` around the existing panel, and nothing else lives here.
 Email sync and Notifications were added deliberately with email transaction
 sync (`docs/email-sync-plan.md` C22), Bank connections with the Plaid feed;
 the iOS Shortcut card moved here from New Expense, where its spot now holds a
@@ -282,7 +288,7 @@ How it is reached is load-bearing, not cosmetic:
 - **On the web, a Settings item in the sidebar's account block**, beside
   Sign out (and the email line links here too) — not in the nav list.
 
-Sign-out appears both here and in the sidebar deliberately: the sidebar is the
+Sign-out appears both on Settings → Account and in the sidebar deliberately: the sidebar is the
 desktop habit and doesn't exist in the PWA. Both render `SignOutButton`, so the
 client-cache purge — and unsubscribing this device's push subscription — can't
 be implemented in one and forgotten in the other.
@@ -806,7 +812,7 @@ statement row moves a balance (see "Balances").
 | `app/page.tsx` | Main dashboard: charts, budget bars, account balances |
 | `app/reconcile/page.tsx` | Bank CSV upload and matching UI (~6600 lines) — see its own CLAUDE.md |
 | `app/new-expense/page.tsx` | Expense form + Transfer and Categorize rows + the gear into `/settings` |
-| `app/settings/page.tsx` | Sharing, email sync, bank connections, notifications, the collapsed `ShortcutSetupCard` (token issue/revoke), sign-out. The PWA's only route here is that gear |
+| `app/settings/page.tsx`, `app/settings/*/page.tsx` | The six Settings cards and their pages (`components/SettingsSubpage.tsx`); `ShortcutSetupCard alwaysOpen` on `/settings/shortcut`. The PWA's only route here is that gear |
 | `app/guide/reconcile/page.tsx` | In-app user guide |
 | `app/guide/bank-feed/page.tsx` | New-user guide: a free Plaid Trial of their own → connected, named accounts. Shareable link |
 | `services/transactionsApi.ts` | Client transaction fetch/submit + type normalization |

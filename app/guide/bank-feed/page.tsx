@@ -75,7 +75,7 @@ export default function BankFeedGuidePage() {
         </header>
 
         <Note>
-          Open <A href="/settings#bank-connections">Settings → Bank connections</A> first. If you see a{" "}
+          Open <A href="/settings/bank-connections">Settings → Bank connections</A> first. If you see a{" "}
           <B>Connect a bank</B> button, Plaid is already set up for your Stash: skip to part 2.
         </Note>
 
@@ -144,7 +144,7 @@ export default function BankFeedGuidePage() {
               your <B>client ID</B>, and the <B>Production</B> secret (not the Sandbox one).
             </li>
             <li>
-              <B>Paste them into Stash.</B> In <A href="/settings#bank-connections">Settings → Bank connections</A>,
+              <B>Paste them into Stash.</B> In <A href="/settings/bank-connections">Settings → Bank connections</A>,
               paste both, leave <B>Production (real banks)</B> selected, and press <B>Check and save</B>. Stash
               checks them with Plaid before saving. A <B>Connect a bank</B> button appears when they work.
             </li>
@@ -162,7 +162,7 @@ export default function BankFeedGuidePage() {
           </p>
           <Steps>
             <li>
-              In <A href="/settings#bank-connections">Settings → Bank connections</A>, press <B>Connect a bank</B>.
+              In <A href="/settings/bank-connections">Settings → Bank connections</A>, press <B>Connect a bank</B>.
             </li>
             <li>
               In Plaid&apos;s window, find your bank and sign in. Your bank password goes to Plaid and your bank,
