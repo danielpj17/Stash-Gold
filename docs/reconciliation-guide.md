@@ -112,7 +112,7 @@ Save, and the upload continues. You won't be asked again for that account.
 
 After an upload, bank rows land in one of three places.
 
-**Matched to sheet** — Stash is confident this bank row is the expense you
+**Matched** — Stash is confident this bank row is the expense you
 logged. Nothing to do.
 
 **Unmatched / Suggested** — needs your eyes. Within it:
@@ -124,7 +124,7 @@ logged. Nothing to do.
   Usually nothing to do; these are separated out so they don't clutter the
   "needs an expense" queue.
 
-**Closed on statement** — handled in a previous session, with no logged entry
+**Closed without a match** — handled in a previous session, with no logged entry
 attached (usually because you dismissed it).
 
 ---

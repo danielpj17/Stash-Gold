@@ -830,18 +830,36 @@ The **Files** panel (top of account detail) lists uploaded files (✕ to clear e
 
 Account detail sections (rendered in the ternary else branch):
 1. **Unmatched / Suggested** — rows needing manual review; includes filter chips + bulk approve UI
-2. **Matched to sheet** — `exact_match` rows with linked sheet entries; disconnect button per row
-3. **Closed on statement (no sheet link)** — `processed` rows with no active claim; unmark button per row
+2. **Matched** — `exact_match` rows with linked recorded entries; disconnect button per row
+3. **Closed without a match** — `processed` rows with no active claim; unmark button per row
 
 After a CSV upload, `matchedSectionRef` is scrolled into view automatically so matched rows are immediately visible even when the review section is empty.
 
 ### Paged history lists
 
-Sections 2 and 3, and their home-view counterparts (`User-inputted: Matched`,
-`Statement: closed without sheet row`), render only the newest
+Sections 2 and 3, and their home-view counterparts (`Recorded: Matched`,
+`Statement: Closed without a match`), render only the newest
 `MATCHED_PAGE_SIZE` (15) rows, with a `SeeMoreButton` footer adding 15 more per
 press. All four lists were already newest-first via `sortByNewestDate` on
 `bankTransaction.date`, so this is a render cap only — no sorting changed.
+
+**`Recorded: Matched` is grouped, the others are not.** `homeMatchedGroups`
+puts every bank line claimed for one transfer (keyed on
+`matchedSheetTransfer.transferRowId`) in one tile, so a two-legged transfer
+isn't listed twice. A tile with several lines shows an "N bank lines" chip
+with each line's account and amount; expanding it lists the lines, each with
+its own Disconnect (a leg's claim is its own). A two-leg transfer with one
+side linked shows "Other side not matched yet" (from
+`transferClaimStatusByRowId`, so a complete one whose other leg is outside the
+loaded window doesn't). Paging and the count badge count tiles; search and
+the account filter keep a tile if any of its lines passes. Display only —
+no claim, hash or match changes. An account's own Matched list shows one
+account's lines, so it never doubles and isn't grouped.
+
+"Recorded" is the page's name for a logged entry, whatever made it (a person,
+an alert email or the bank feed); it replaced "User-inputted". Column labels
+sit once above each two-column list (`ColumnLabels`), with per-tile labels
+only below `md`, where tiles stack.
 
 - Four independent counters: `homeMatchedVisible`, `homeClosedVisible`,
   `accountMatchedVisible`, `accountClosedVisible`. They reset to 15 when the set
@@ -899,16 +917,16 @@ bulkError: string
 
 **Scroll / UX**
 ```typescript
-matchedSectionRef: RefObject<HTMLElement>   // ref to "Matched to sheet" section
+matchedSectionRef: RefObject<HTMLElement>   // ref to "Matched" section
 shouldScrollToMatched: boolean              // triggers scroll after upload
 ```
 
 **History paging** (see "Paged history lists")
 ```typescript
-homeMatchedVisible: number        // "User-inputted: Matched"
-homeClosedVisible: number         // "Statement: closed without sheet row"
-accountMatchedVisible: number     // "{Account}: Matched to sheet"
-accountClosedVisible: number      // "{Account}: Closed on statement"
+homeMatchedVisible: number        // "Recorded: Matched" (counts tiles)
+homeClosedVisible: number         // "Statement: Closed without a match"
+accountMatchedVisible: number     // "{Account}: Matched"
+accountClosedVisible: number      // "{Account}: Closed without a match"
 ```
 
 **Maintenance buttons**
@@ -945,7 +963,7 @@ Used by `rematchAllStoredAccounts()` — survives re-renders without triggering 
 
 **`homeFilteredIncompleteRows`** — user entries without a matched bank transaction (left column of home view).
 
-**`homeFilteredMatchedRows`** — user entries with a linked bank transaction (middle column of home view).
+**`homeFilteredMatchedGroups`** — linked bank lines as tiles, a transfer's legs sharing one (`homeMatchedGroups`), after search/account filter.
 
 ---
 
@@ -1051,7 +1069,7 @@ user-inputted review row.
 
 ### Row actions (⋯ menu)
 
-Both review lists — home "User-inputted: Needs review" and the account-detail
+Both review lists — home "Recorded: Unmatched / Questionable" and the account-detail
 "Unmatched / Suggested" — expose **Claim** as a visible button and fold the rest
 (approve, quick add, edit, dismiss, delete) into `RowActionMenu`. The menu's
 `busy` prop drives the row spinner that used to live on the check button.
@@ -1096,11 +1114,11 @@ by definition the account the money moved in.
 
 1. Select account from dropdown (switches to account detail view)
 2. Upload bank CSV (drag-and-drop)
-3. High-confidence transactions auto-match (`exact_match`); page auto-scrolls to "Matched to sheet"
+3. High-confidence transactions auto-match (`exact_match`); page auto-scrolls to "Matched"
 4. Review remaining rows in "Unmatched / Suggested" section
 5. Approve suggested matches individually or use Bulk Approve
 6. Dismiss bank transactions that need no sheet entry (fees, refunds)
-7. All rows become processed and appear in "Matched to sheet" or "Closed on statement"
+7. All rows become processed and appear in "Matched" or "Closed without a match"
 
 ### Bulk Approve
 
@@ -1134,7 +1152,7 @@ From the **bank side** (account detail), one leg at a time:
 
 From the **all page** (entry side), both legs in one pass:
 
-1. Click the transfer in "User-inputted: Needs review"
+1. Click the transfer in "Recorded: Unmatched / Questionable"
 2. Pick the outgoing bank line → **Link statement** → choose **2 legs**
 3. Leg 1 saves and the modal stays open at `legStage: 2`, headed "Leg 1 linked —
    now pick the other side". The candidate list drops leg 1 (now processed and
@@ -1274,6 +1292,6 @@ This was used to recover WF Checking (92 claims + 101 processed, 0 ambiguous map
 
 - **Auto-match must create a claim link, not just a processed hash.** `findMatches` short-circuits any hash already in `processed_transactions` to `matchType: "processed"` *before* the amount-scoring step (to prevent rematch loops). So a transaction that is processed-but-unclaimed (orphaned) never gets a suggested/auto match again — it shows in review as "No candidate match", and its sheet expense stays unclaimed. Auto-approval therefore goes through `persistAutoClaim` (POST `/claims` + processed), not bare `persistProcessedHash`. Symptom of the old bug: auto-matched rows looked matched in the upload session (in-memory `exact_match`) but degraded to orphaned "processed / No candidate match" after a reload or re-match because no claim link was ever persisted. Manually-approved rows were unaffected (they always created claims). Repair for legacy orphans: back-fill claim links for the amount-matched row, or clear the stale `processed_transactions` markers so the matcher re-suggests them.
 
-- **Auto-scroll after upload.** `setShouldScrollToMatched(true)` is set in `onDrop` after `setMatchesByAccount`. A `useEffect` watching `shouldScrollToMatched` fires `matchedSectionRef.current?.scrollIntoView()`. This ensures the "Matched to sheet" section is visible even when the review section is empty (all transactions already reconciled).
+- **Auto-scroll after upload.** `setShouldScrollToMatched(true)` is set in `onDrop` after `setMatchesByAccount`. A `useEffect` watching `shouldScrollToMatched` fires `matchedSectionRef.current?.scrollIntoView()`. This ensures the "Matched" section is visible even when the review section is empty (all transactions already reconciled).
 
 - **WF legacy bucket.** The `LEGACY_WF_PROFILE_BUCKET` key ("Wells Fargo") may appear in `matchesByAccount` from old cached data. `mergeWellsFargoBucketIntoChecking()` merges these rows into "WF Checking" on load and on state changes.

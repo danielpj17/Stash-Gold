@@ -113,7 +113,7 @@ export default function ReconcileGuidePage() {
         <Section id="results" title="Where bank rows land">
           <ul className="list-disc pl-5 space-y-1.5">
             <li>
-              <B>Matched to sheet</B> — confidently linked to an expense you logged. Nothing to do.
+              <B>Matched</B> — confidently linked to an expense you logged. Nothing to do.
             </li>
             <li>
               <B>Suggested</B> — amount matches, but the date or description isn&apos;t close enough
@@ -127,7 +127,7 @@ export default function ReconcileGuidePage() {
               separate so it doesn&apos;t clutter the queue.
             </li>
             <li>
-              <B>Closed on statement</B> — handled previously with no logged entry attached, usually
+              <B>Closed without a match</B> — handled previously with no logged entry attached, usually
               dismissed.
             </li>
           </ul>
