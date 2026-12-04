@@ -657,6 +657,9 @@ CREATE TABLE merchants (
   category         TEXT,
   shortlist        TEXT[] NOT NULL DEFAULT '{}',
   default_category TEXT,
+  -- (018) A Venmo payer whose payments to you are Income (a wage), not a
+  -- transfer from "Other" (a payback). Set by hand under Rules → Money in.
+  money_in_as_income BOOLEAN NOT NULL DEFAULT false,
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_seen_at     TIMESTAMPTZ,
   PRIMARY KEY (user_id, id),

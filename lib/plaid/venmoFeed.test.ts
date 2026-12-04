@@ -223,6 +223,33 @@ describe("money a person sends you, from the bank feed", () => {
     expect(plan.notify).toBe(false);
   });
 
+  it("is Income when that person is switched to Income (Rules → Money in)", () => {
+    const plan = decide(
+      ctxFor(venmoAlert(tx({ amount: -20, name: "Payment from Jane Doe" })), VENMO_B, [], {
+        merchant: rule({ displayName: "Paycheck", moneyInAsIncome: true }),
+      }),
+    );
+    expect(plan).toMatchObject({ action: "create", reason: "money_in_as_income", notify: false });
+    if (plan.action !== "create") return;
+    expect(plan.transactions[0]).toMatchObject({
+      kind: "income",
+      category: "Income",
+      account: VENMO_B.id,
+      reviewStatus: "confirmed",
+      description: "Paycheck",
+    });
+  });
+
+  it("an Income payment the email already recorded isn't doubled by the feed line", () => {
+    const emailed = row({ kind: "income", account: VENMO_A.id, category: "Income", eventKind: "payment_received", reviewStatus: "confirmed" });
+    const plan = decide(
+      ctxFor(venmoAlert(tx({ amount: -20, name: "Payment from Jane Doe" })), VENMO_A, [emailed], {
+        merchant: rule({ moneyInAsIncome: true }),
+      }),
+    );
+    expect(plan).toMatchObject({ action: "duplicate", transactionId: "row-1" });
+  });
+
   it("is the payback Venmo's email already recorded", () => {
     const emailed = row({ kind: "transfer", account: null, transferFrom: "Other", transferTo: VENMO_A.id, eventKind: "payment_received", reviewStatus: "confirmed" });
     const plan = decide(ctxFor(venmoAlert(tx({ amount: -20, name: "Payment from Jane Doe" })), VENMO_A, [emailed]));

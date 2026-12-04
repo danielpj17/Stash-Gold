@@ -187,6 +187,7 @@ const EXPECTED_COLUMNS = [
   ["plaid_items", "investments_requested_at", "014-plaid-investments.sql"],
   ["plaid_items", "investments_synced_at", "014-plaid-investments.sql"],
   ["plaid_items", "products", "017-plaid-item-products.sql"],
+  ["merchants", "money_in_as_income", "018-email-sync-venmo-income.sql"],
 ];
 
 async function main() {

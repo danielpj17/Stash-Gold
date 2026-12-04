@@ -33,6 +33,12 @@ export type MerchantRule = {
   category: string | null;
   shortlist: string[];
   defaultCategory: string | null;
+  /**
+   * Money this person sends you on Venmo is Income, not a transfer from
+   * "Other" (migration 018) — e.g. a paycheck paid through Venmo. Set by hand
+   * under Rules → Money in, never inferred. Absent = false.
+   */
+  moneyInAsIncome?: boolean;
 };
 
 export type CategoryDecision = {

@@ -23,10 +23,20 @@ export async function GET() {
                m.created_at, m.last_seen_at,
                (SELECT count(*)::int FROM transactions t
                  WHERE t.user_id = m.user_id AND t.merchant_id = m.id) AS tx_count,
-               -- A deposit source (a paycheck's payer): every row it names is
-               -- income. Shown under "Money in", where only its name matters.
-               (SELECT bool_and(t.kind = 'income') FROM transactions t
-                 WHERE t.user_id = m.user_id AND t.merchant_id = m.id) AS income_only
+               -- A source of money in: every row it names is income (a
+               -- paycheck's payer) or money from "Other" (a Venmo payer —
+               -- the only transfers that carry a merchant, besides Don't
+               -- categorize's, which go TO "Other"). Shown under "Money in".
+               (SELECT bool_and(t.kind = 'income' OR (t.kind = 'transfer' AND t.transfer_from = 'Other'))
+                  FROM transactions t
+                 WHERE t.user_id = m.user_id AND t.merchant_id = m.id) AS income_only,
+               -- Has sent you money at all (someone you both pay and are paid
+               -- by): the Income switch shows on their merchant rule too.
+               (SELECT bool_or(t.kind = 'transfer' AND t.transfer_from = 'Other')
+                  FROM transactions t
+                 WHERE t.user_id = m.user_id AND t.merchant_id = m.id) AS venmo_payer,
+               -- Migration 018, read so it works before 018 is applied.
+               COALESCE((to_jsonb(m) ->> 'money_in_as_income')::boolean, false) AS money_in_as_income
           FROM merchants m
          WHERE m.user_id = ${userId}
          ORDER BY m.last_seen_at DESC NULLS LAST, m.display_name ASC
@@ -62,6 +72,8 @@ export async function GET() {
         lastSeenAt: m.last_seen_at,
         transactionCount: Number(m.tx_count ?? 0),
         moneyIn: m.income_only === true,
+        paysYou: m.venmo_payer === true || m.money_in_as_income === true,
+        moneyInAsIncome: m.money_in_as_income === true,
         aliases: byMerchant.get(String(m.id)) ?? [],
       })),
     });

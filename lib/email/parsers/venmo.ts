@@ -19,7 +19,9 @@ import { cleanName, findDate, findLast4, moneyToCents, valueAfterLabel } from "@
  *
  * Classification (plan §5.3, §5.12):
  *   "You paid X $20"            payment_sent      → expense on Venmo
- *   "X paid you $20"            payment_received  → Income (D1)
+ *   "X paid you $20"            payment_received  → Other → Venmo transfer
+ *                                                   (Income if X is switched
+ *                                                   to Income under Rules)
  *   "X completed your request"  payment_received
  *   "X requested $20"           ignored           (a request is not money)
  *   bank transfer / cash out    transfer (out)    → Venmo → bank (D4)

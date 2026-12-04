@@ -6,7 +6,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Edit one merchant's rule: { displayName?, mode?, category?, shortlist?, defaultCategory? }.
+ * Edit one merchant's rule: { displayName?, mode?, category?, shortlist?, defaultCategory?,
+ * moneyInAsIncome? }.
  *
  * Rule changes NEVER touch past rows. Re-filing history is a separate,
  * explicit step (POST, below) that shows a count first.
@@ -56,12 +57,36 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       return NextResponse.json({ error: "A shortlist needs at least one category" }, { status: 400 });
     }
 
+    if (body.moneyInAsIncome !== undefined && typeof body.moneyInAsIncome !== "boolean") {
+      return NextResponse.json({ error: "moneyInAsIncome must be true or false" }, { status: 400 });
+    }
+
     await sql`
       UPDATE merchants
          SET display_name = ${displayName}, mode = ${mode}, category = ${category},
              shortlist = ${shortlist}::text[], default_category = ${defaultCategory}
        WHERE user_id = ${userId} AND id = ${id}::uuid
     `;
+
+    // "Record as Income" (Rules → Money in). Its own statement, written only
+    // when sent, so every other edit keeps working before migration 018 runs.
+    // Future payments only: no past row changes.
+    if (typeof body.moneyInAsIncome === "boolean") {
+      try {
+        await sql`
+          UPDATE merchants SET money_in_as_income = ${body.moneyInAsIncome}
+           WHERE user_id = ${userId} AND id = ${id}::uuid
+        `;
+      } catch (err) {
+        if (/money_in_as_income/.test(err instanceof Error ? err.message : "")) {
+          return NextResponse.json(
+            { error: "The database needs docs/migrations/018-email-sync-venmo-income.sql first." },
+            { status: 409 },
+          );
+        }
+        throw err;
+      }
+    }
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json(

@@ -520,6 +520,9 @@ function merchantName(ctx: DecideContext): string {
 export function describe(ctx: DecideContext, kind: "expense" | "income"): string {
   const a = ctx.alert;
   if (fromVenmo(ctx) && a.counterparty) {
+    // A person whose Venmo payments are Income (Rules → Money in) is a source,
+    // like a paycheck's payer: called by the name set there, e.g. "Paycheck".
+    if (kind === "income" && ctx.merchant?.moneyInAsIncome) return merchantName(ctx);
     // The note typed in Venmo IS the description — it's what you'd have logged
     // by hand. Who it was to/from is already the merchant. No note: say who.
     if (a.memo) return a.memo;
@@ -974,6 +977,11 @@ export const VENMO_RECEIVED_FROM = "Other";
  *
  * Paired only with the same receipt again or a hand-logged transfer into this
  * Venmo — never with another person's payment of the same amount.
+ *
+ * The sender becomes a merchant row (attachMerchant), so they appear under
+ * Rules → Money in, where "Record as Income" (`moneyInAsIncome`, migration
+ * 018) sends their payments through decideIncome instead — someone who pays
+ * you a wage through Venmo. That is a person's explicit choice, never inferred.
  */
 function decideVenmoReceived(ctx: DecideContext): Plan {
   const cfg = cfgOf(ctx);
@@ -1016,7 +1024,7 @@ function decideVenmoReceived(ctx: DecideContext): Plan {
       status: "linked",
       reason: "matched_manual_transfer",
       transactionId: manual[0].id,
-      update: { id: manual[0].id, attachEvent: true },
+      update: { id: manual[0].id, attachEvent: true, attachMerchant: true },
     };
   }
 
@@ -1037,7 +1045,8 @@ function decideVenmoReceived(ctx: DecideContext): Plan {
         reviewStatus: "confirmed",
         categorizedBy: null,
         isPending: false,
-        attachMerchant: false,
+        // The sender, so they can be switched to Income under Rules → Money in.
+        attachMerchant: true,
         attachEvent: true,
       },
     ],
@@ -1362,7 +1371,10 @@ export function decide(ctx: DecideContext): Plan {
     return decideTransfer(ctx, move, "account");
   }
 
-  if (fromVenmo(ctx) && a.kind === "payment_received") return decideVenmoReceived(ctx);
+  if (fromVenmo(ctx) && a.kind === "payment_received") {
+    // "Record as Income" on this person (Rules → Money in): a wage, not a payback.
+    return ctx.merchant?.moneyInAsIncome ? decideIncome(ctx) : decideVenmoReceived(ctx);
+  }
   if (a.kind === "refund" || a.kind === "payment_received") return decideIncome(ctx);
 
   return decideExpense(ctx);

@@ -17,6 +17,7 @@ npm test                         # Vitest: pure email-sync modules (parsers, mer
 npm run email:post -- <fixture>  # POST a fixture email to /api/ingest/email (needs STASH_TOKEN)
 npm run email:export -- <gmail_message_id>   # scrub a real alert into a parser fixture
 npm run email:reparse -- --parser <id> [--apply]  # dry-run current parsers over stored events
+npm run email:link-venmo-payers [-- --apply]  # link past received Venmo payments to their sender (Rules → Money in)
 ```
 
 `npm test` covers only the pure email-sync modules (`lib/email/**/*.test.ts`),
@@ -424,12 +425,19 @@ and rationale: `docs/email-sync-plan.md`. Setup: `docs/email-sync-setup.md`.
   — it's a transfer card → Venmo — while the Venmo receipt is the expense.
   Money a person **sends you** on Venmo is a transfer from `"Other"` (an
   `EXTERNAL_TRANSFER_SOURCES` label) into that Venmo account, not Income —
-  Daniel's convention for paybacks, replacing D1 for Venmo. Bank refunds and
+  Daniel's convention for paybacks, replacing D1 for Venmo. The sender is
+  kept as a merchant row, and **Record their Venmo payments as Income**
+  (`merchants.money_in_as_income`, migration 018) turns one person's
+  payments into Income on that Venmo account (`decideIncome`, named by the
+  merchant) — a wage paid through Venmo. Set by hand, never inferred; new
+  payments only. Read through `to_jsonb` so ingest works before 018 runs.
+  Bank refunds and
   deposits still become Income. A deposit is described by its **source**
   (a merchant row, renamed under Rules → **Money in**, e.g. a paycheck as
   "Acme"), never "Deposit · …"; a refund keeps "Refund · <store>".
   `/api/merchants` flags a source as `moneyIn` when every row it names is
-  income.
+  income or a transfer from `"Other"` (a Venmo payer), and `paysYou` when it
+  has sent money on Venmo (where the Income switch shows).
 - **Push** (`lib/push.ts`, `worker/index.ts`): next-pwa compiles
   `worker/index.ts` to `public/worker-<hash>.js`; never hand-edit
   `public/sw.js`. There is no service worker in `next dev`, so push is tested

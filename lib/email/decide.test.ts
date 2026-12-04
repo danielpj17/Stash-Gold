@@ -511,6 +511,69 @@ describe("decide: money in (D1, §5.12)", () => {
       if (plan.action !== "create") throw new Error(plan.action);
       expect(plan.transactions[0].description).toBe("Venmo from Alex Smith");
     });
+
+    it("keeps the sender as a merchant, so they can be switched to Income", () => {
+      const plan = decide(venmoCtx());
+      if (plan.action !== "create") throw new Error(plan.action);
+      expect(plan.transactions[0].attachMerchant).toBe(true);
+    });
+
+    describe("a person whose Venmo payments are Income (Rules → Money in)", () => {
+      const payer: MerchantRule = {
+        id: "m-alex",
+        displayName: "Paycheck",
+        mode: "ask_all",
+        category: null,
+        shortlist: [],
+        defaultCategory: null,
+        moneyInAsIncome: true,
+      };
+
+      it("is Income on that Venmo account, named as set, no question", () => {
+        const plan = decide(venmoCtx({ merchant: payer }));
+        expect(plan).toMatchObject({ action: "create", reason: "money_in_as_income", notify: false });
+        if (plan.action !== "create") return;
+        expect(plan.transactions).toEqual([
+          expect.objectContaining({
+            kind: "income",
+            category: "Income",
+            account: VENMO_D.id,
+            transferFrom: null,
+            transferTo: null,
+            reviewStatus: "confirmed",
+            description: "Paycheck",
+            attachMerchant: true,
+          }),
+        ]);
+      });
+
+      it("the switch off is the usual transfer from Other", () => {
+        const plan = decide(venmoCtx({ merchant: { ...payer, moneyInAsIncome: false } }));
+        expect(plan).toMatchObject({ action: "create", reason: "venmo_received" });
+      });
+
+      it("the same receipt from the other inbox is still a duplicate", () => {
+        const first = row({
+          kind: "income",
+          account: VENMO_D.id,
+          amountCents: 1500,
+          category: "Income",
+          reviewStatus: "confirmed",
+          eventKind: "payment_received",
+          eventMerchantKey: merchantKey("Alex Smith"),
+          eventForwardedFor: "katie@example.com",
+        });
+        expect(decide(venmoCtx({ merchant: payer, candidates: [first] }))).toMatchObject({
+          action: "duplicate",
+          reason: "same_alert",
+        });
+      });
+
+      it("one of your own names (D6) is still ignored first", () => {
+        const plan = decide(venmoCtx({ merchant: payer, internalCounterparties: ["Alex Smith"] }));
+        expect(plan).toMatchObject({ action: "ignore", reason: "internal_counterparty" });
+      });
+    });
   });
 
   it("a hand-logged paycheck isn't doubled by its deposit alert", () => {

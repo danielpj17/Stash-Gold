@@ -18,10 +18,41 @@ type Merchant = {
   defaultCategory: string | null;
   lastSeenAt: string | null;
   transactionCount: number;
-  /** A deposit source (e.g. a paycheck's payer): only its name is a rule. */
+  /** A deposit source (e.g. a paycheck's payer) or a Venmo payer: listed under Money in. */
   moneyIn: boolean;
+  /** Has sent you money on Venmo: the Income switch applies. */
+  paysYou: boolean;
+  /** Their Venmo payments are Income rather than a transfer from "Other" (migration 018). */
+  moneyInAsIncome: boolean;
   aliases: Alias[];
 };
+
+/**
+ * "Record as Income" for a person who pays you on Venmo — a wage, not a
+ * payback. Future payments only; nothing past changes.
+ */
+function IncomeSwitch({ m, busy, onChange }: { m: Merchant; busy: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="flex items-start gap-2 text-xs cursor-pointer">
+      <input
+        type="checkbox"
+        checked={m.moneyInAsIncome}
+        disabled={busy}
+        onChange={(e) => onChange(e.target.checked)}
+        className="mt-0.5 accent-[#50C878]"
+      />
+      <span>
+        <span className="block text-gray-200">Record their Venmo payments as Income</span>
+        <span className="block text-gray-500">
+          {m.moneyInAsIncome
+            ? "Each new payment is Income on your Venmo account, named as above."
+            : "Off: each payment is a transfer from Other (a payback), so the balance moves but the budget doesn't."}{" "}
+          New payments only.
+        </span>
+      </span>
+    </label>
+  );
+}
 
 const MODE_LABELS: Record<Merchant["mode"], string> = {
   auto: "Always file as…",
@@ -316,6 +347,9 @@ export default function RulesPage() {
                         </label>
                         )}
                       </div>
+                      {m.paysYou && (
+                        <IncomeSwitch m={m} busy={busy} onChange={(on) => void save(m, { moneyInAsIncome: on })} />
+                      )}
                       {m.mode === "skip" && (
                         <p className="text-xs text-gray-400">
                           Card and bank alerts for {m.displayName} are kept but never become a transaction — for
@@ -413,8 +447,10 @@ export default function RulesPage() {
           <section className="space-y-2 pt-2">
             <h2 className="text-sm font-semibold text-white">Money in</h2>
             <p className="text-xs text-gray-400">
-              Paychecks and other deposits from bank alerts. They&apos;re always Income; the name is the description
-              each new deposit gets. Renaming doesn&apos;t change past deposits.
+              Who sends you money. Bank deposits, like a paycheck, are always Income, and the name here is the
+              description each new deposit gets. Money from a person on Venmo is a payback (a transfer from Other,
+              described by their note) unless you switch it to Income, for someone who pays you through Venmo.
+              Changes apply to new money only.
             </p>
             <ul className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden divide-y divide-charcoal-dark">
               {sources.map((m) => (
@@ -432,9 +468,13 @@ export default function RulesPage() {
                     />
                   </label>
                   <span className="block text-xs text-gray-500 break-all">
-                    {m.aliases.map((a) => a.exampleRaw).join(" · ")} · {m.transactionCount} deposit
+                    {m.aliases.map((a) => a.exampleRaw).join(" · ")} · {m.transactionCount}{" "}
+                    {m.paysYou ? "payment" : "deposit"}
                     {m.transactionCount === 1 ? "" : "s"} · seen {fmtWhen(m.lastSeenAt)}
                   </span>
+                  {m.paysYou && (
+                    <IncomeSwitch m={m} busy={busy} onChange={(on) => void save(m, { moneyInAsIncome: on })} />
+                  )}
                 </li>
               ))}
             </ul>

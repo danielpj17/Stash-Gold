@@ -90,6 +90,7 @@ type MerchantRow = {
   category: string | null;
   shortlist: string[] | null;
   default_category: string | null;
+  money_in_as_income?: boolean | null;
 };
 
 export function mapMerchant(row: MerchantRow): MerchantRule {
@@ -102,6 +103,7 @@ export function mapMerchant(row: MerchantRow): MerchantRule {
     category: row.category,
     shortlist: Array.isArray(row.shortlist) ? row.shortlist : [],
     defaultCategory: row.default_category,
+    moneyInAsIncome: row.money_in_as_income === true,
   };
 }
 
@@ -111,8 +113,12 @@ export async function loadMerchantByKey(
   key: string,
 ): Promise<MerchantRule | null> {
   if (!key) return null;
+  // money_in_as_income (migration 018) is read through to_jsonb so this still
+  // works on a database without 018: the key is absent and the switch is off.
+  // Email ingest must never break on a migration not yet run.
   const rows = (await sql`
-    SELECT m.id, m.display_name, m.mode, m.category, m.shortlist, m.default_category
+    SELECT m.id, m.display_name, m.mode, m.category, m.shortlist, m.default_category,
+           COALESCE((to_jsonb(m) ->> 'money_in_as_income')::boolean, false) AS money_in_as_income
       FROM merchant_aliases a
       JOIN merchants m ON m.user_id = a.user_id AND m.id = a.merchant_id
      WHERE a.user_id = ${userId} AND a.normalized_key = ${key}
