@@ -29,8 +29,9 @@ npm run email:link-venmo-payers [-- --apply]  # link past received Venmo payment
 the bank feed's mapping, decisions, balances and investment holdings
 (`lib/plaid/*.test.ts`), live prices (`lib/quotes/*.test.ts`), Sync
 status's tallies (`lib/syncStatus.test.ts`), the dashboard's budget-load
-retry rule (`lib/budgetLoad.test.ts`) and what the demo refuses
-(`lib/demo.test.ts`);
+retry rule (`lib/budgetLoad.test.ts`), what the demo refuses
+(`lib/demo.test.ts`) and Net Worth's buckets, history rebuild and chart
+(`lib/netWorth/*.test.ts`);
 everything else is verified manually in the browser. There is **no ESLint**
 (it was never configured, and was removed with its vulnerable deps — see
 `docs/security.md`); `next build` is the real typecheck gate.
@@ -160,6 +161,9 @@ silent and expensive.
 - `/api/sync-status` — what alert emails and the bank feed each caught, per
   account, for `/sync-status`. Session only, `userId`; event metadata and
   decision summaries only, never a body
+- `/api/net-worth/history` — Net Worth Over Time: one point per day,
+  snapshots where recorded, a rebuild between. Session only, `userId`. See
+  "Net Worth" below
 - `/api/ingest` — iOS Shortcut writes, **bearer token only**, no session
 - `/api/ingest/accounts` — the account list for the Shortcut's picker, so it can
   send a real `financial_accounts.id` instead of baking UUIDs in. Also
@@ -175,7 +179,8 @@ silent and expensive.
   then pulls from Plaid with Stash's own secret, throttled. **`/api/plaid/tick`**
   (the scheduler) is public the same way — it takes nothing from the request
   and every connection is throttled in the database — and bearer-checked
-  once `PLAID_TICK_SECRET` is set. See "Bank feed"
+  once `PLAID_TICK_SECRET` is set. It also takes Net Worth's daily snapshot.
+  See "Bank feed" and "Net Worth"
 - `/api/email-sync/*`, `/api/categorize`, `/api/merchants` — email-sync
   status, the To categorize queue and merchant rules. Session only, `userId`
 - `/api/push/*`, `/api/notifications/prefs` — devices and per-account
@@ -826,6 +831,49 @@ handler. Its inputs each arrive on their own request, so until all of them have
 loaded it shows the balances it last settled on (`CACHE_KEYS.reconcileBalances`,
 user-scoped like every cache) rather than walking through partial figures.
 
+### Net Worth
+
+`/net-worth`: the hero (net worth, YTD and MoM change, four buckets), Net
+Worth Over Time, four tiles (assets, liabilities, investable, the month's
+cash flow), Account Balances by bucket, Monthly Net Change, then the
+Investments table. On a phone the chart comes right after the hero
+(grid placement in `app/net-worth/page.tsx`; DOM order is hero, chart, tiles).
+
+- **One bucketing function** (`lib/netWorth/items.ts`, PURE):
+  `buildNetWorthItems` puts every Stash account (by `kind`, then what its bank
+  says it is: `credit` / `loan` → Liabilities, `investment` or a brokerage
+  feed → Investments), every unlinked brokerage account and every manual
+  asset/liability in one bucket, valued as its contribution to net worth.
+  The page calls it with live prices; the snapshot without. Its total is the
+  old page's exactly (account balances + unlinked investments + manual assets
+  − manual liabilities). A card typed in by hand AND connected counts twice,
+  as before — the user chose that over a hidden rule.
+- **Investable** = Cash & Bank + Investments − credit card balances (Stash
+  card accounts and manual "Credit Card" liabilities; not loans).
+- **Daily snapshots** (`net_worth_snapshots`, migration 019): `/api/plaid/tick`
+  (cron-job.org every 15 minutes; the GitHub workflow is only a backup) runs
+  `snapshotDueScopes` after the Plaid step, and even when Plaid isn't
+  configured or that step failed. Each household's today row is refreshed at
+  most hourly, so a day keeps its last figures. `lib/netWorth/server.ts` runs
+  the page's own math server-side: the `/api/transactions` rows through the
+  exported `normalizeRow` / `normalizeTransferRow`, then
+  `computeAccountBalances`. A load failure skips the scope rather than record
+  a wrong day.
+- **The rebuild** (`lib/netWorth/history.ts`, PURE) fills days with no
+  snapshot by walking back from today: an account by its bank-feed lines
+  (statement rows before the first line), else its statement rows plus
+  pending entries, else its logged entries (`accountDailyDeltas` mirrors
+  `computeAccountBalances`' choice of source); a brokerage-fed account by
+  `plaid_investment_values`; a manual item counts from its acquisition date.
+  Flat before an account's first known movement, at most 3 years back.
+  Rebuilt days are drawn lighter and say "Estimated". A snapshot day shows the
+  snapshot whole; today is always today's (live) figures.
+- Cash flow and savings rate come from `summarizeCashFlow`
+  (`services/netWorthService.ts`) over the month's cached rows. The savings
+  rate counts money moved to investments as not saved — kept as it was.
+- Manual assets and liabilities are added (+) and edited (a row) in their
+  Account Balances cards; the old table is gone.
+
 ### CSV formats
 
 Column mappings live per account in `account_csv_profiles`.
@@ -869,6 +917,9 @@ statement row moves a balance (see "Balances").
 | `app/sync-status/page.tsx`, `lib/syncStatus.ts` | Sync status: email vs bank feed, per account |
 | `lib/plaid/statementLines.ts`, `lib/plaid/statementFeed.ts` | The bank feed as Reconcile's statement: PURE line mapping; the scoped reads |
 | `lib/statementBalances.ts` | Server-side statement summaries for balances; shared duplicate rule with `/dedupe` |
+| `app/net-worth/page.tsx`, `components/netWorth/` | Net Worth: hero, chart, tiles, Account Balances cards |
+| `lib/netWorth/items.ts`, `lib/netWorth/history.ts`, `lib/netWorth/chart.ts` | PURE: buckets and totals; the history rebuild and snapshot merge; ranges and changes |
+| `lib/netWorth/server.ts`, `app/api/net-worth/history/route.ts` | Today's figures server-side, the daily snapshot (from `/api/plaid/tick`), the history |
 | `docs/neon-setup.sql` | The schema. Single source of truth |
 | `docs/migrations/` | Ordered ALTERs for databases created from an older schema |
 | `app/api/reconciliation/rejected-matches/route.ts` | Disconnected pairs — see "Rejected matches" |

@@ -18,7 +18,7 @@ export type AccountAnchor = {
 export const EXTERNAL_TRANSFER_SOURCES = ["Parents", "Cash", "Other"] as const;
 export const EXTERNAL_TRANSFER_DESTINATIONS = ["Cash", "Misc.", "Other"] as const;
 
-function toDateKey(value?: string): string {
+export function toDateKey(value?: string): string {
   if (!value) return "";
   const raw = String(value).trim();
   if (!raw) return "";
@@ -100,7 +100,7 @@ export function statementDirectionLooksReversed(summary: StatementSummary | unde
 }
 
 /** A logged entry's calendar date, preferring the local `date` the API emits. */
-function entryDateKey(row: { date?: string; timestamp?: string }): string {
+export function entryDateKey(row: { date?: string; timestamp?: string }): string {
   return toDateKey(row.date) || toDateKey(row.timestamp);
 }
 

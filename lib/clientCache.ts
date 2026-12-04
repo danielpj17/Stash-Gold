@@ -10,6 +10,8 @@ export const CACHE_KEYS = {
   /** Reconcile's last settled balances, shown while a visit's fresh inputs load. */
   reconcileBalances: "stash_reconcile_balances_v1",
   investmentCalculator: "stash_investment_calculator_v1",
+  /** Net Worth Over Time's last history, drawn while a visit's fresh one loads. */
+  netWorthHistory: "stash_net_worth_history_v1",
 } as const;
 
 /**

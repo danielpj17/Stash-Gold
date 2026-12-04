@@ -1,35 +1,39 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSession } from "next-auth/react";
 import DashboardLayout from "@/components/DashboardLayout";
 import MonthDropdown from "@/components/MonthDropdown";
 import DateField from "@/components/DateField";
-import NumberField from "@/components/NumberField";
 import InvestmentsSection, { type InvestmentsData } from "@/components/InvestmentsSection";
+import NetWorthHero from "@/components/netWorth/NetWorthHero";
+import NetWorthTiles from "@/components/netWorth/NetWorthTiles";
+import NetWorthChart from "@/components/netWorth/NetWorthChart";
+import AccountBalanceCards from "@/components/netWorth/AccountBalanceCards";
 import { backdropDismissProps, handleModalEnterKey, modalDragHandleProps } from "@/lib/modalBehavior";
 import { useMonth } from "@/contexts/MonthContext";
 import { useRefresh } from "@/contexts/RefreshContext";
 import { useExpensesData } from "@/contexts/ExpensesDataContext";
 import { useAccounts } from "@/contexts/AccountsContext";
-import { rowMatchesMonth } from "@/services/transactionsApi";
-import { getNetWorthSummary, type NetWorthSummary } from "@/services/netWorthService";
+import { rowMatchesMonth, transferMatchesMonth } from "@/services/transactionsApi";
+import { summarizeCashFlow } from "@/services/netWorthService";
 import {
-  bankBalanceFor,
   computeAccountBalances,
   getAccountAnchors,
   getStatementBalanceInputs,
   type AccountAnchor,
   type StatementBalanceInputs,
 } from "@/services/accountBalancesService";
+import { buildNetWorthItems, summarizeNetWorth } from "@/lib/netWorth/items";
+import { changeSince, momBaseline, withLiveToday, ytdBaseline } from "@/lib/netWorth/chart";
+import type { NetWorthHistory } from "@/lib/netWorth/history";
+import { CACHE_KEYS, readScopedCache, writeScopedCache } from "@/lib/clientCache";
 import {
   ASSET_CATEGORIES,
   LIABILITY_CATEGORIES,
   PIE_COLORS,
 } from "@/lib/constants";
 import {
-  PieChart,
-  Pie,
-  Cell,
   ResponsiveContainer,
   Tooltip,
   LineChart,
@@ -47,13 +51,6 @@ type ManualItem = {
   acquisition_date?: string | null;
   details?: Record<string, unknown>;
   updated_at?: string;
-};
-
-type EditingState = {
-  id: string;
-  name: string;
-  value: string;
-  category: string;
 };
 
 type ManualFormState = {
@@ -134,28 +131,15 @@ function monthLabel(key: string): string {
   return d.toLocaleDateString("en-US", { month: "short" });
 }
 
-function formatDateLabel(isoDate: string): string {
-  const d = new Date(isoDate);
-  if (Number.isNaN(d.getTime())) return "Unknown";
-  return d.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "2-digit",
-  });
+/** The month dropdown's choice, short: "Dec", or "Full year". */
+function shortMonthLabel(selectedMonth: string): string {
+  const m = Number(selectedMonth);
+  if (!Number.isInteger(m) || m < 1 || m > 12) return "Full year";
+  return new Date(2026, m - 1, 1).toLocaleDateString("en-US", { month: "short" });
 }
 
-function formatAcquiredDate(dateValue?: string | null): string {
-  if (!dateValue) return "—";
-  const parsed = new Date(dateValue);
-  if (Number.isNaN(parsed.getTime())) return dateValue;
-  // A DATE column: a calendar day stored as UTC midnight. Formatting it in the
-  // viewer's zone showed the day before anywhere west of Greenwich.
-  return parsed.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+function localToday(): string {
+  return new Date().toLocaleDateString("en-CA");
 }
 
 async function fetchManualItems(url: string): Promise<ManualItem[]> {
@@ -191,17 +175,14 @@ export default function NetWorthPage() {
   const { triggerRefresh } = useRefresh();
   const { allRows, allTransfers, loading: expensesLoading, error: expensesError } = useExpensesData();
   const { activeAccounts, labelFor } = useAccounts();
-
-  const [summary, setSummary] = useState<NetWorthSummary | null>(null);
-  const [summaryError, setSummaryError] = useState<string | null>(null);
-  const [summaryLoading, setSummaryLoading] = useState(true);
+  const { data: session } = useSession();
+  const userId = session?.user?.id ?? null;
 
   const [assets, setAssets] = useState<ManualItem[]>([]);
   const [liabilities, setLiabilities] = useState<ManualItem[]>([]);
   const [tableError, setTableError] = useState<string | null>(null);
-  const [tableLoading, setTableLoading] = useState(true);
+  const [tableLoaded, setTableLoaded] = useState(false);
 
-  const [activeManualTab, setActiveManualTab] = useState<"assets" | "liabilities">("assets");
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualFormMode, setManualFormMode] = useState<"create" | "edit">("create");
   const [manualFormTab, setManualFormTab] = useState<"assets" | "liabilities">("assets");
@@ -215,36 +196,36 @@ export default function NetWorthPage() {
   const [savingRow, setSavingRow] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const [goalTarget, setGoalTarget] = useState<number>(100000);
   const [accountAnchors, setAccountAnchors] = useState<AccountAnchor[]>([]);
   const [statementInputs, setStatementInputs] = useState<StatementBalanceInputs | null>(null);
+  const [balancesLoaded, setBalancesLoaded] = useState(false);
   // Brokerage accounts a bank connection feeds (/api/investments). Null until
   // loaded, and stays null before migration 014 or on any failure: the
   // section is then simply absent.
   const [investments, setInvestments] = useState<InvestmentsData | null>(null);
+  const [investmentsLoaded, setInvestmentsLoaded] = useState(false);
 
-  const summaryReqRef = useRef(0);
+  // Net Worth Over Time (/api/net-worth/history). The last one is kept per
+  // user and drawn while a fresh one loads — read after mount, since the
+  // server render has no cache and the two must match.
+  const [history, setHistory] = useState<NetWorthHistory | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+
   const tableReqRef = useRef(0);
   const anchorsReqRef = useRef(0);
   const investmentsReqRef = useRef(0);
+  const historyReqRef = useRef(0);
 
   const filteredRows = useMemo(
     () => allRows.filter((row) => rowMatchesMonth(row, selectedMonth)),
     [allRows, selectedMonth]
   );
-
-  const incomeBreakdown = useMemo(() => {
-    const bySource: Record<string, number> = {};
-    filteredRows
-      .filter((row) => row.expenseType.trim().toLowerCase() === "income")
-      .forEach((row) => {
-        const source = row.description.trim() || "Unlabeled Income";
-        bySource[source] = (bySource[source] ?? 0) + Number(row.amount || 0);
-      });
-    return Object.entries(bySource)
-      .map(([source, amount]) => ({ source, amount }))
-      .sort((a, b) => b.amount - a.amount);
-  }, [filteredRows]);
+  const filteredTransfers = useMemo(
+    () => allTransfers.filter((row) => transferMatchesMonth(row, selectedMonth)),
+    [allTransfers, selectedMonth]
+  );
+  const cashFlow = useMemo(() => summarizeCashFlow(filteredRows, filteredTransfers), [filteredRows, filteredTransfers]);
 
   const sheetsHistoryByMonth = useMemo<Record<string, number>>(() => {
     const incomeByMonth: Record<string, number> = {};
@@ -287,78 +268,51 @@ export default function NetWorthPage() {
       computeAccountBalances(allRows, allTransfers, accountAnchors, activeAccounts, statementInputs),
     [allRows, allTransfers, accountAnchors, activeAccounts, statementInputs]
   );
-  // Keyed by account id; resolve to display names for rendering.
-  const visibleAccountBalances = useMemo(
+
+  // Every account, brokerage and manual item in its bucket (lib/netWorth/items.ts),
+  // live prices folded in — the same function the daily snapshot runs, without them.
+  const netWorthItems = useMemo(
     () =>
-      Object.entries(accountBalances)
-        .filter(([, value]) => Math.abs(Number(value)) >= 0.005)
-        .map(([accountId, value]) => [labelFor(accountId), value, accountId] as const),
-    [accountBalances, labelFor]
+      buildNetWorthItems({
+        accounts: activeAccounts,
+        balances: accountBalances,
+        bankBalances: statementInputs?.bankBalances,
+        statements: statementInputs?.statements,
+        investments: investments?.accounts.map((a) => ({
+          accountId: a.accountId,
+          name: a.name,
+          institution: a.institution,
+          value: a.value,
+          baseValue: a.baseValue,
+          valueAsOf: a.valueAsOf,
+          live: a.live,
+          linkedAccountId: a.linkedAccountId,
+        })),
+        manualAssets: assets.map((m) => ({ ...m, updatedAt: m.updated_at ?? null })),
+        manualLiabilities: liabilities.map((m) => ({ ...m, updatedAt: m.updated_at ?? null })),
+      }),
+    [activeAccounts, accountBalances, statementInputs, investments, assets, liabilities]
   );
-  const allAccountBalancesTotal = useMemo(
-    () => Object.values(accountBalances).reduce((sum, value) => sum + Number(value || 0), 0),
-    [accountBalances]
+  const totals = useMemo(() => summarizeNetWorth(netWorthItems), [netWorthItems]);
+  const ready = !expensesLoading && balancesLoaded && tableLoaded && investmentsLoaded;
+
+  // The chart's today is what this page shows (live prices included).
+  const liveHistory = useMemo(
+    () => (history && ready ? withLiveToday(history, netWorthItems, totals) : history),
+    [history, ready, netWorthItems, totals]
   );
-  const averageMonthlyExpenses = useMemo(() => {
-    if (trendData.length === 0) return 0;
-    const keys = new Set(trendData.map((point) => point.month));
-    const expenseByMonth: Record<string, number> = {};
-    allRows.forEach((row) => {
-      if (row.expenseType.trim().toLowerCase() === "income") return;
-      const key = parseMonthFromRow(row);
-      if (!key || !keys.has(key)) return;
-      expenseByMonth[key] = (expenseByMonth[key] ?? 0) + Number(row.amount || 0);
-    });
-    const totals = trendData.map((point) => expenseByMonth[point.month] ?? 0);
-    const sum = totals.reduce((acc, v) => acc + v, 0);
-    return totals.length ? sum / totals.length : 0;
-  }, [allRows, trendData]);
-
-  // How far live prices have moved each investment account off the
-  // brokerage's daily balance. Added on display, so a price tick doesn't
-  // refetch the whole summary: `byLinked` per Stash account (only where that
-  // account's balance is the brokerage's, fresh), `linked` in total — inside
-  // Account Balances, so liquid as well — and `unlinked` for the rest.
-  const liveMoves = useMemo(() => {
-    const byLinked: Record<string, number> = {};
-    let linked = 0;
-    let unlinked = 0;
-    for (const a of investments?.accounts ?? []) {
-      if (!a.live || a.value === null || a.baseValue === null) continue;
-      const move = a.value - a.baseValue;
-      if (!a.linkedAccountId) {
-        unlinked += move;
-        continue;
-      }
-      const bank = bankBalanceFor(statementInputs, a.linkedAccountId);
-      if (!bank) continue;
-      byLinked[a.linkedAccountId] = (byLinked[a.linkedAccountId] ?? 0) + move;
-      linked += move;
-    }
-    return { byLinked, linked, unlinked };
-  }, [investments, statementInputs]);
-
-  // Investment accounts no Stash account counts: added to total net worth
-  // once (a linked one is already inside the account balances). The
-  // brokerage's figure, so it only changes once a day.
-  const unlinkedInvestments = Math.round(((investments?.totals.unlinkedValue ?? 0) - liveMoves.unlinked) * 100) / 100;
-
-  const loadSummary = useCallback(async () => {
-    const reqId = ++summaryReqRef.current;
-    setSummaryLoading(true);
-    setSummaryError(null);
-    try {
-      const data = await getNetWorthSummary(selectedMonth, allAccountBalancesTotal, unlinkedInvestments);
-      if (reqId !== summaryReqRef.current) return;
-      setSummary(data);
-    } catch (err) {
-      if (reqId !== summaryReqRef.current) return;
-      setSummaryError(err instanceof Error ? err.message : "Failed to load net worth summary");
-    } finally {
-      if (reqId !== summaryReqRef.current) return;
-      setSummaryLoading(false);
-    }
-  }, [selectedMonth, allAccountBalancesTotal, unlinkedInvestments]);
+  const today = liveHistory?.today ?? localToday();
+  const changes = useMemo(() => {
+    if (!liveHistory || !ready) return { ytd: null, mom: null, assetsMom: null, liabilitiesMom: null };
+    const { dates, totals: t } = liveHistory;
+    const assetsSeries = dates.map((_, i) => t.cash[i] + t.investments[i] + t.physical[i]);
+    return {
+      ytd: changeSince(dates, t.netWorth, ytdBaseline(today), totals.netWorth),
+      mom: changeSince(dates, t.netWorth, momBaseline(today), totals.netWorth),
+      assetsMom: changeSince(dates, assetsSeries, momBaseline(today), totals.assets),
+      liabilitiesMom: changeSince(dates, t.liabilities, momBaseline(today), totals.liabilities),
+    };
+  }, [liveHistory, ready, today, totals]);
 
   const loadInvestments = useCallback(async () => {
     const reqId = ++investmentsReqRef.current;
@@ -373,6 +327,8 @@ export default function NetWorthPage() {
       if (reqId !== investmentsReqRef.current) return;
       console.error("Failed to load investments:", err);
       setInvestments(null);
+    } finally {
+      if (reqId === investmentsReqRef.current) setInvestmentsLoaded(true);
     }
   }, []);
 
@@ -409,7 +365,6 @@ export default function NetWorthPage() {
 
   const loadManualTables = useCallback(async () => {
     const reqId = ++tableReqRef.current;
-    setTableLoading(true);
     setTableError(null);
     try {
       const [assetData, liabilityData] = await Promise.all([
@@ -423,8 +378,7 @@ export default function NetWorthPage() {
       if (reqId !== tableReqRef.current) return;
       setTableError(err instanceof Error ? err.message : "Failed to load assets/liabilities");
     } finally {
-      if (reqId !== tableReqRef.current) return;
-      setTableLoading(false);
+      if (reqId === tableReqRef.current) setTableLoaded(true);
     }
   }, []);
 
@@ -448,57 +402,57 @@ export default function NetWorthPage() {
     const statements = await statementsPromise;
     if (reqId !== anchorsReqRef.current) return;
     setStatementInputs(statements);
+    setBalancesLoaded(true);
   }, []);
 
-  useEffect(() => {
-    loadSummary();
-  }, [loadSummary]);
+  const loadHistory = useCallback(async () => {
+    const reqId = ++historyReqRef.current;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const res = await fetch("/api/net-worth/history", { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (reqId !== historyReqRef.current) return;
+      if (!res.ok || !data || !Array.isArray(data.dates)) {
+        throw new Error((data && data.error) || "Failed to load net worth history");
+      }
+      setHistory(data as NetWorthHistory);
+      writeScopedCache(CACHE_KEYS.netWorthHistory, userId, data);
+    } catch (err) {
+      if (reqId !== historyReqRef.current) return;
+      setHistoryError(err instanceof Error ? err.message : "Failed to load net worth history");
+    } finally {
+      if (reqId === historyReqRef.current) setHistoryLoading(false);
+    }
+  }, [userId]);
 
   useEffect(() => {
     loadManualTables();
   }, [loadManualTables]);
 
-  const handleRefresh = useCallback(async () => {
-    setIsRefreshing(true);
-    setSummaryError(null);
-    setTableError(null);
-    triggerRefresh();
-    try {
-      await Promise.all([loadSummary(), loadManualTables(), loadAccountAnchors(), loadInvestments()]);
-    } finally {
-      setIsRefreshing(false);
-    }
-  }, [triggerRefresh, loadSummary, loadManualTables, loadAccountAnchors, loadInvestments]);
-
   useEffect(() => {
     loadAccountAnchors();
   }, [loadAccountAnchors]);
 
-  // Liquid assets are already the computed account-balance total (see
-  // getNetWorthSummary), so these need no further adjustment.
-  // Plus live prices' move since the brokerage's daily figures.
-  const adjustedLiquidNetWorth = (summary?.liquidNetWorth ?? 0) + liveMoves.linked;
-  const adjustedTotalNetWorth = (summary?.totalNetWorth ?? 0) + liveMoves.linked + liveMoves.unlinked;
+  useEffect(() => {
+    const cached = readScopedCache<NetWorthHistory>(CACHE_KEYS.netWorthHistory, userId);
+    if (cached && Array.isArray(cached.dates)) setHistory((current) => current ?? cached);
+  }, [userId]);
 
-  const liquidityRatio = useMemo(() => {
-    if (!summary || averageMonthlyExpenses <= 0) return 0;
-    return (allAccountBalancesTotal + liveMoves.linked) / averageMonthlyExpenses;
-  }, [summary, allAccountBalancesTotal, averageMonthlyExpenses, liveMoves.linked]);
+  useEffect(() => {
+    loadHistory();
+  }, [loadHistory]);
 
-  const runwayMonths = useMemo(() => {
-    if (!summary || summary.spending <= 0) return 0;
-    return adjustedLiquidNetWorth / summary.spending;
-  }, [summary, adjustedLiquidNetWorth]);
-
-  const savingsRate = useMemo(() => {
-    if (!summary || summary.earning <= 0) return 0;
-    return (summary.saving / summary.earning) * 100;
-  }, [summary]);
-
-  const goalProgress = useMemo(() => {
-    if (!summary || goalTarget <= 0) return 0;
-    return Math.max(0, (adjustedTotalNetWorth / goalTarget) * 100);
-  }, [summary, adjustedTotalNetWorth, goalTarget]);
+  const handleRefresh = useCallback(async () => {
+    setIsRefreshing(true);
+    setTableError(null);
+    triggerRefresh();
+    try {
+      await Promise.all([loadManualTables(), loadAccountAnchors(), loadInvestments(), loadHistory()]);
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [triggerRefresh, loadManualTables, loadAccountAnchors, loadInvestments, loadHistory]);
 
   const resetManualForm = useCallback((tab: "assets" | "liabilities") => {
     setManualForm({
@@ -534,6 +488,11 @@ export default function NetWorthPage() {
       details: detailStrings,
     });
     setManualModalOpen(true);
+  };
+
+  const openEditById = (manualId: string, tab: "assets" | "liabilities") => {
+    const item = (tab === "assets" ? assets : liabilities).find((m) => m.id === manualId);
+    if (item) openEditModal(item, tab);
   };
 
   const setDetailField = (key: string, value: string) => {
@@ -578,7 +537,8 @@ export default function NetWorthPage() {
         throw new Error(err.error || `Failed to save ${manualFormTab}`);
       }
       setManualModalOpen(false);
-      await Promise.all([loadManualTables(), loadSummary()]);
+      // History too: an acquisition date moves where the item starts counting.
+      await Promise.all([loadManualTables(), loadHistory()]);
     } catch (err) {
       setTableError(err instanceof Error ? err.message : `Failed to save ${manualFormTab}`);
     } finally {
@@ -586,8 +546,6 @@ export default function NetWorthPage() {
     }
   };
 
-  const activeRows = activeManualTab === "assets" ? assets : liabilities;
-  const activeCategories = activeManualTab === "assets" ? ASSET_CATEGORIES : LIABILITY_CATEGORIES;
   const isAssetForm = manualFormTab === "assets";
   const categoryLower = manualForm.category.trim().toLowerCase();
   const isVehicleAsset = isAssetForm && categoryLower === "vehicle";
@@ -615,275 +573,88 @@ export default function NetWorthPage() {
           </div>
         </div>
 
-        {(summaryError || tableError || expensesError) && (
+        {(tableError || expensesError) && (
           <div className="rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 px-4 py-2 text-sm">
-            {summaryError ?? tableError ?? expensesError}
+            {tableError ?? expensesError}
           </div>
         )}
 
-        <div className="grid gap-4 md:grid-cols-3">
-          <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-4">
-            <p className="text-sm text-gray-400">Total Net Worth</p>
-            <p className="text-2xl font-semibold text-white mt-2">
-              {summaryLoading || !summary ? "Loading..." : fmtCurrency(adjustedTotalNetWorth)}
-            </p>
+        {/* On a phone (one column): hero, chart, tiles. From xl: the hero and
+            tiles on the left, the chart beside them spanning both. */}
+        <div className="grid gap-4 xl:grid-cols-2">
+          <div className="min-w-0 xl:col-start-1 xl:row-start-1">
+            <NetWorthHero totals={totals} ytd={changes.ytd} mom={changes.mom} ready={ready} />
           </div>
-          <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-4">
-            <p className="text-sm text-gray-400">Liquid Net Worth</p>
-            <p className="text-2xl font-semibold text-white mt-2">
-              {summaryLoading || !summary ? "Loading..." : fmtCurrency(adjustedLiquidNetWorth)}
-            </p>
+          <div className="min-w-0 xl:col-start-2 xl:row-start-1 xl:row-span-2">
+            <NetWorthChart
+              history={liveHistory}
+              items={netWorthItems}
+              loading={historyLoading}
+              error={historyError}
+            />
           </div>
-          <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-4">
-            <p className="text-sm text-gray-400">Monthly Savings Rate</p>
-            <p className="text-2xl font-semibold text-white mt-2">
-              {summaryLoading || !summary ? "Loading..." : `${savingsRate.toFixed(1)}%`}
+          <div className="min-w-0 xl:col-start-1 xl:row-start-2">
+            <NetWorthTiles
+              totals={totals}
+              assetsMom={changes.assetsMom}
+              liabilitiesMom={changes.liabilitiesMom}
+              cashFlow={cashFlow}
+              monthLabel={shortMonthLabel(selectedMonth)}
+              ready={ready}
+            />
+          </div>
+        </div>
+
+        <AccountBalanceCards
+          items={netWorthItems}
+          ready={ready}
+          onAdd={openCreateModal}
+          onEdit={openEditById}
+        />
+
+        <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
+          <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
+            <h2 className="text-white font-semibold">Monthly Net Change</h2>
+          </div>
+          <div className="p-4 h-[320px]">
+            {trendData.length === 0 ? (
+              <p className="text-sm text-gray-400">No historical trend data available yet.</p>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={trendData} margin={{ top: 6, right: 6, bottom: 6, left: 2 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                  <XAxis dataKey="label" stroke="#9ca3af" tick={{ fill: "#9ca3af", fontSize: 11 }} />
+                  <YAxis
+                    stroke="#9ca3af"
+                    tick={{ fill: "#9ca3af", fontSize: 11 }}
+                    tickFormatter={(v) => `$${Number(v).toLocaleString()}`}
+                  />
+                  <Tooltip
+                    formatter={(value: number) => [fmtCurrency(Number(value)), "Net change"]}
+                    contentStyle={{
+                      backgroundColor: "#2F2F2F",
+                      border: "1px solid #474747",
+                      borderRadius: "8px",
+                      color: "#e5e7eb",
+                    }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="sheetsNetChange"
+                    stroke={PIE_COLORS[0]}
+                    strokeWidth={2.5}
+                    connectNulls
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            )}
+            <p className="text-xs text-gray-400 mt-2">
+              Income minus expenses, per month.
             </p>
           </div>
         </div>
 
         {investments && <InvestmentsSection data={investments} labelFor={labelFor} />}
-
-        <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
-          <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between">
-            <h2 className="text-white font-semibold">Manual Assets & Liabilities</h2>
-            <div className="inline-flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => openCreateModal(activeManualTab)}
-                className="px-2.5 py-1 rounded-md bg-[#252525] border border-charcoal-dark text-white hover:bg-[#2f2f2f]"
-                aria-label={`Add ${activeManualTab === "assets" ? "asset" : "liability"}`}
-                title={`Add ${activeManualTab === "assets" ? "asset" : "liability"}`}
-              >
-                +
-              </button>
-              <div className="inline-flex rounded-lg border border-charcoal-dark overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setActiveManualTab("assets")}
-                  className={`px-3 py-1.5 text-sm ${
-                    activeManualTab === "assets" ? "bg-[#50C878] text-black" : "text-gray-300 bg-[#2b2b2b]"
-                  }`}
-                >
-                  Assets
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveManualTab("liabilities")}
-                  className={`px-3 py-1.5 text-sm ${
-                    activeManualTab === "liabilities"
-                      ? "bg-[#FF5C5C] text-black"
-                      : "text-gray-300 bg-[#2b2b2b]"
-                  }`}
-                >
-                  Liabilities
-                </button>
-              </div>
-            </div>
-          </div>
-          <div className="p-4 overflow-x-auto">
-            {tableLoading ? (
-              <p className="text-sm text-gray-400">Loading data...</p>
-            ) : (
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-gray-400 border-b border-charcoal-dark">
-                    <th className="py-2 pr-2">Name</th>
-                    <th className="py-2 pr-2">Category</th>
-                    <th className="py-2 pr-2">Acquired</th>
-                    <th className="py-2 pr-2 text-right">Value</th>
-                    <th className="py-2 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="text-white">
-                  {activeRows.map((row) => {
-                    return (
-                      <tr key={row.id} className="border-b border-charcoal-dark/80 odd:bg-[#2C2C2C]">
-                        <td className="py-2 pr-2">{row.name}</td>
-                        <td className="py-2 pr-2">{row.category}</td>
-                        <td className="py-2 pr-2">{formatAcquiredDate(row.acquisition_date)}</td>
-                        <td className="py-2 pr-2 text-right">{fmtCurrency(Number(row.value || 0))}</td>
-                        <td className="py-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(row, activeManualTab)}
-                            className="px-3 py-1 rounded-md bg-[#3a3a3a] text-gray-200 hover:bg-[#474747]"
-                          >
-                            Edit
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
-            <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
-              <h2 className="text-white font-semibold">Income Breakdown</h2>
-            </div>
-            <div className="p-4 h-[320px]">
-              {expensesLoading ? (
-                <p className="text-sm text-gray-400">Loading chart...</p>
-              ) : incomeBreakdown.length === 0 ? (
-                <p className="text-sm text-gray-400">No income entries for the selected period.</p>
-              ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={incomeBreakdown}
-                      dataKey="amount"
-                      nameKey="source"
-                      innerRadius={70}
-                      outerRadius={110}
-                      paddingAngle={2}
-                    >
-                      {incomeBreakdown.map((entry, index) => (
-                        <Cell key={entry.source} fill={PIE_COLORS[index % PIE_COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      formatter={(value: number) => fmtCurrency(Number(value))}
-                      contentStyle={{
-                        backgroundColor: "#2F2F2F",
-                        border: "1px solid #474747",
-                        borderRadius: "8px",
-                        color: "#e5e7eb",
-                      }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
-            <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
-              <h2 className="text-white font-semibold">Monthly Net Change</h2>
-            </div>
-            <div className="p-4 h-[320px]">
-              {trendData.length === 0 ? (
-                <p className="text-sm text-gray-400">No historical trend data available yet.</p>
-              ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={trendData} margin={{ top: 6, right: 6, bottom: 6, left: 2 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-                    <XAxis dataKey="label" stroke="#9ca3af" tick={{ fill: "#9ca3af", fontSize: 11 }} />
-                    <YAxis
-                      stroke="#9ca3af"
-                      tick={{ fill: "#9ca3af", fontSize: 11 }}
-                      tickFormatter={(v) => `$${Number(v).toLocaleString()}`}
-                    />
-                    <Tooltip
-                      formatter={(value: number, name: string) => [
-                        fmtCurrency(Number(value)),
-                        name === "sheetsNetChange" ? "Sheets Net Change" : "Fidelity Value",
-                      ]}
-                      contentStyle={{
-                        backgroundColor: "#2F2F2F",
-                        border: "1px solid #474747",
-                        borderRadius: "8px",
-                        color: "#e5e7eb",
-                      }}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="sheetsNetChange"
-                      stroke={PIE_COLORS[0]}
-                      strokeWidth={2.5}
-                      connectNulls
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              )}
-              <p className="text-xs text-gray-400 mt-2">
-                Income minus expenses, per month.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid gap-4 md:grid-cols-4">
-          <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-4">
-            <p className="text-sm text-gray-400">Liquidity Ratio</p>
-            <p className="text-xl font-semibold text-white mt-2">{liquidityRatio.toFixed(2)}x</p>
-            <p className="text-xs text-gray-500 mt-1">Liquid assets / avg monthly expenses</p>
-          </div>
-          <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-4">
-            <p className="text-sm text-gray-400">Runway</p>
-            <p className="text-xl font-semibold text-white mt-2">{runwayMonths.toFixed(1)} months</p>
-            <p className="text-xs text-gray-500 mt-1">How long liquid net worth can cover spending</p>
-          </div>
-          <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-4">
-            <p className="text-sm text-gray-400">Account Balances</p>
-            <div className="mt-2 space-y-1 text-sm">
-              {visibleAccountBalances.length === 0 ? (
-                <p className="text-gray-500">No linked balances yet.</p>
-              ) : (
-                // No sort: accountBalances is seeded from activeAccounts, so it
-                // already carries the user's chosen account order — the same one
-                // the dashboard, the pickers and the Shortcut use. Sorting by
-                // name here was also mutating the memo's array in place.
-                visibleAccountBalances
-                  .map(([name, value, accountId]) => {
-                    // The bank's own figure via Plaid (computeAccountBalances).
-                    const bank = bankBalanceFor(statementInputs, accountId);
-                    // An investment account priced live: the brokerage's figure moved by live prices.
-                    const liveMove = liveMoves.byLinked[accountId];
-                    return (
-                      <p key={name} className="text-gray-300">
-                        {name}:{" "}
-                        <span className="text-white font-semibold">{fmtCurrency(Number(value ?? 0) + (liveMove ?? 0))}</span>
-                        {liveMove !== undefined ? (
-                          <span
-                            className="ml-1.5 text-[11px] text-[#50C878]"
-                            title={`${bank?.institution ?? "The brokerage"}'s balance, moved by live prices (see Investments)`}
-                          >
-                            live
-                          </span>
-                        ) : bank && (
-                          <span
-                            className="ml-1.5 text-[11px] text-gray-500"
-                            title={`What ${bank.institution ?? "the bank"} says, as of ${new Date(bank.asOf).toLocaleString()}`}
-                          >
-                            bank
-                          </span>
-                        )}
-                      </p>
-                    );
-                  })
-              )}
-            </div>
-          </div>
-          <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-4">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-sm text-gray-400">Goal Tracking</p>
-              <NumberField
-                value={String(goalTarget)}
-                onChange={(next) => setGoalTarget(Math.max(1, Number(next) || 1))}
-                min={1}
-                size="sm"
-                className="w-32"
-                inputClassName="text-right"
-                aria-label="Net worth goal"
-              />
-            </div>
-            <p className="text-xs text-gray-500 mt-2">Target: {fmtCurrency(goalTarget)}</p>
-            <div className="w-full h-3 rounded-full bg-[#1e1e1e] mt-3 overflow-hidden">
-              <div
-                className="h-full bg-[#50C878]"
-                style={{ width: `${Math.min(100, goalProgress)}%` }}
-              />
-            </div>
-            <p className="text-xs text-gray-300 mt-2">
-              {summary ? `${goalProgress.toFixed(1)}% complete` : "Loading progress..."}
-            </p>
-          </div>
-        </div>
 
         {manualModalOpen && (
           <div

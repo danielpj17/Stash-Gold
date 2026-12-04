@@ -54,6 +54,8 @@ const USER_SCOPED = [
   "reconciliation_activity_log",
   "manual_assets",
   "manual_liabilities",
+  // Net Worth snapshots (019).
+  "net_worth_snapshots",
   // Email sync (docs/email-sync-plan.md). Scope-keyed like everything above.
   "email_sync_settings",
   "email_events",
@@ -111,6 +113,7 @@ const EXPECTED_CONSTRAINTS = [
   ["reconciliation_merchant_memory", ["user_id", "fingerprint", "bank_account_name"]],
   ["manual_assets", ["user_id", "id"]],
   ["manual_liabilities", ["user_id", "id"]],
+  ["net_worth_snapshots", ["user_id", "snapshot_date"]],
   ["email_sync_settings", ["user_id"]],
   ["email_events", ["user_id", "gmail_message_id"]],
   ["merchants", ["user_id", "id"]],
@@ -229,6 +232,7 @@ async function main() {
     plaid_security_prices: "014-plaid-investments.sql",
     plaid_investment_values: "014-plaid-investments.sql",
     live_quote_cache: "016-live-quotes.sql",
+    net_worth_snapshots: "019-net-worth-snapshots.sql",
   };
   for (const t of [...AUTH_TABLES, ...USER_SCOPED, ...ACTOR_SCOPED, ...OTHER_TABLES]) {
     if (tables.has(t)) continue;

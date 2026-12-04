@@ -1,27 +1,7 @@
-import { getExpenses, getTransfers } from "@/services/transactionsApi";
+import type { SheetRow, TransferRow } from "@/services/transactionsApi";
 
-const ASSETS_API = "/api/assets";
-const LIABILITIES_API = "/api/liabilities";
-
-type ManualAsset = {
-  id: string;
-  name: string;
-  value: number;
-  category: string;
-  updated_at?: string;
-};
-
-type ManualLiability = {
-  id: string;
-  name: string;
-  value: number;
-  category: string;
-  updated_at?: string;
-};
-
-export type NetWorthSummary = {
-  totalNetWorth: number;
-  liquidNetWorth: number;
+/** A month's money in and out, for Net Worth's Monthly Cash Flow tile. */
+export type CashFlowSummary = {
   earning: number;
   spending: number;
   investing: number;
@@ -31,15 +11,6 @@ export type NetWorthSummary = {
 function asFiniteNumber(value: unknown): number {
   const n = typeof value === "number" ? value : Number(value);
   return Number.isFinite(n) ? n : 0;
-}
-
-async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error || `Request failed: ${res.status}`);
-  }
-  return (await res.json()) as T;
 }
 
 function isInvestingLabel(value: string): boolean {
@@ -60,38 +31,14 @@ function isInvestingLabel(value: string): boolean {
   ].some((keyword) => v.includes(keyword));
 }
 
-function sumValues(items: Array<{ value: number }>): number {
-  return items.reduce((sum, item) => sum + asFiniteNumber(item.value), 0);
-}
-
 /**
- * `accountBalancesTotal` is the sum of every computed account balance
- * (see `computeAccountBalances`) and stands in for liquid assets. It is passed
- * in rather than fetched here because the caller already derives it from the
- * cached transaction/transfer data.
+ * Income, spending, investing and what's left, over the rows given (the
+ * page passes the selected month's, from the cached full-year data).
  *
- * `investmentsTotal` is the value of investment accounts a bank connection
- * feeds that NO Stash account counts (`/api/investments` `unlinkedValue`).
- * One that feeds a Stash account is already inside `accountBalancesTotal`, so
- * each dollar is counted once. It joins total net worth, not liquid: a
- * retirement account isn't cash on hand.
+ * `saving` is income minus spending AND investing — so money moved into an
+ * investment account lowers the savings rate. Kept as it always was.
  */
-export async function getNetWorthSummary(
-  month?: string,
-  accountBalancesTotal = 0,
-  investmentsTotal = 0
-): Promise<NetWorthSummary> {
-  const [manualAssets, manualLiabilities, expenses, transfers] = await Promise.all([
-    fetchJson<ManualAsset[]>(ASSETS_API),
-    fetchJson<ManualLiability[]>(LIABILITIES_API),
-    getExpenses(month),
-    getTransfers(month),
-  ]);
-
-  const liquidAssetsTotal = asFiniteNumber(accountBalancesTotal);
-  const fixedAssetsTotal = sumValues(manualAssets);
-  const liabilitiesTotal = sumValues(manualLiabilities);
-
+export function summarizeCashFlow(expenses: SheetRow[], transfers: TransferRow[]): CashFlowSummary {
   const earning = expenses
     .filter((row) => row.expenseType.trim().toLowerCase() === "income")
     .reduce((sum, row) => sum + asFiniteNumber(row.amount), 0);
@@ -118,14 +65,5 @@ export async function getNetWorthSummary(
   }, 0);
 
   const investing = investingFromExpenses + investingFromTransfers;
-  const saving = earning - (spending + investing);
-
-  return {
-    totalNetWorth: liquidAssetsTotal + asFiniteNumber(investmentsTotal) + fixedAssetsTotal - liabilitiesTotal,
-    liquidNetWorth: liquidAssetsTotal - liabilitiesTotal,
-    earning,
-    spending,
-    investing,
-    saving,
-  };
+  return { earning, spending, investing, saving: earning - (spending + investing) };
 }

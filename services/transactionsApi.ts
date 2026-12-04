@@ -106,7 +106,7 @@ function readEnteredByName(raw: Record<string, unknown>): string | undefined {
 }
 
 /** Normalize row keys from sheet (may be "Expense Type") to camelCase */
-function normalizeRow(raw: Record<string, unknown>): SheetRow {
+export function normalizeRow(raw: Record<string, unknown>): SheetRow {
   const account = String(getRawValue(raw, ["Account", "account"]) ?? "");
   const rowIdRaw = getRawValue(raw, ["Row ID", "row id", "rowId", "row_id", "Row Id"]);
   const rowId = typeof rowIdRaw === "string" ? rowIdRaw.trim() : "";
@@ -364,7 +364,7 @@ export type TransferRow = {
   feedPending?: boolean;
 };
 
-function normalizeTransferRow(raw: Record<string, unknown>): TransferRow {
+export function normalizeTransferRow(raw: Record<string, unknown>): TransferRow {
   const transferTo = String(getRawValue(raw, ["Transfer To", "transferTo", "transfer to"]) ?? "");
   const transferRowIdRaw = getRawValue(raw, [
     "Transfer Row ID",

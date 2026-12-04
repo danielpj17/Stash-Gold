@@ -908,3 +908,23 @@ CREATE TABLE manual_liabilities (
   updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, id)
 );
+
+-- Net Worth's daily snapshot (migration 019, lib/netWorth/server.ts). The
+-- scheduler (/api/plaid/tick) refreshes today's row at most hourly, so each
+-- day keeps its last figures; the chart rebuilds the days before the first.
+-- `snapshot_date` is the household's own day (users.timezone); `liabilities`
+-- is what's owed, positive; `items` maps each item key (acct:<id>,
+-- plaid:<investment account id>, asset:<id>, liability:<id>) to
+-- { "b": bucket, "v": its contribution to net worth }.
+CREATE TABLE net_worth_snapshots (
+  user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  snapshot_date DATE NOT NULL,
+  net_worth     NUMERIC(14,2) NOT NULL,
+  cash          NUMERIC(14,2) NOT NULL,
+  investments   NUMERIC(14,2) NOT NULL,
+  physical      NUMERIC(14,2) NOT NULL,
+  liabilities   NUMERIC(14,2) NOT NULL,
+  items         JSONB NOT NULL DEFAULT '{}'::jsonb,
+  taken_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, snapshot_date)
+);

@@ -4,6 +4,7 @@ import { getSql } from "@/lib/db";
 import { errorMessage } from "@/lib/logError";
 import { tokenKeyConfigured } from "@/lib/plaid/credentials";
 import { refreshDue } from "@/lib/plaid/refresh";
+import { snapshotDueScopes } from "@/lib/netWorth/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,6 +25,10 @@ export const maxDuration = 300;
  * (and the same value as the workflow's secret), a request must also carry
  * it as `Authorization: Bearer <secret>`.
  *
+ * It also keeps Net Worth's daily snapshot (lib/netWorth/server.ts): each
+ * household's today row, refreshed at most hourly, so a day keeps its last
+ * figures. That runs whether or not Plaid is configured or its part failed.
+ *
  * Answers only `{ ok }`: what it did is logged, never returned.
  */
 function authorized(request: NextRequest): boolean {
@@ -37,17 +42,28 @@ function authorized(request: NextRequest): boolean {
 
 async function tick(request: NextRequest) {
   if (!authorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!process.env.DATABASE_URL || !tokenKeyConfigured()) {
+  if (!process.env.DATABASE_URL) {
     return NextResponse.json({ error: "Not configured" }, { status: 503 });
   }
-  try {
-    const report = await refreshDue(getSql());
-    console.log("plaid: tick", JSON.stringify(report));
-    return NextResponse.json({ ok: true });
-  } catch (err) {
-    console.error("plaid: tick failed", errorMessage(err));
-    return NextResponse.json({ ok: false }, { status: 500 });
+  const sql = getSql();
+  let ok = true;
+  if (tokenKeyConfigured()) {
+    try {
+      const report = await refreshDue(sql);
+      console.log("plaid: tick", JSON.stringify(report));
+    } catch (err) {
+      ok = false;
+      console.error("plaid: tick failed", errorMessage(err));
+    }
   }
+  try {
+    const report = await snapshotDueScopes(sql);
+    if (report.due > 0 || report.missingTable) console.log("net-worth: snapshots", JSON.stringify(report));
+  } catch (err) {
+    ok = false;
+    console.error("net-worth: snapshots failed", errorMessage(err));
+  }
+  return ok ? NextResponse.json({ ok: true }) : NextResponse.json({ ok: false }, { status: 500 });
 }
 
 export async function POST(request: NextRequest) {
