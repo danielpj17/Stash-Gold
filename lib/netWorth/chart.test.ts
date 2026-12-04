@@ -75,6 +75,11 @@ describe("chartPoints", () => {
     const one = chartPoints(history, "item:liability:l", { start: null, excludePhysical: false });
     expect(one.map((p) => p.value)).toEqual([10, 10, 10, 10]);
   });
+
+  it("draws one group's total, liabilities as what's owed", () => {
+    expect(chartPoints(history, "bucket:cash", { start: null, excludePhysical: false }).map((p) => p.value)).toEqual([50, 55, 60, 65]);
+    expect(chartPoints(history, "bucket:liabilities", { start: null, excludePhysical: false }).map((p) => p.value)).toEqual([10, 10, 10, 10]);
+  });
 });
 
 describe("withLiveToday", () => {

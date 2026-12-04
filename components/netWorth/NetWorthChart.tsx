@@ -23,6 +23,7 @@ import {
   type RangeKey,
 } from "@/lib/netWorth/chart";
 import type { NetWorthHistory } from "@/lib/netWorth/history";
+import GlassDropdown, { type GlassDropdownOption } from "@/components/GlassDropdown";
 import { BUCKET_LABELS, NET_WORTH_BUCKETS, type NetWorthBucket, type NetWorthItem } from "@/lib/netWorth/items";
 import { BUCKET_COLORS, fmtWhole, shortDate } from "@/components/netWorth/format";
 
@@ -105,8 +106,23 @@ export default function NetWorthChart({
     const known = new Set(history?.items.map((s) => s.key) ?? []);
     return items.filter((i) => known.has(i.key));
   }, [history, items]);
-  const effectiveMode: ChartMode =
-    mode.startsWith("item:") && !pickable.some((i) => `item:${i.key}` === mode) ? "netWorth" : mode;
+  // Net Worth, All Accounts, then each group that has something in it —
+  // itself selectable (its total) — with its accounts listed under it.
+  const options = useMemo<GlassDropdownOption[]>(() => {
+    const out: GlassDropdownOption[] = [
+      { value: "netWorth", label: "Net Worth" },
+      { value: "all", label: "All Accounts" },
+    ];
+    for (const bucket of NET_WORTH_BUCKETS) {
+      const list = pickable.filter((i) => i.bucket === bucket);
+      if (list.length === 0) continue;
+      out.push({ value: `bucket:${bucket}`, label: BUCKET_LABELS[bucket] });
+      for (const i of list) out.push({ value: `item:${i.key}`, label: i.name, indent: true });
+    }
+    return out;
+  }, [pickable]);
+  // A choice that's no longer listed (its account went away) falls back to net worth.
+  const effectiveMode: ChartMode = options.some((o) => o.value === mode) ? mode : "netWorth";
   const physicalApplies = effectiveMode === "netWorth" || effectiveMode === "all";
 
   const points = useMemo(() => {
@@ -124,12 +140,11 @@ export default function NetWorthChart({
       : 0;
   const anyEstimated = points.some((p) => !p.recorded);
   const ticks = monthTicks(points.map((p) => p.date));
-  const color =
-    effectiveMode.startsWith("item:")
-      ? BUCKET_COLORS[pickable.find((i) => `item:${i.key}` === effectiveMode)?.bucket ?? "cash"]
-      : effectiveMode === "investments"
-        ? BUCKET_COLORS.investments
-        : ACCENT;
+  const color = effectiveMode.startsWith("item:")
+    ? BUCKET_COLORS[pickable.find((i) => `item:${i.key}` === effectiveMode)?.bucket ?? "cash"]
+    : effectiveMode.startsWith("bucket:")
+      ? BUCKET_COLORS[effectiveMode.slice("bucket:".length) as NetWorthBucket] ?? ACCENT
+      : ACCENT;
   const firstDate = history?.dates[0];
   const rangeStartDate = history ? rangeStart(range, history.today) : null;
   const shortHistory = !!firstDate && !!rangeStartDate && firstDate > rangeStartDate;
@@ -168,29 +183,13 @@ export default function NetWorthChart({
     <section className="h-full rounded-xl bg-[#252525] border border-charcoal-dark p-4 sm:p-5 flex flex-col min-h-[340px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-white font-semibold text-lg">Net Worth Over Time</h2>
-        <select
+        <GlassDropdown
           value={effectiveMode}
-          onChange={(e) => setMode(e.target.value as ChartMode)}
-          className="max-w-full rounded-lg bg-[#1f1f1f] border border-charcoal-dark px-2.5 py-1.5 text-sm text-gray-200"
+          onChange={(v) => setMode(v as ChartMode)}
+          options={options}
+          className="w-52 max-w-full"
           aria-label="What to chart"
-        >
-          <option value="netWorth">Net Worth</option>
-          <option value="all">All Accounts</option>
-          <option value="investments">Investments</option>
-          {NET_WORTH_BUCKETS.map((bucket) => {
-            const list = pickable.filter((i) => i.bucket === bucket);
-            if (list.length === 0) return null;
-            return (
-              <optgroup key={bucket} label={BUCKET_LABELS[bucket]}>
-                {list.map((i) => (
-                  <option key={i.key} value={`item:${i.key}`}>
-                    {i.name}
-                  </option>
-                ))}
-              </optgroup>
-            );
-          })}
-        </select>
+        />
       </div>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">

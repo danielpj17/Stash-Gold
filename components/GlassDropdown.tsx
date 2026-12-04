@@ -4,7 +4,12 @@ import { useState, useRef, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
 
-export type GlassDropdownOption = { value: string; label: string };
+export type GlassDropdownOption = {
+  value: string;
+  label: string;
+  /** Listed under the option before it (an account under its group). */
+  indent?: boolean;
+};
 
 export type GlassDropdownProps = {
   value: string;
@@ -157,8 +162,9 @@ export default function GlassDropdown({
                     setOpen(false);
                   }}
                   className={`
-                    w-full text-left px-4 py-3 text-sm transition-colors
-                    ${isSelected ? "bg-[#50C878]/15 text-[#50C878]" : "text-white/95 hover:bg-white/5"}
+                    w-full text-left py-3 text-sm transition-colors
+                    ${opt.indent ? "pl-8 pr-4" : "px-4"}
+                    ${isSelected ? "bg-[#50C878]/15 text-[#50C878]" : opt.indent ? "text-white/75 hover:bg-white/5" : "text-white/95 hover:bg-white/5"}
                   `}
                 >
                   {opt.label}

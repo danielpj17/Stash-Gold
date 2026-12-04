@@ -106,19 +106,19 @@ export function changeSince(dates: string[], values: number[], baseline: string,
   return { change, pct, from: dates[idx], exact };
 }
 
-/** What the chart's picker can show. */
-export type ChartMode = "netWorth" | "all" | "investments" | `item:${string}`;
+/** What the chart's picker can show: net worth, every bucket, one bucket's total, one item. */
+export type ChartMode = "netWorth" | "all" | `bucket:${NetWorthBucket}` | `item:${string}`;
 
 export type ChartSeriesKey = "value" | NetWorthBucket;
 
 export type ChartPoint = { date: string; recorded: boolean } & Partial<Record<ChartSeriesKey, number>>;
 
 /**
- * The points one picker choice draws, from `start` on. "Net Worth" and
- * "Investments" are one series (`value`); "All Accounts" is one per bucket,
- * liabilities as what's owed; one item is its own value (what's owed, for a
- * liability). Excluding physical assets takes them out of net worth and out
- * of "All Accounts".
+ * The points one picker choice draws, from `start` on. Net worth, a bucket's
+ * total and one item are one series (`value`); "All Accounts" is one per
+ * bucket. Liabilities, as a bucket or an item, are drawn as what's owed.
+ * Excluding physical assets takes them out of net worth and out of "All
+ * Accounts".
  */
 export function chartPoints(
   history: NetWorthHistory,
@@ -127,14 +127,16 @@ export function chartPoints(
 ): ChartPoint[] {
   const { dates, recorded, totals } = history;
   const item = mode.startsWith("item:") ? history.items.find((s) => `item:${s.key}` === mode) : undefined;
+  const bucket = mode.startsWith("bucket:") ? (mode.slice("bucket:".length) as NetWorthBucket) : undefined;
   const out: ChartPoint[] = [];
   for (let i = 0; i < dates.length; i += 1) {
     if (opts.start && dates[i] < opts.start) continue;
     const point: ChartPoint = { date: dates[i], recorded: recorded[i] };
     if (mode === "netWorth") {
       point.value = totals.netWorth[i] - (opts.excludePhysical ? totals.physical[i] : 0);
-    } else if (mode === "investments") {
-      point.value = totals.investments[i];
+    } else if (bucket && totals[bucket]) {
+      // Totals already hold liabilities as what's owed.
+      point.value = totals[bucket][i];
     } else if (mode === "all") {
       point.cash = totals.cash[i];
       point.investments = totals.investments[i];

@@ -28,20 +28,7 @@ import { buildNetWorthItems, summarizeNetWorth } from "@/lib/netWorth/items";
 import { changeSince, momBaseline, withLiveToday, ytdBaseline } from "@/lib/netWorth/chart";
 import type { NetWorthHistory } from "@/lib/netWorth/history";
 import { CACHE_KEYS, readScopedCache, writeScopedCache } from "@/lib/clientCache";
-import {
-  ASSET_CATEGORIES,
-  LIABILITY_CATEGORIES,
-  PIE_COLORS,
-} from "@/lib/constants";
-import {
-  ResponsiveContainer,
-  Tooltip,
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-} from "recharts";
+import { ASSET_CATEGORIES, LIABILITY_CATEGORIES } from "@/lib/constants";
 
 type ManualItem = {
   id: string;
@@ -62,80 +49,21 @@ type ManualFormState = {
   details: Record<string, string>;
 };
 
-type GrowthPoint = {
-  month: string;
-  label: string;
-  sheetsNetChange: number | null;
-};
-
-const fmtCurrency = (n: number) =>
-  "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-function parseMonthFromRow(row: { month?: string; timestamp?: string }): string | null {
-  if (row.timestamp) {
-    const d = new Date(row.timestamp);
-    if (!Number.isNaN(d.getTime())) {
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, "0");
-      return `${y}-${m}`;
-    }
-  }
-
-  const raw = String(row.month ?? "").trim().toLowerCase();
-  if (!raw) return null;
-
-  const numeric = Number(raw);
-  if (Number.isFinite(numeric) && numeric >= 1 && numeric <= 12) {
-    return `2026-${String(numeric).padStart(2, "0")}`;
-  }
-
-  const monthNames = [
-    "january",
-    "february",
-    "march",
-    "april",
-    "may",
-    "june",
-    "july",
-    "august",
-    "september",
-    "october",
-    "november",
-    "december",
-  ];
-
-  for (let i = 0; i < monthNames.length; i += 1) {
-    if (!raw.includes(monthNames[i])) continue;
-    const parsedYear = Number(raw.replace(/[^0-9]/g, ""));
-    const year = Number.isFinite(parsedYear) && parsedYear > 1900 ? parsedYear : 2026;
-    return `${year}-${String(i + 1).padStart(2, "0")}`;
-  }
-
-  return null;
-}
-
-function lastSixMonthKeys(): string[] {
-  const out: string[] = [];
-  const d = new Date();
-  d.setDate(1);
-  for (let i = 5; i >= 0; i -= 1) {
-    const x = new Date(d.getFullYear(), d.getMonth() - i, 1);
-    out.push(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`);
-  }
-  return out;
-}
-
-function monthLabel(key: string): string {
-  const [year, month] = key.split("-");
-  const d = new Date(Number(year), Number(month) - 1, 1);
-  return d.toLocaleDateString("en-US", { month: "short" });
-}
-
 /** The month dropdown's choice, short: "Dec", or "Full year". */
 function shortMonthLabel(selectedMonth: string): string {
   const m = Number(selectedMonth);
   if (!Number.isInteger(m) || m < 1 || m > 12) return "Full year";
   return new Date(2026, m - 1, 1).toLocaleDateString("en-US", { month: "short" });
+}
+
+/**
+ * The month dropdown's value one month over, within its January–December
+ * 2026 options. From "Full year", back is December and forward January.
+ */
+function stepMonth(selectedMonth: string, delta: -1 | 1): string {
+  const m = Number(selectedMonth);
+  if (!Number.isInteger(m) || m < 1 || m > 12) return delta < 0 ? "12" : "1";
+  return String(Math.min(12, Math.max(1, m + delta)));
 }
 
 function localToday(): string {
@@ -171,7 +99,7 @@ async function fetchManualItems(url: string): Promise<ManualItem[]> {
 }
 
 export default function NetWorthPage() {
-  const { selectedMonth } = useMonth();
+  const { selectedMonth, setSelectedMonth } = useMonth();
   const { triggerRefresh } = useRefresh();
   const { allRows, allTransfers, loading: expensesLoading, error: expensesError } = useExpensesData();
   const { activeAccounts, labelFor } = useAccounts();
@@ -227,41 +155,6 @@ export default function NetWorthPage() {
   );
   const cashFlow = useMemo(() => summarizeCashFlow(filteredRows, filteredTransfers), [filteredRows, filteredTransfers]);
 
-  const sheetsHistoryByMonth = useMemo<Record<string, number>>(() => {
-    const incomeByMonth: Record<string, number> = {};
-    const expensesByMonth: Record<string, number> = {};
-    allRows.forEach((row) => {
-      const key = parseMonthFromRow(row);
-      if (!key) return;
-      const amount = Number(row.amount || 0);
-      if (!Number.isFinite(amount)) return;
-
-      if (row.expenseType.trim().toLowerCase() === "income") {
-        incomeByMonth[key] = (incomeByMonth[key] ?? 0) + amount;
-      } else {
-        expensesByMonth[key] = (expensesByMonth[key] ?? 0) + amount;
-      }
-    });
-    const out: Record<string, number> = {};
-    Object.keys({ ...incomeByMonth, ...expensesByMonth }).forEach((key) => {
-      out[key] = (incomeByMonth[key] ?? 0) - (expensesByMonth[key] ?? 0);
-    });
-    return out;
-  }, [allRows]);
-
-  const trendData = useMemo<GrowthPoint[]>(() => {
-    const defaultKeys = lastSixMonthKeys();
-    const dynamicKeys = Object.keys(sheetsHistoryByMonth);
-    const keys = [...new Set([...defaultKeys, ...dynamicKeys])]
-      .sort((a, b) => a.localeCompare(b))
-      .slice(-12);
-    return keys.map((key) => ({
-      month: key,
-      label: monthLabel(key),
-      sheetsNetChange:
-        sheetsHistoryByMonth[key] !== undefined ? Number(sheetsHistoryByMonth[key]) : null,
-    }));
-  }, [sheetsHistoryByMonth]);
 
   const accountBalances = useMemo(
     () =>
@@ -626,6 +519,10 @@ export default function NetWorthPage() {
               liabilitiesMom={changes.liabilitiesMom}
               cashFlow={cashFlow}
               monthLabel={shortMonthLabel(selectedMonth)}
+              canPrevMonth={selectedMonth === "full" || Number(selectedMonth) > 1}
+              canNextMonth={selectedMonth === "full" || Number(selectedMonth) < 12}
+              onPrevMonth={() => setSelectedMonth(stepMonth(selectedMonth, -1))}
+              onNextMonth={() => setSelectedMonth(stepMonth(selectedMonth, 1))}
               ready={ready}
             />
           </div>
@@ -637,48 +534,6 @@ export default function NetWorthPage() {
           onAdd={openCreateModal}
           onEdit={openEditById}
         />
-
-        <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
-          <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
-            <h2 className="text-white font-semibold">Monthly Net Change</h2>
-          </div>
-          <div className="p-4 h-[320px]">
-            {trendData.length === 0 ? (
-              <p className="text-sm text-gray-400">No historical trend data available yet.</p>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={trendData} margin={{ top: 6, right: 6, bottom: 6, left: 2 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-                  <XAxis dataKey="label" stroke="#9ca3af" tick={{ fill: "#9ca3af", fontSize: 11 }} />
-                  <YAxis
-                    stroke="#9ca3af"
-                    tick={{ fill: "#9ca3af", fontSize: 11 }}
-                    tickFormatter={(v) => `$${Number(v).toLocaleString()}`}
-                  />
-                  <Tooltip
-                    formatter={(value: number) => [fmtCurrency(Number(value)), "Net change"]}
-                    contentStyle={{
-                      backgroundColor: "#2F2F2F",
-                      border: "1px solid #474747",
-                      borderRadius: "8px",
-                      color: "#e5e7eb",
-                    }}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="sheetsNetChange"
-                    stroke={PIE_COLORS[0]}
-                    strokeWidth={2.5}
-                    connectNulls
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            )}
-            <p className="text-xs text-gray-400 mt-2">
-              Income minus expenses, per month.
-            </p>
-          </div>
-        </div>
 
         {investments && <InvestmentsSection data={investments} labelFor={labelFor} />}
 

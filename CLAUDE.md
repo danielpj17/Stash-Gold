@@ -842,8 +842,7 @@ user-scoped like every cache) rather than walking through partial figures.
 
 `/net-worth`: the hero (net worth, YTD and MoM change, four buckets), Net
 Worth Over Time, four tiles (assets, liabilities, investable, the month's
-cash flow), Account Balances by bucket, Monthly Net Change, then the
-Investments table. On a phone the chart comes right after the hero
+cash flow), Account Balances by bucket, then the Investments table. On a phone the chart comes right after the hero
 (grid placement in `app/net-worth/page.tsx`; DOM order is hero, chart, tiles).
 
 - **One bucketing function** (`lib/netWorth/items.ts`, PURE):
@@ -855,6 +854,9 @@ Investments table. On a phone the chart comes right after the hero
   old page's exactly (account balances + unlinked investments + manual assets
   − manual liabilities). A card typed in by hand AND connected counts twice,
   as before — the user chose that over a hidden rule.
+- **The chart's picker** is a `GlassDropdown` (options may set `indent`):
+  Net Worth, All Accounts (a line per bucket), then each bucket that has
+  items — selectable, charting its total — with its items indented under it.
 - **Investable** = Cash & Bank + Investments − credit card balances (Stash
   card accounts and manual "Credit Card" liabilities; not loans).
 - **Daily snapshots** (`net_worth_snapshots`, migration 019): `/api/plaid/tick`
@@ -876,7 +878,8 @@ Investments table. On a phone the chart comes right after the hero
   Rebuilt days are drawn lighter and say "Estimated". A snapshot day shows the
   snapshot whole; today is always today's (live) figures.
 - Cash flow and savings rate come from `summarizeCashFlow`
-  (`services/netWorthService.ts`) over the month's cached rows. The savings
+  (`services/netWorthService.ts`) over the month's cached rows. The tile's
+  ‹ › steps the shared month (the header dropdown follows), January–December. The savings
   rate counts money moved to investments as not saved — kept as it was.
 - Manual assets and liabilities are added (+), edited and deleted (a row
   opens the modal) in their Account Balances cards; the old table is gone.
