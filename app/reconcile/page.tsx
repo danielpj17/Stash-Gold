@@ -187,6 +187,12 @@ type UserInputtedEntry = {
   rowId?: string;
   unconfirmed?: boolean;
   fromAlert?: boolean;
+  /**
+   * Still pending on an account a bank connection feeds. Pending lines are
+   * not statement rows, so there is nothing to link yet; the posted line
+   * replaces it and links itself (feedLinked). Display only.
+   */
+  pendingAtBank?: boolean;
 };
 
 type AnchorModalState = {
@@ -2040,6 +2046,7 @@ export default function ReconcilePage() {
      */
     const joinParts = (...parts: Array<string | undefined>) =>
       parts.map((p) => p?.trim()).filter(Boolean).join(" • ");
+    const fedAccountIds = new Set(feedAccounts.map((a) => a.accountId));
 
     const expenseEntries: UserInputtedEntry[] = sheetExpenses.map((row, index) => {
       const rowId = (row.rowId ?? "").trim();
@@ -2077,6 +2084,7 @@ export default function ReconcilePage() {
         rowId: rowId || undefined,
         unconfirmed: isUnconfirmed(row),
         fromAlert: row.source === "email",
+        pendingAtBank: Boolean(row.isPending && row.source === "email" && accountId && fedAccountIds.has(accountId)),
       };
     });
 
@@ -2136,6 +2144,12 @@ export default function ReconcilePage() {
          * `claimed ||` back.
          */
         isCompleted: Boolean(status?.isComplete) || feedComplete || autoCompleted || userDismissed,
+        // Every feed line behind it is still pending, and it touches an account
+        // a bank connection feeds. A transfer row has no is_pending of its own.
+        pendingAtBank: Boolean(
+          row.feedPending &&
+            [row.transferFrom, row.transferTo].some((side) => fedAccountIds.has((side ?? "").trim())),
+        ),
         transferFrom: row.transferFrom,
         transferTo: row.transferTo,
         transferLegsClaimed: status?.claimedCount,
@@ -2150,6 +2164,7 @@ export default function ReconcilePage() {
     autoCompletedTransferSignatures,
     claimedRowKeys,
     expenseRowIdsLinkedByExactMatch,
+    feedAccounts,
     feedTransferLegAccounts,
     labelFor,
     sheetExpenses,
@@ -5772,8 +5787,12 @@ export default function ReconcilePage() {
                   <p className="text-gray-400">No rows match your search or account filter.</p>
                 ) : (
                   <div className="space-y-2">
-                    {/* w-[5.25rem] stands in for the Claim + ⋮ cluster. */}
-                    <ColumnLabels left="Recorded" right="Bank transaction" trailing="w-[5.25rem]" />
+                    {/*
+                      A fixed 5.5rem action column (Claim + ⋮), shared with
+                      "Recorded: Matched" below (its Disconnect), so the two
+                      lists' Bank transaction columns line up.
+                    */}
+                    <ColumnLabels left="Recorded" right="Bank transaction" trailing="w-[5.5rem]" />
                     {homeFilteredIncompleteRows.map(({ entry, suggestedBank }, index) => {
                       const match = suggestedBank;
                       const tx = match?.bankTransaction;
@@ -5790,7 +5809,7 @@ export default function ReconcilePage() {
                           key={`${entry.id}-${index}`}
                           className="rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2"
                         >
-                          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start">
+                          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5.5rem] items-start">
                             <div className="min-w-0">
                               <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
                                 Recorded
@@ -5819,13 +5838,20 @@ export default function ReconcilePage() {
                                     {labelFor(tx.accountName)} • {fmtDate(tx.date)} • {fmtMoney(tx.amount)}
                                   </p>
                                 </>
+                              ) : entry.pendingAtBank ? (
+                                <>
+                                  <p className="text-sm text-gray-300 font-medium">Pending at the bank</p>
+                                  <p className="text-xs text-gray-500 mt-0.5">
+                                    Links itself once it posts — nothing to claim yet.
+                                  </p>
+                                </>
                               ) : (
                                 <p className="text-xs text-gray-500">
                                   No suggested statement line yet. Use Claim to pick a statement transaction.
                                 </p>
                               )}
                             </div>
-                            <div className="shrink-0 flex items-center gap-1">
+                            <div className="shrink-0 flex items-center gap-1 md:justify-self-end">
                               <button
                                 type="button"
                                 onClick={() => openUserStatementClaimModal(entry)}
@@ -5917,7 +5943,7 @@ export default function ReconcilePage() {
                   <p className="text-gray-400">No rows match your search or account filter.</p>
                 ) : (
                   <div className="space-y-2">
-                    <ColumnLabels left="Recorded" right="Bank transaction" />
+                    <ColumnLabels left="Recorded" right="Bank transaction" trailing="w-[5.5rem]" />
                     {homeFilteredMatchedGroups.slice(0, homeMatchedVisible).map((group) => {
                       const match = group.matches[0];
                       const transfer = match.matchedSheetTransfer;
@@ -5940,31 +5966,44 @@ export default function ReconcilePage() {
                       const awaitingOtherLeg =
                         legs.length === 1 && transferStatus?.expectedLegs === 2 && !transferStatus.isComplete;
                       const dismissalNote = dismissalNotesById[idForTx(match.bankTransaction)];
-                      const bankLine = (leg: MatchResult) => {
-                        const tx = leg.bankTransaction;
-                        const rowId = idForTx(tx);
+                      const disconnectButton = (leg: MatchResult) => {
+                        const rowId = idForTx(leg.bankTransaction);
                         return (
-                          <div key={rowId} className="flex items-start gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleDisconnectSheetLink(leg)}
+                            disabled={processingId === rowId}
+                            className="shrink-0 p-1.5 rounded-md text-orange-300/90 hover:text-orange-200 hover:bg-orange-500/10 disabled:opacity-60 transition-colors"
+                            title="Remove this link and reopen this bank line"
+                            aria-label="Disconnect this bank line"
+                          >
+                            {processingId === rowId ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Link2Off className="w-4 h-4" />
+                            )}
+                          </button>
+                        );
+                      };
+                      // An expanded multi-line tile keeps each line's Disconnect
+                      // beside it. A single line's sits in the action column
+                      // from md up, and beside the line on a phone, where the
+                      // columns stack.
+                      const bankLine = (leg: MatchResult, inlineButton: boolean | "phone") => {
+                        const tx = leg.bankTransaction;
+                        return (
+                          <div key={idForTx(tx)} className="flex items-start gap-2">
                             <div className="min-w-0 flex-1">
                               <BankLineDescription tx={tx} className="text-gray-200 truncate" />
                               <p className="text-xs text-gray-400 mt-0.5">
                                 {labelFor(tx.accountName)} • {fmtDate(tx.date)} • {fmtMoney(tx.amount)}
                               </p>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => void handleDisconnectSheetLink(leg)}
-                              disabled={processingId === rowId}
-                              className="shrink-0 p-1.5 rounded-md text-orange-300/90 hover:text-orange-200 hover:bg-orange-500/10 disabled:opacity-60 transition-colors"
-                              title="Remove this link and reopen this bank line"
-                              aria-label="Disconnect this bank line"
-                            >
-                              {processingId === rowId ? (
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                              ) : (
-                                <Link2Off className="w-4 h-4" />
-                              )}
-                            </button>
+                            {inlineButton === "phone" ? (
+                              <span className="md:hidden">{disconnectButton(leg)}</span>
+                            ) : (
+                              inlineButton && disconnectButton(leg)
+                            )}
                           </div>
                         );
                       };
@@ -5973,7 +6012,7 @@ export default function ReconcilePage() {
                           key={group.key}
                           className="rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2"
                         >
-                          <div className="grid gap-3 md:grid-cols-2 items-start">
+                          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5.5rem] items-start">
                             <div className="min-w-0">
                               <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
                                 Recorded
@@ -6035,7 +6074,7 @@ export default function ReconcilePage() {
                                     />
                                   </button>
                                   {expanded ? (
-                                    <div className="mt-2 space-y-2">{legs.map(bankLine)}</div>
+                                    <div className="mt-2 space-y-2">{legs.map((leg) => bankLine(leg, true))}</div>
                                   ) : (
                                     <p className="text-xs text-gray-400 mt-1 truncate">
                                       {legs
@@ -6049,13 +6088,15 @@ export default function ReconcilePage() {
                                 </>
                               ) : (
                                 <>
-                                  {bankLine(match)}
+                                  {bankLine(match, "phone")}
                                   {awaitingOtherLeg && (
                                     <p className="text-xs text-gray-500 mt-1.5">Other side not matched yet</p>
                                   )}
                                 </>
                               )}
                             </div>
+                            {/* The action column, the same 5.5rem as Unmatched's Claim + ⋮. */}
+                            <div className="hidden md:flex md:justify-end">{!multi && disconnectButton(match)}</div>
                           </div>
                         </div>
                       );

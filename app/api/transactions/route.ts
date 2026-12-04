@@ -34,9 +34,24 @@ export async function GET(request: NextRequest) {
         ? ((await sql(
             // Scoped to the household, not the acting user: in a shared Stash
             // both people get one combined list, which is the whole point.
-            `SELECT ${TRANSFER_SELECT_FIELDS}
+            //
+            // feedPending: a transfer row never carries is_pending itself, so
+            // "still pending at the bank" comes from its bank-feed lines — true
+            // when every feed version pointing at it is pending (a posted one
+            // makes it false; no feed line leaves it NULL). One aggregate over
+            // the scope's feed events, not a probe per row. Reconcile labels
+            // such a row "Pending at the bank". Display only.
+            `SELECT ${TRANSFER_SELECT_FIELDS},
+                    fp.feed_pending AS "feedPending"
              FROM transactions t
              ${TRANSACTION_JOINS}
+             LEFT JOIN (
+               SELECT e.transaction_id,
+                      bool_and(COALESCE((e.parsed ->> 'isPending')::boolean, false)) AS feed_pending
+                 FROM email_events e
+                WHERE e.user_id = $1 AND e.feed = 'plaid' AND e.transaction_id IS NOT NULL
+                GROUP BY e.transaction_id
+             ) fp ON fp.transaction_id = t.id
              WHERE t.user_id = $1 AND t.kind = 'transfer'
              ORDER BY t.created_at ASC, t.id ASC`,
             [userId],

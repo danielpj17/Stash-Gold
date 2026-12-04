@@ -356,6 +356,12 @@ export type TransferRow = {
   /** 'needs_review' = an email transfer waiting on "Which Venmo account?". */
   reviewStatus?: "needs_review" | "confirmed";
   duplicateOf?: string | null;
+  /**
+   * Every bank-feed line behind this transfer is still pending (list GET
+   * only; see /api/transactions). Transfer rows have no is_pending of their
+   * own. Display only: Reconcile's "Pending at the bank".
+   */
+  feedPending?: boolean;
 };
 
 function normalizeTransferRow(raw: Record<string, unknown>): TransferRow {
@@ -395,6 +401,7 @@ function normalizeTransferRow(raw: Record<string, unknown>): TransferRow {
     reviewStatus:
       raw.reviewStatus === "needs_review" || raw.reviewStatus === "confirmed" ? raw.reviewStatus : undefined,
     duplicateOf: typeof raw.duplicateOf === "string" ? raw.duplicateOf : undefined,
+    feedPending: raw.feedPending === true,
   };
 }
 

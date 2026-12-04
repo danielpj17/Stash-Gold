@@ -445,7 +445,13 @@ them to whatever CSV rows the request carried, in one `findMatches` run.
   refetch balances. What Plaid's bank check finds comes minutes later.
 - **Pending lines are not statement rows.** A transfer whose Plaid lines are
   still pending shows as unmatched until they post; the posted line names its
-  pending one, so it lands on the same row (`decideFeedSibling`).
+  pending one, so it lands on the same row (`decideFeedSibling`). Until then
+  the row reads **Pending at the bank** in its bank column (`pendingAtBank`,
+  display only) instead of "No suggested statement line yet", so nobody
+  Claims a wrong line meanwhile: an email-sourced `isPending` expense/income
+  row on a fed account, or a transfer touching a fed account whose feed lines
+  are all still pending (`feedPending` from `/api/transactions`, since a
+  transfer row never sets `is_pending`).
 - **When it runs**: `rematchAllStoredAccounts` includes every account from
   `/api/reconciliation/feed-accounts`, and the page re-matches just those once
   per load (new lines arrive all day). `only` limits a rematch to some accounts.
