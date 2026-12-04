@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { auth } from "@/auth";
 import Providers from "@/components/Providers";
+import { isDemo } from "@/lib/demo";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -40,6 +41,12 @@ export default async function RootLayout({
     <html lang="en">
       <body className="min-h-screen bg-charcoal">
         <Providers session={session}>{children}</Providers>
+        {/* The demo deployment only (lib/demo.ts): say so on every page. */}
+        {isDemo() && (
+          <div className="fixed bottom-20 right-3 lg:bottom-3 z-50 pointer-events-none rounded-full border border-[#50C878]/40 bg-[#1A1A1A]/90 px-3 py-1 text-[11px] text-[#50C878] shadow">
+            Demo · made-up data
+          </div>
+        )}
       </body>
     </html>
   );

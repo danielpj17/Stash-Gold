@@ -148,10 +148,13 @@ function formatAcquiredDate(dateValue?: string | null): string {
   if (!dateValue) return "—";
   const parsed = new Date(dateValue);
   if (Number.isNaN(parsed.getTime())) return dateValue;
+  // A DATE column: a calendar day stored as UTC midnight. Formatting it in the
+  // viewer's zone showed the day before anywhere west of Greenwich.
   return parsed.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
+    timeZone: "UTC",
   });
 }
 

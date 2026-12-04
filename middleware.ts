@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { DEMO_BLOCKED_MESSAGE, isDemo, isDemoBlocked } from "@/lib/demo";
 
 /**
  * Cookie-presence gate. This is UX, not security.
@@ -24,10 +25,19 @@ const PUBLIC_PREFIXES = [
   // The scheduler's tick: a hint too, throttled per connection in the
   // database, and bearer-checked once PLAID_TICK_SECRET is set.
   "/api/plaid/tick",
+  // The demo's one-click sign-in. It answers 404 unless this deployment IS
+  // the demo (lib/demo.ts), so on the real one it opens nothing.
+  "/api/demo",
 ];
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+
+  // On the demo deployment only: refuse what reaches outside Stash before
+  // any other rule, the public routes included (docs/demo.md).
+  if (isDemo() && isDemoBlocked(pathname, req.method)) {
+    return NextResponse.json({ error: DEMO_BLOCKED_MESSAGE }, { status: 403 });
+  }
 
   if (PUBLIC_PREFIXES.some((p) => pathname.startsWith(p))) {
     return NextResponse.next();

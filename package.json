@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev -H localhost",
+    "dev:demo": "node scripts/dev-demo.mjs",
+    "demo:seed": "vite-node -c vitest.config.mts scripts/seed-demo.ts",
     "build": "next build",
     "start": "next start",
     "generate-icons": "node scripts/generate-icons.mjs",

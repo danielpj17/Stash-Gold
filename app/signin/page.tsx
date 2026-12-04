@@ -3,7 +3,8 @@
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { signIn } from "next-auth/react";
-import { Loader2, Mail } from "lucide-react";
+import { Loader2, Mail, Sparkles } from "lucide-react";
+import { isDemo } from "@/lib/demo";
 
 const ERROR_MESSAGES: Record<string, string> = {
   // Covers both paths: a mistyped code and a stale link land here.
@@ -11,7 +12,45 @@ const ERROR_MESSAGES: Record<string, string> = {
     "That code or link didn't work — it may have expired, already been used, or been mistyped. Request a new one below.",
   EmailSignin: "Couldn't send the sign-in email. Check the address and try again.",
   Configuration: "Sign-in isn't configured correctly on the server.",
+  DemoNotSeeded: "The demo has no data yet. Run `npm run demo:seed` against the demo database.",
+  DemoFailed: "Couldn't open the demo. Try again in a moment.",
 };
+
+/**
+ * The demo deployment's way in (lib/demo.ts): one button, no email. A plain
+ * form POST, so it works before any JavaScript has loaded.
+ */
+function DemoSignIn() {
+  const params = useSearchParams();
+  const errorCode = params.get("error");
+  const message = errorCode ? ERROR_MESSAGES[errorCode] ?? "Sign-in failed." : "";
+
+  return (
+    <div className="w-full max-w-sm rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
+      <div className="px-5 py-4 bg-[#353535] border-b border-charcoal-dark">
+        <h1 className="text-white text-lg font-semibold">Stash demo</h1>
+        <p className="text-gray-400 text-sm mt-1">
+          A personal finance dashboard with a budget, reconciliation and net worth. Every account and
+          transaction here is made up.
+        </p>
+      </div>
+      <form method="post" action="/api/demo/signin" className="p-5 space-y-4">
+        {message && <p className="text-red-400 text-sm">{message}</p>}
+        <button
+          type="submit"
+          className="w-full flex items-center justify-center gap-2 rounded-md bg-[#50C878] px-4 py-2 font-semibold text-charcoal hover:brightness-110 transition"
+        >
+          <Sparkles className="w-4 h-4" />
+          Try the demo
+        </button>
+        <p className="text-xs text-gray-500">
+          Click around freely. Anyone else trying the demo sees the same data, and it&apos;s reset from
+          time to time.
+        </p>
+      </form>
+    </div>
+  );
+}
 
 function SignInForm() {
   const params = useSearchParams();
@@ -110,9 +149,7 @@ export default function SignInPage() {
   return (
     <main className="min-h-screen flex items-center justify-center bg-charcoal p-4">
       {/* useSearchParams needs a Suspense boundary during prerender. */}
-      <Suspense fallback={null}>
-        <SignInForm />
-      </Suspense>
+      <Suspense fallback={null}>{isDemo() ? <DemoSignIn /> : <SignInForm />}</Suspense>
     </main>
   );
 }

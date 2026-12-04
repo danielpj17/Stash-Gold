@@ -49,6 +49,9 @@ const securityHeaders = [
 const nextConfig = {
   // Don't advertise the framework in every response.
   poweredByHeader: false,
+  // `npm run dev:demo` builds into its own folder so it can run beside the
+  // real dev server (scripts/dev-demo.mjs). Unset everywhere else.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   // Stash never uses next/image, so the /_next/image optimizer has no job.
   // Turned off it answers 404 (and Vercel provisions no optimizer), which
   // takes the image-optimizer advisories open on Next 14 off the table:

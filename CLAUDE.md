@@ -13,6 +13,11 @@ node --env-file=.env.local scripts/verify-alpaca.mjs [SYMBOLS]   # live-price fe
 ```
 
 ```bash
+npm run demo:seed   # (re)fill the DEMO database from .env.demo.local — never .env.local
+npm run dev:demo    # the app on :3100 against the demo database, real keys blanked
+```
+
+```bash
 npm test                         # Vitest: pure email-sync modules (parsers, merchantKey, decide…)
 npm run email:post -- <fixture>  # POST a fixture email to /api/ingest/email (needs STASH_TOKEN)
 npm run email:export -- <gmail_message_id>   # scrub a real alert into a parser fixture
@@ -23,8 +28,9 @@ npm run email:link-venmo-payers [-- --apply]  # link past received Venmo payment
 `npm test` covers only the pure email-sync modules (`lib/email/**/*.test.ts`),
 the bank feed's mapping, decisions, balances and investment holdings
 (`lib/plaid/*.test.ts`), live prices (`lib/quotes/*.test.ts`), Sync
-status's tallies (`lib/syncStatus.test.ts`) and the dashboard's budget-load
-retry rule (`lib/budgetLoad.test.ts`);
+status's tallies (`lib/syncStatus.test.ts`), the dashboard's budget-load
+retry rule (`lib/budgetLoad.test.ts`) and what the demo refuses
+(`lib/demo.test.ts`);
 everything else is verified manually in the browser. There is **no ESLint**
 (it was never configured, and was removed with its vulnerable deps — see
 `docs/security.md`); `next build` is the real typecheck gate.
@@ -648,6 +654,34 @@ rationale: `docs/plaid-setup.md`.
   (`PLAID_REDIRECT_URI`), which re-opens Link with the link token kept in
   sessionStorage, tagged with the user id. Connect from a browser, not the
   installed PWA (its own cookie jar can't receive the return).
+
+### Demo deployment
+
+A second Vercel project runs this same code against a separate Neon
+database of made-up data, for showing Stash to people (`docs/demo.md`). One
+build-time switch, `NEXT_PUBLIC_STASH_DEMO=1` (`lib/demo.ts`), **never set on
+the real deployment**:
+
+- **Try the demo** (`/api/demo/signin`, 404 elsewhere) replaces email sign-in.
+  It writes an ordinary Auth.js `sessions` row and cookie for
+  `demo@stash.example`, so `requireUser()` needs no change.
+- `middleware.ts` refuses (403) everything that reaches outside Stash or
+  would attach something real: email sign-in, `/api/ingest/*`, all of
+  `/api/plaid/*` except the plain list, and writes to push/tokens/household.
+  The rule is `isDemoBlocked`, unit-tested.
+- `scripts/seed-demo.ts` builds the data from `.env.demo.local` only, and
+  refuses if that database has any user but the demo person, or is
+  `.env.local`'s. It stores bank statements but not matches: press Re-match
+  once after seeding (on an account's page). Transfers never auto-match, so it
+  stores approvals for those older than 12 days, as transfer-claims would. Its fake brokerage `plaid_items` row has no real token
+  and is never synced. Every person and merchant in it is invented (public
+  repo); its stocks are real (AAPL, GOOG, …), priced from Alpaca at seed
+  time and live on the demo when it has its own paper keys.
+- `npm run dev:demo` blanks every `.env.local` variable before applying the
+  demo file (Next never overrides a variable that's already set, even to ""),
+  and builds into `.next-demo` (`distDir` from `NEXT_DIST_DIR`).
+- **UI changes are verified headlessly against the demo on :3100**, never by
+  driving the user's own browser and never against the real database.
 
 ### State Management
 

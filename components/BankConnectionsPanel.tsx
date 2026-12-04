@@ -7,6 +7,7 @@ import { AlertTriangle, KeyRound, Landmark, Loader2, Pencil, Plus, RefreshCw, Tr
 import { useAccounts } from "@/contexts/AccountsContext";
 import { useRefresh } from "@/contexts/RefreshContext";
 import CopyValue from "@/components/CopyValue";
+import { isDemo } from "@/lib/demo";
 import { clearPendingLink, openPlaidLink, savePendingLink } from "@/lib/plaidLink";
 import { PLAID_USE_CASE } from "@/lib/plaidSignup";
 
@@ -371,6 +372,14 @@ export default function BankConnectionsPanel() {
   }
 
   if (state && !state.configured) {
+    if (isDemo()) {
+      return (
+        <p className="text-sm text-gray-400">
+          Connecting a bank is turned off in the demo. In a real Stash, each bank&apos;s posted transactions arrive
+          here through Plaid and fill in what alert emails miss.
+        </p>
+      );
+    }
     return (
       <p className="text-sm text-gray-400">
         Bank connections aren&apos;t set up on this deployment yet. The Plaid keys go in the server&apos;s environment —

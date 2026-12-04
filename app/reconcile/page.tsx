@@ -390,6 +390,11 @@ function fmtMoney(amount: number): string {
 
 function fmtDate(raw?: string): string {
   if (!raw) return "—";
+  // A bare YYYY-MM-DD (every parsed bank line) is a calendar date, not an
+  // instant: new Date() would read it as UTC midnight and show the day
+  // before anywhere west of Greenwich. Display only; hashes never see this.
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+  if (dateOnly) return `${Number(dateOnly[2])}/${Number(dateOnly[3])}/${dateOnly[1]}`;
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return raw;
   return d.toLocaleDateString("en-US");
@@ -3839,7 +3844,7 @@ export default function ReconcilePage() {
   const handleRematchFromSheet = useCallback(async () => {
     if (typeof window !== "undefined") {
       const ok = window.confirm(
-        "Re-match all uploaded statements against your current Google Sheet?\n\nThis links bank transactions to expenses you've added since the last upload. Exact matches move to \"Matched\"; the rest become suggested matches you can bulk-approve. Nothing is removed.",
+        "Re-match all uploaded statements against what's recorded?\n\nThis links bank transactions to entries recorded since the last upload. Exact matches move to \"Matched\"; the rest become suggested matches you can bulk-approve. Nothing is removed.",
       );
       if (!ok) return;
     }
@@ -5624,13 +5629,13 @@ export default function ReconcilePage() {
                 <div className="flex items-center gap-2 flex-wrap">
                   <button
                     type="button"
-                    title="Re-match all uploaded statements against your current Google Sheet. Links bank lines to expenses you've added since uploading; exact matches move to Matched, the rest become suggested matches you can bulk-approve."
+                    title="Re-match all uploaded statements against what's recorded. Links bank lines to entries recorded since uploading; exact matches move to Matched, the rest become suggested matches you can bulk-approve."
                     onClick={() => void handleRematchFromSheet()}
                     disabled={rematching}
                     className="flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs text-accent hover:bg-accent/20 transition-colors disabled:opacity-50"
                   >
                     {rematching && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    Re-match from sheet
+                    Re-match
                   </button>
                   <button
                     type="button"
