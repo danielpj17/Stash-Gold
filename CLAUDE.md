@@ -706,6 +706,13 @@ cached `/api/*` including `/api/auth/session`, which on a shared device serves
 one user's data into another's session. Sign-out purges localStorage and Cache
 Storage before redirecting.
 
+**Caches are read in a `useLayoutEffect`, never during render.** Pages open on
+the last data shown and then update, but the server can't see localStorage: a
+`useState` initializer or `useMemo` that reads it renders differently from the
+server's HTML, and React throws that HTML away (a hydration mismatch on every
+load). A layout effect runs after hydration and before the first paint, so
+the cached numbers still appear on the first frame.
+
 Three one-time localStorage→Neon migrations were **removed**, not scoped: they
 read unscoped keys and *wrote* the result to the server, so on a shared browser
 they would have pushed one user's budget or reconciliation state into another's
@@ -871,8 +878,10 @@ Investments table. On a phone the chart comes right after the hero
 - Cash flow and savings rate come from `summarizeCashFlow`
   (`services/netWorthService.ts`) over the month's cached rows. The savings
   rate counts money moved to investments as not saved — kept as it was.
-- Manual assets and liabilities are added (+) and edited (a row) in their
-  Account Balances cards; the old table is gone.
+- Manual assets and liabilities are added (+), edited and deleted (a row
+  opens the modal) in their Account Balances cards; the old table is gone.
+  `DELETE /api/assets?id=` / `/api/liabilities?id=` scope on `userId`; past
+  snapshots keep a deleted item as that day saw it.
 
 ### CSV formats
 

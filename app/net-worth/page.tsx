@@ -467,6 +467,7 @@ export default function NetWorthPage() {
   const openCreateModal = (tab: "assets" | "liabilities") => {
     setManualFormMode("create");
     setManualFormTab(tab);
+    setTableError(null);
     resetManualForm(tab);
     setManualModalOpen(true);
   };
@@ -474,6 +475,7 @@ export default function NetWorthPage() {
   const openEditModal = (item: ManualItem, tab: "assets" | "liabilities") => {
     setManualFormMode("edit");
     setManualFormTab(tab);
+    setTableError(null);
     const details = item.details && typeof item.details === "object" ? item.details : {};
     const detailStrings: Record<string, string> = {};
     Object.entries(details).forEach(([key, value]) => {
@@ -541,6 +543,30 @@ export default function NetWorthPage() {
       await Promise.all([loadManualTables(), loadHistory()]);
     } catch (err) {
       setTableError(err instanceof Error ? err.message : `Failed to save ${manualFormTab}`);
+    } finally {
+      setSavingRow(null);
+    }
+  };
+
+  const deleteManualItem = async () => {
+    const id = manualForm.id;
+    if (!id) return;
+    const noun = manualFormTab === "assets" ? "asset" : "liability";
+    if (!window.confirm(`Delete "${manualForm.name.trim() || `this ${noun}`}"? It leaves your net worth from today on.`)) return;
+    const apiPath = manualFormTab === "assets" ? "/api/assets" : "/api/liabilities";
+    setSavingRow(`delete:${id}`);
+    setTableError(null);
+    try {
+      const res = await fetch(`${apiPath}?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      // Already gone (another tab, the other person in the household): the same outcome.
+      if (!res.ok && res.status !== 404) {
+        const err = await res.json().catch(() => ({ error: res.statusText }));
+        throw new Error(err.error || `Failed to delete ${noun}`);
+      }
+      setManualModalOpen(false);
+      await Promise.all([loadManualTables(), loadHistory()]);
+    } catch (err) {
+      setTableError(err instanceof Error ? err.message : `Failed to delete ${noun}`);
     } finally {
       setSavingRow(null);
     }
@@ -916,7 +942,20 @@ export default function NetWorthPage() {
                   </label>
                 )}
               </div>
+              {tableError && (
+                <p className="px-4 pb-2 text-sm text-red-400">{tableError}</p>
+              )}
               <div className="px-4 py-3 border-t border-charcoal-dark flex justify-end gap-2 bg-[#252525]">
+                {manualFormMode === "edit" && manualForm.id && (
+                  <button
+                    type="button"
+                    onClick={deleteManualItem}
+                    disabled={Boolean(savingRow)}
+                    className="mr-auto px-3 py-1.5 rounded-md text-[#FF5C5C] hover:bg-[#FF5C5C]/10 disabled:opacity-50"
+                  >
+                    {savingRow === `delete:${manualForm.id}` ? "Deleting..." : "Delete"}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setManualModalOpen(false)}

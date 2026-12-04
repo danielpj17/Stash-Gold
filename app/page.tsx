@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useLayoutEffect, useState, useMemo, useCallback } from "react";
 import Link from "next/link";
 import { X, Save, PlusCircle, Loader2, Plus } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
@@ -336,9 +336,10 @@ export default function BudgetPage() {
   const userId = session?.user?.id ?? null;
   const { activeAccounts, labelFor } = useAccounts();
 
-  const [allBudgets, setAllBudgets] = useState<MonthlyBudgets | null>(() =>
-    readBudgetCache(userId),
-  );
+  // Filled from the cache by the layout effect below, before the first paint —
+  // not here, where it would differ from the server's render (which can't see
+  // localStorage) and break hydration. See ExpensesDataContext.
+  const [allBudgets, setAllBudgets] = useState<MonthlyBudgets | null>(null);
   // True only once budgets are confirmed loaded from the server this session. Cached budgets
   // are shown immediately, but editing/saving stays blocked until this is true — a save PUTs
   // the entire store, so we must not overwrite Neon based on stale cache.
@@ -432,8 +433,9 @@ export default function BudgetPage() {
     };
   }, [hasLoadError, triggerRefresh]);
 
-  // Drop the previous user's cached budgets if the signed-in user changes.
-  useEffect(() => {
+  // Show this user's cached budgets before the first paint, and drop the
+  // previous user's if the signed-in user changes.
+  useLayoutEffect(() => {
     setAllBudgets(readBudgetCache(userId));
     setBudgetsConfirmed(false);
   }, [userId]);

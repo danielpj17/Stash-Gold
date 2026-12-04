@@ -18,9 +18,13 @@ export const CACHE_KEYS = {
  * Namespace a cache key by user.
  *
  * Returns null when there is no user yet — callers must treat that as
- * "no cache available", never as "cache is empty". The distinction matters
- * because `useSession()` resolves after the first render, and a `useState`
- * initializer that reads cache runs before it.
+ * "no cache available", never as "cache is empty".
+ *
+ * Read a cache in a `useLayoutEffect`, never during render (a `useState`
+ * initializer or `useMemo`). The server can't see localStorage, so a render
+ * that reads it differs from the server's HTML and breaks hydration; a layout
+ * effect runs after hydration but before the browser paints, so cached data
+ * still shows on the first frame.
  */
 export function userScopedKey(base: string, userId: string | null | undefined): string | null {
   if (!userId) return null;

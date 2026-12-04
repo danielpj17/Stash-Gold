@@ -5,6 +5,7 @@ import {
   useContext,
   useState,
   useEffect,
+  useLayoutEffect,
   type ReactNode,
 } from "react";
 import { useSession } from "next-auth/react";
@@ -33,31 +34,34 @@ type CachedData = {
  * On return visits, renders immediately from localStorage while revalidating in the background.
  *
  * The cache is keyed by user id. The root layout seeds SessionProvider from the
- * server, so the id is already available in these useState initializers — no
- * empty flash while the session resolves.
+ * server, so the id is known on the very first render — no empty flash while
+ * the session resolves.
+ *
+ * The cache is read in a layout effect, not in the useState initializers. The
+ * server can't see localStorage, so it renders the empty/loading state; reading
+ * the cache during the browser's first render made that render differ from the
+ * server's HTML (a hydration mismatch, which makes React throw the server HTML
+ * away and redraw). A layout effect runs after hydration but before the browser
+ * paints, so the cached rows still appear on the first frame React draws.
  */
 export function ExpensesDataProvider({ children }: { children: ReactNode }) {
   const { refreshKey } = useRefresh();
   const { data: session, status } = useSession();
   const userId = session?.user?.id ?? null;
 
-  const [allRows, setAllRows] = useState<SheetRow[]>(
-    () => readScopedCache<CachedData>(CACHE_KEYS.expenses, userId)?.allRows ?? [],
-  );
-  const [allTransfers, setAllTransfers] = useState<TransferRow[]>(
-    () => readScopedCache<CachedData>(CACHE_KEYS.expenses, userId)?.allTransfers ?? [],
-  );
-  const [loading, setLoading] = useState(
-    () => readScopedCache<CachedData>(CACHE_KEYS.expenses, userId) === null,
-  );
+  const [allRows, setAllRows] = useState<SheetRow[]>([]);
+  const [allTransfers, setAllTransfers] = useState<TransferRow[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Swap in the new user's cached data if the signed-in user changes without a
-  // full reload; drop the previous user's rows immediately either way.
-  useEffect(() => {
+  // Show this user's cached data before the first paint, and swap it in if the
+  // signed-in user changes without a full reload; drop the previous user's
+  // rows immediately either way.
+  useLayoutEffect(() => {
     const cached = readScopedCache<CachedData>(CACHE_KEYS.expenses, userId);
     setAllRows(cached?.allRows ?? []);
     setAllTransfers(cached?.allTransfers ?? []);
+    if (cached) setLoading(false);
   }, [userId]);
 
   useEffect(() => {

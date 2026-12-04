@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useCallback, useEffect, useRef } from "react";
+import { useMemo, useState, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import Papa from "papaparse";
 import { ArrowLeft, Ban, BookmarkCheck, Brain, Check, ChevronDown, DollarSign, Filter, History, Link2Off, ListFilter, Loader2, Pencil, PlusCircle, RefreshCw, Search, Trash2, Upload, Wallet, X } from "lucide-react";
@@ -1711,11 +1711,12 @@ export default function ReconcilePage() {
    * through several wrong figures in the first second. Until all of them are
    * in, the page shows these instead, so a visit opens on last time's numbers
    * and moves only by what actually changed since.
+   *
+   * Read in a layout effect (after hydration, before the first paint) rather
+   * than during render, where it would differ from the server's render, which
+   * can't see localStorage. See ExpensesDataContext.
    */
-  const cachedBalances = useMemo(
-    () => readScopedCache<CachedReconcileBalances>(CACHE_KEYS.reconcileBalances, userId),
-    [userId],
-  );
+  const [cachedBalances, setCachedBalances] = useState<CachedReconcileBalances | null>(null);
 
   const anchorByAccount = useMemo(() => {
     const map = new Map<string, AccountAnchor>();
@@ -1732,10 +1733,15 @@ export default function ReconcilePage() {
    */
   // Seeded from the cache so the account header's bank line ("From … via
   // Plaid") and reversed-direction check don't pop in after the fetch.
-  const [statementInputs, setStatementInputs] = useState<StatementBalanceInputs | null>(
-    () => cachedBalances?.statementInputs ?? null,
-  );
+  const [statementInputs, setStatementInputs] = useState<StatementBalanceInputs | null>(null);
   const [statementInputsLoaded, setStatementInputsLoaded] = useState(false);
+
+  useLayoutEffect(() => {
+    const cached = readScopedCache<CachedReconcileBalances>(CACHE_KEYS.reconcileBalances, userId);
+    setCachedBalances(cached);
+    // Only seeds: a summary already fetched is never replaced by the cache's.
+    setStatementInputs((current) => current ?? cached?.statementInputs ?? null);
+  }, [userId]);
 
   const refreshStatementInputs = useCallback(async () => {
     try {

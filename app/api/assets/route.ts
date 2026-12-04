@@ -165,3 +165,31 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: message }, { status: 502 });
   }
 }
+
+/**
+ * DELETE ?id=<id> — remove one asset typed in by hand (Net Worth's edit
+ * modal). Scoped on `userId`: the id is client-generated text, so it only
+ * ever addresses a row in this household. Past daily snapshots keep it as
+ * that day saw it.
+ */
+export async function DELETE(request: NextRequest) {
+  const ctx = await requireUser();
+  if (isErrorResponse(ctx)) return ctx;
+  const { sql, userId } = ctx;
+
+  const id = (request.nextUrl.searchParams.get("id") ?? "").trim();
+  if (!id) return NextResponse.json({ error: "Missing id" }, { status: 400 });
+
+  try {
+    const rows = await sql`
+      DELETE FROM manual_assets
+      WHERE user_id = ${userId} AND id = ${id}
+      RETURNING id
+    `;
+    if (rows.length === 0) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("Assets DELETE error:", errorMessage(err));
+    return NextResponse.json({ error: "Failed to delete asset" }, { status: 502 });
+  }
+}
