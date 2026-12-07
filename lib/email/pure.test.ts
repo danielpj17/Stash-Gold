@@ -92,6 +92,19 @@ describe("rules", () => {
       shortlist: ["Dates"],
     });
   });
+  it("a shortlist set on the screen replaces the stored one, and always holds the pick", () => {
+    const listed = { ...m, mode: "ask_shortlist" as const, shortlist: ["Gas", "Groceries"] };
+    expect(
+      ruleAfterAnswer(listed, { category: "Dates", addToShortlist: true, shortlist: ["Groceries", "Gifts", "Gifts", "Income", "Snacks"] }),
+    ).toMatchObject({ mode: "ask_shortlist", shortlist: ["Groceries", "Gifts", "Dates"] });
+    expect(ruleAfterAnswer(listed, { category: "Gas", addToShortlist: true, shortlist: [] })).toMatchObject({
+      shortlist: ["Gas"],
+    });
+    // Without a list, the pick joins what's stored (unchanged behavior).
+    expect(ruleAfterAnswer(listed, { category: "Dates", addToShortlist: true })).toMatchObject({
+      shortlist: ["Gas", "Groceries", "Dates"],
+    });
+  });
   it("people (Venmo) are never guessed and never get a remembered default", () => {
     const person = { person: true };
     // No default saved from an ordinary answer…

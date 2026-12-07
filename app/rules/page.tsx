@@ -360,7 +360,7 @@ export default function RulesPage() {
                       {m.mode === "ask_shortlist" && (
                         <div>
                           <span className="block text-xs text-gray-400 mb-1">Shortlist (&quot;Other&quot; is always offered)</span>
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex flex-wrap gap-2 sm:gap-1.5">
                             {EXPENSE_CATEGORIES.map((c) => {
                               const on = m.shortlist.includes(c);
                               return (
@@ -371,7 +371,7 @@ export default function RulesPage() {
                                   onClick={() =>
                                     void save(m, { shortlist: on ? m.shortlist.filter((x) => x !== c) : [...m.shortlist, c] })
                                   }
-                                  className={`px-2 py-1 rounded-full text-xs border transition ${
+                                  className={`px-3 py-1.5 text-[13px] sm:px-2 sm:py-1 sm:text-xs rounded-full border transition ${
                                     on ? "bg-[#50C878]/15 border-[#50C878]/50 text-[#50C878]" : "border-charcoal-dark text-gray-400 hover:text-white"
                                   }`}
                                 >

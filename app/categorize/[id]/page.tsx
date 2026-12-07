@@ -8,7 +8,7 @@ import DashboardLayout from "@/components/DashboardLayout";
 import ToggleRow from "@/components/ToggleRow";
 import { useAccounts } from "@/contexts/AccountsContext";
 import { useRefresh } from "@/contexts/RefreshContext";
-import { EXPENSE_TYPE_OPTIONS, CATEGORY_COLORS } from "@/lib/constants";
+import { EXPENSE_CATEGORIES, EXPENSE_TYPE_OPTIONS, CATEGORY_COLORS } from "@/lib/constants";
 import { EMAIL_SYNC_CONFIG } from "@/lib/email/config";
 import { amountChangeLabel, fmtCents, fmtDollars } from "@/lib/emailSyncLabels";
 
@@ -73,6 +73,8 @@ export default function CategorizeItemPage() {
   const [showAll, setShowAll] = useState(false);
   const [always, setAlways] = useState(false);
   const [addToShortlist, setAddToShortlist] = useState(false);
+  // The shortlist as set here, sent whole with the pick (which is always added).
+  const [shortlistPicks, setShortlistPicks] = useState<string[]>([]);
   const [alreadyFiled, setAlreadyFiled] = useState<{ category: string | null; by: string | null; you: boolean } | null>(
     null,
   );
@@ -155,7 +157,14 @@ export default function CategorizeItemPage() {
         const res = await fetch(`/api/categorize/${encodeURIComponent(id)}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ category, always, addToShortlist, ...descriptionPatch, ...amountPatch }),
+          body: JSON.stringify({
+            category,
+            always,
+            addToShortlist,
+            ...(addToShortlist ? { shortlist: shortlistPicks } : {}),
+            ...descriptionPatch,
+            ...amountPatch,
+          }),
         });
         const data = await res.json().catch(() => ({}));
         if (res.status === 409) {
@@ -171,7 +180,7 @@ export default function CategorizeItemPage() {
         setBusy(false);
       }
     },
-    [id, always, addToShortlist, descriptionPatch, amountPatch, finalInvalid, router, triggerRefresh],
+    [id, always, addToShortlist, shortlistPicks, descriptionPatch, amountPatch, finalInvalid, router, triggerRefresh],
   );
 
   /**
@@ -579,20 +588,6 @@ export default function CategorizeItemPage() {
                   grid
                 ) : (
                   <>
-                    {primaryChoices.length > 0 && (
-                      <div className="grid gap-2">{primaryChoices.map((c) => bigButton(c))}</div>
-                    )}
-                    {showAll || primaryChoices.length === 0 ? (
-                      grid
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setShowAll(true)}
-                        className="w-full rounded-xl border border-dashed border-charcoal-dark px-4 py-3 text-gray-300 hover:text-white hover:border-gray-500 transition"
-                      >
-                        Other…
-                      </button>
-                    )}
                     {merchant && (
                       <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-1.5">
                         <ToggleRow
@@ -608,11 +603,44 @@ export default function CategorizeItemPage() {
                           checked={addToShortlist}
                           onChange={(v) => {
                             setAddToShortlist(v);
-                            if (v) setAlways(false);
+                            if (v) {
+                              setAlways(false);
+                              // Start from what's stored, so you see what you'd keep.
+                              setShortlistPicks(merchant.shortlist.filter((c) => (EXPENSE_CATEGORIES as readonly string[]).includes(c)));
+                            }
                           }}
-                          label={<>Add my pick to {merchant.displayName}&apos;s shortlist</>}
-                          description="It still asks, with just your shortlist to pick from."
+                          label={<>Ask from a shortlist for {merchant.displayName}</>}
+                          description="It still asks, with just these to pick from."
                         />
+                        {addToShortlist && (
+                          <div className="px-3 pt-1 pb-3">
+                            <div className="flex flex-wrap gap-2 sm:gap-1.5">
+                              {EXPENSE_CATEGORIES.map((c) => {
+                                const on = shortlistPicks.includes(c);
+                                return (
+                                  <button
+                                    key={c}
+                                    type="button"
+                                    aria-pressed={on}
+                                    onClick={() =>
+                                      setShortlistPicks((list) => (on ? list.filter((x) => x !== c) : [...list, c]))
+                                    }
+                                    className={`rounded-full border px-3 py-1.5 text-[13px] sm:px-2.5 sm:py-1 sm:text-xs transition ${
+                                      on
+                                        ? "bg-[#50C878]/15 border-[#50C878]/50 text-[#50C878]"
+                                        : "border-charcoal-dark text-gray-400 [@media(hover:hover)]:hover:text-white"
+                                    }`}
+                                  >
+                                    {c}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <p className="mt-2 text-xs text-gray-500">
+                              The category you pick below for this purchase is added too.
+                            </p>
+                          </div>
+                        )}
                         <p className="px-3 pt-2 pb-1.5 mt-1 border-t border-charcoal-dark text-xs text-gray-500">
                           Without these, your answer files only this purchase. Manage rules on the{" "}
                           <Link href="/rules" className="text-[#50C878] hover:brightness-110">
@@ -621,6 +649,20 @@ export default function CategorizeItemPage() {
                           page.
                         </p>
                       </div>
+                    )}
+                    {primaryChoices.length > 0 && (
+                      <div className="grid gap-2">{primaryChoices.map((c) => bigButton(c))}</div>
+                    )}
+                    {showAll || primaryChoices.length === 0 ? (
+                      grid
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setShowAll(true)}
+                        className="w-full rounded-xl border border-dashed border-charcoal-dark px-4 py-3 text-gray-300 hover:text-white hover:border-gray-500 transition"
+                      >
+                        Other…
+                      </button>
                     )}
                   </>
                 )}

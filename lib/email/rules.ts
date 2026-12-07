@@ -98,7 +98,7 @@ export function decideCategory(
  */
 export function ruleAfterAnswer(
   merchant: MerchantRule,
-  answer: { category: string; always?: boolean; addToShortlist?: boolean },
+  answer: { category: string; always?: boolean; addToShortlist?: boolean; shortlist?: string[] },
   opts: { person?: boolean } = {},
 ): Pick<MerchantRule, "mode" | "category" | "shortlist" | "defaultCategory"> | null {
   if (!isExpenseCategory(answer.category)) return null;
@@ -108,9 +108,13 @@ export function ruleAfterAnswer(
     return { mode: "auto", category: answer.category, shortlist: merchant.shortlist, defaultCategory };
   }
   if (answer.addToShortlist) {
-    const shortlist = merchant.shortlist.includes(answer.category)
-      ? merchant.shortlist
-      : [...merchant.shortlist, answer.category];
+    // `shortlist`, when sent, is the whole list as set on the categorize
+    // screen (it can drop entries); otherwise the pick joins the stored list.
+    // Either way the pick itself is always on it.
+    const base = answer.shortlist
+      ? [...new Set(answer.shortlist.filter(isExpenseCategory))]
+      : merchant.shortlist;
+    const shortlist = base.includes(answer.category) ? base : [...base, answer.category];
     return { mode: "ask_shortlist", category: merchant.category, shortlist, defaultCategory };
   }
   if (merchant.defaultCategory === null && !opts.person) {

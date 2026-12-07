@@ -85,7 +85,7 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ id
 }
 
 /**
- * Answer: { category, always?, addToShortlist?, description?, amount? } (plan §5.5).
+ * Answer: { category, always?, addToShortlist?, shortlist?, description?, amount? } (plan §5.5).
  * `description`, when sent, replaces the row's description in the same
  * update — the screen lets you edit it before you pick.
  *
@@ -102,7 +102,9 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ id
  * PATCH /api/transactions/[id]).
  *
  * `always` sets the merchant to auto; `addToShortlist` switches it to a
- * shortlist. A guess never creates a rule — only these explicit toggles do.
+ * shortlist — `shortlist`, when sent, is that whole list as set on the screen
+ * (the pick is always added). A guess never creates a rule — only these
+ * explicit toggles do.
  */
 export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const ctx = await requireUser();
@@ -215,7 +217,15 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       if (merchants[0]) {
         rule = ruleAfterAnswer(
           mapMerchant(merchants[0]),
-          { category, always: body.always === true, addToShortlist: body.addToShortlist === true },
+          {
+            category,
+            always: body.always === true,
+            addToShortlist: body.addToShortlist === true,
+            // The list as set on the screen; ruleAfterAnswer keeps only real categories.
+            shortlist: Array.isArray(body.shortlist)
+              ? body.shortlist.filter((c): c is string => typeof c === "string").slice(0, 50)
+              : undefined,
+          },
           // A Venmo person's answer is never remembered as a default guess.
           { person: updated[0].from_venmo === true },
         );
