@@ -509,6 +509,11 @@ export default function BudgetPage() {
         return tB - tA;
       });
   }, [rows, selectedCategory]);
+  /** The category's unconfirmed share, as its bar draws it (`buildExpenseTotals`). */
+  const categoryUnconfirmed = useMemo(
+    () => categoryTransactions.reduce((sum, r) => (isUnconfirmed(r) ? sum + r.amount : sum), 0),
+    [categoryTransactions],
+  );
 
   const budgetPieData: PieSlice[] = useMemo(() => {
     if (totalBudget <= 0) return [];
@@ -789,9 +794,9 @@ export default function BudgetPage() {
                         <span className="w-[68px] shrink-0 text-right text-gray-200 tabular-nums text-xs">
                           {fmtDollars(row.total)}
                         </span>
-                        <span className="flex-1 min-w-0 mx-1 text-[10px] text-yellow-200/80 truncate">
-                          {row.unconfirmed > 0 ? `incl. ${fmtDollars(row.unconfirmed)} unconfirmed` : ""}
-                        </span>
+                        {/* The unconfirmed share is the dashed end of the bar; the
+                            category's popup says how much (it widened the row here). */}
+                        <span className="flex-1 min-w-0" />
                         <span className="w-[72px] shrink-0 text-right text-gray-400 tabular-nums text-xs">
                           {fmtDollars(budget)}
                         </span>
@@ -1338,6 +1343,12 @@ export default function BudgetPage() {
                   <h3 className="text-gray-400 text-xs font-medium uppercase tracking-wide px-2 mb-2">
                     Transactions
                   </h3>
+                  {categoryUnconfirmed > 0 && (
+                    <p className="px-2 mb-2 text-xs text-yellow-200/80">
+                      Includes {fmtDollars(categoryUnconfirmed)} unconfirmed — Stash guessed these categories (the
+                      dashed end of the bar). Tap &ldquo;unconfirmed&rdquo; to confirm or change one.
+                    </p>
+                  )}
                   {categoryTransactions.length === 0 ? (
                     <p className="text-gray-400 px-2 py-2">No transactions in this category for this period.</p>
                   ) : (

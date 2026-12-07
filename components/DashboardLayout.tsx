@@ -26,6 +26,11 @@ function DashboardContent({ children }: { children: React.ReactNode }) {
             <Menu className="w-5 h-5" />
           </button>
         </div>
+        {/* Installed app only: iOS 26 draws its own scroll-edge blur under the
+            status bar, reaching a little past it. This nudges the page title
+            and first boxes clear of it at rest; the blur still fades content
+            as it scrolls up. The browser has no such blur, so no space there. */}
+        <div aria-hidden className="hidden standalone:block h-2 shrink-0" />
         <div className="flex-1 p-4 md:p-6 overflow-auto standalone:pb-24">{children}</div>
       </main>
       <BottomNav />
