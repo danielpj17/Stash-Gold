@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Check, Loader2, Scissors } from "lucide-react";
+import { ArrowLeft, Check, Loader2, Pencil, Scissors, X } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import ToggleRow from "@/components/ToggleRow";
 import { useAccounts } from "@/contexts/AccountsContext";
@@ -87,6 +87,10 @@ export default function CategorizeItemPage() {
   // real fill-up after a gas hold). Saved with the pick, like the description.
   const [finalAmount, setFinalAmount] = useState("");
   const [finalOpen, setFinalOpen] = useState(false);
+  // Renaming the merchant here (the same edit as Rules → name).
+  const [renaming, setRenaming] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+  const [nameBusy, setNameBusy] = useState(false);
   const [amountSaved, setAmountSaved] = useState(false);
 
   const load = useCallback(async () => {
@@ -114,6 +118,16 @@ export default function CategorizeItemPage() {
     const guess = item.category ?? (detail?.person ? null : merchant?.defaultCategory ?? null);
     return guess ? [guess] : [];
   }, [item, merchant, detail?.person]);
+  /**
+   * The merchant already has a rule (as `decideCategory` reads it: a shortlist
+   * with nothing on it still asks from everything), so the rule card stays
+   * hidden. Changing the rule is the Rules page's job.
+   */
+  const merchantSetUp =
+    merchant !== null &&
+    (merchant.mode === "auto" ||
+      merchant.mode === "skip" ||
+      (merchant.mode === "ask_shortlist" && merchant.shortlist.length > 0));
 
   const descriptionChanged = item !== null && description.trim() !== (item.description ?? "").trim();
   /** Sent with any save, only when edited — an untouched field never rewrites the row. */
@@ -137,6 +151,42 @@ export default function CategorizeItemPage() {
   const expectFinal =
     item !== null && FINAL_AMOUNT_CATEGORIES.includes(item.category ?? merchant?.defaultCategory ?? "");
   const showFinal = canSetFinal && (finalOpen || expectFinal || finalAmount !== "");
+
+  /**
+   * Rename the merchant: every alert under it shows the new name from now on.
+   * When the description still reads as the old name (an alert's raw text),
+   * it follows, unsaved — it goes with the pick, like any description edit.
+   */
+  const saveName = useCallback(async () => {
+    if (!merchant) return;
+    const next = nameDraft.trim();
+    if (!next || next === merchant.displayName) {
+      setRenaming(false);
+      return;
+    }
+    setNameBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/merchants/${encodeURIComponent(merchant.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayName: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error ?? "Failed to rename");
+      const old = merchant.displayName;
+      setDetail((d) =>
+        d?.item.merchant ? { ...d, item: { ...d.item, merchant: { ...d.item.merchant, displayName: next.slice(0, 80) } } } : d,
+      );
+      setDescription((cur) => (cur.trim() === old.trim() ? next.slice(0, 80) : cur));
+      setRenaming(false);
+      triggerRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to rename");
+    } finally {
+      setNameBusy(false);
+    }
+  }, [merchant, nameDraft, triggerRefresh]);
 
   /** Is a pick (category or account) on screen that will carry the description? */
   const pickPending = item
@@ -403,9 +453,61 @@ export default function CategorizeItemPage() {
           <>
             <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-5 text-center space-y-1">
               <p className="text-3xl font-semibold text-white tabular-nums">{fmtDollars(item.amount)}</p>
-              <p className="text-lg text-gray-200">
-                {item.kind === "transfer" ? item.description : merchant?.displayName ?? item.description}
-              </p>
+              {item.kind !== "transfer" && merchant && renaming ? (
+                <form
+                  className="flex items-center justify-center gap-2 pt-1"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void saveName();
+                  }}
+                >
+                  <input
+                    autoFocus
+                    value={nameDraft}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setRenaming(false);
+                    }}
+                    maxLength={80}
+                    aria-label="Merchant name"
+                    className="min-w-0 flex-1 max-w-xs rounded-lg bg-[#1A1A1A] border border-charcoal-dark px-3 py-2 text-base text-white text-center focus:outline-none focus:border-[#50C878]/60"
+                  />
+                  <button
+                    type="submit"
+                    disabled={nameBusy}
+                    aria-label="Save name"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#50C878] text-[#1A1A1A] hover:brightness-110 transition disabled:opacity-50"
+                  >
+                    {nameBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-5 h-5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRenaming(false)}
+                    aria-label="Cancel rename"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#353535] text-gray-300 hover:text-white transition"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </form>
+              ) : item.kind !== "transfer" && merchant ? (
+                <p className="text-lg text-gray-200 flex items-center justify-center gap-1">
+                  <span className="min-w-0 break-words">{merchant.displayName}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNameDraft(merchant.displayName);
+                      setRenaming(true);
+                    }}
+                    aria-label={`Rename ${merchant.displayName}`}
+                    title="Rename"
+                    className="shrink-0 -my-2 p-2 rounded-md text-gray-500 hover:text-white transition"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                </p>
+              ) : (
+                <p className="text-lg text-gray-200">{item.description}</p>
+              )}
               <p className="text-sm text-gray-500">
                 {item.date}
                 {item.kind !== "transfer" && item.account ? ` · ${labelFor(item.account)}` : ""}
@@ -588,7 +690,7 @@ export default function CategorizeItemPage() {
                   grid
                 ) : (
                   <>
-                    {merchant && (
+                    {merchant && !merchantSetUp && (
                       <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-1.5">
                         <ToggleRow
                           checked={always}
@@ -663,6 +765,15 @@ export default function CategorizeItemPage() {
                       >
                         Other…
                       </button>
+                    )}
+                    {merchant && merchantSetUp && (
+                      <p className="text-xs text-gray-500 text-center">
+                        Change how {merchant.displayName} is filed on the{" "}
+                        <Link href="/rules" className="text-[#50C878] hover:brightness-110">
+                          Rules
+                        </Link>{" "}
+                        page.
+                      </p>
                     )}
                   </>
                 )}
