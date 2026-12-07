@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Check, Loader2, Scissors } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
+import ToggleRow from "@/components/ToggleRow";
 import { useAccounts } from "@/contexts/AccountsContext";
 import { useRefresh } from "@/contexts/RefreshContext";
 import { EXPENSE_TYPE_OPTIONS, CATEGORY_COLORS } from "@/lib/constants";
@@ -593,32 +594,26 @@ export default function CategorizeItemPage() {
                       </button>
                     )}
                     {merchant && (
-                      <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-3 space-y-2 text-sm">
-                        <label className="flex items-center gap-2 text-gray-200">
-                          <input
-                            type="checkbox"
-                            checked={always}
-                            onChange={(e) => {
-                              setAlways(e.target.checked);
-                              if (e.target.checked) setAddToShortlist(false);
-                            }}
-                            className="accent-[#50C878]"
-                          />
-                          Always file {merchant.displayName} this way
-                        </label>
-                        <label className="flex items-center gap-2 text-gray-200">
-                          <input
-                            type="checkbox"
-                            checked={addToShortlist}
-                            onChange={(e) => {
-                              setAddToShortlist(e.target.checked);
-                              if (e.target.checked) setAlways(false);
-                            }}
-                            className="accent-[#50C878]"
-                          />
-                          Add my pick to {merchant.displayName}&apos;s shortlist
-                        </label>
-                        <p className="text-xs text-gray-500">
+                      <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-1.5">
+                        <ToggleRow
+                          checked={always}
+                          onChange={(v) => {
+                            setAlways(v);
+                            if (v) setAddToShortlist(false);
+                          }}
+                          label={<>Always file {merchant.displayName} this way</>}
+                          description="Next time it's filed without asking."
+                        />
+                        <ToggleRow
+                          checked={addToShortlist}
+                          onChange={(v) => {
+                            setAddToShortlist(v);
+                            if (v) setAlways(false);
+                          }}
+                          label={<>Add my pick to {merchant.displayName}&apos;s shortlist</>}
+                          description="It still asks, with just your shortlist to pick from."
+                        />
+                        <p className="px-3 pt-2 pb-1.5 mt-1 border-t border-charcoal-dark text-xs text-gray-500">
                           Without these, your answer files only this purchase. Manage rules on the{" "}
                           <Link href="/rules" className="text-[#50C878] hover:brightness-110">
                             Rules
