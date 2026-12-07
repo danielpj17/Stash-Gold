@@ -698,12 +698,14 @@ export default function BudgetPage() {
   return (
     <DashboardLayout>
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <h1 className="text-2xl font-semibold text-white">Budget</h1>
-          <div className="flex items-center gap-2">
+        {/* One line on every phone: the controls shrink, never wrap below the title. */}
+        <div className="flex items-center justify-between gap-2 sm:gap-3">
+          <h1 className="text-2xl font-semibold text-white shrink-0">Budget</h1>
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            {/* The installed app's bottom bar already has New Expense. */}
             <Link
               href="/new-expense"
-              className="p-2 rounded-lg text-gray-400 hover:text-[#50C878] hover:bg-charcoal transition-colors"
+              className="standalone:hidden p-2 rounded-lg text-gray-400 hover:text-[#50C878] hover:bg-charcoal transition-colors"
               aria-label="New expense"
             >
               <PlusCircle className="w-6 h-6" />

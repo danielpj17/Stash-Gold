@@ -1,12 +1,18 @@
 "use client";
 
-import { useState, useRef, useEffect, type ReactNode } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
 
 export type GlassDropdownOption = {
   value: string;
   label: string;
+  /**
+   * Shown on the button instead of `label` below the `sm` breakpoint, where a
+   * toolbar has no room ("Dec 2026" for "December 2026"). The list always
+   * shows `label`.
+   */
+  shortLabel?: string;
   /** Listed under the option before it (an account under its group). */
   indent?: boolean;
 };
@@ -18,8 +24,13 @@ export type GlassDropdownProps = {
   /** Shown when `value` is empty or not in `options`. */
   placeholder?: string;
   className?: string;
-  /** Extra classes for the panel (e.g. `min-w-[200px]`). */
+  /** Extra classes for the panel. */
   panelClassName?: string;
+  /**
+   * The list's minimum width in px, for a button narrower than its options
+   * (one showing `shortLabel`s). The panel shifts left to stay on screen.
+   */
+  panelMinWidth?: number;
   "aria-label"?: string;
   id?: string;
   disabled?: boolean;
@@ -44,6 +55,7 @@ export default function GlassDropdown({
   placeholder = "",
   className = "",
   panelClassName,
+  panelMinWidth = 0,
   "aria-label": ariaLabel,
   id,
   disabled = false,
@@ -74,16 +86,20 @@ export default function GlassDropdown({
     };
   }, []);
 
-  useEffect(() => {
+  // A layout effect, so the list is placed before the browser paints it — an
+  // ordinary effect let it flash for a frame unpositioned at the screen's edge.
+  useLayoutEffect(() => {
     if (!open || !buttonRef.current) return;
 
     function recalculate() {
       const rect = buttonRef.current!.getBoundingClientRect();
+      const width = Math.max(rect.width, panelMinWidth);
       setPanelStyle({
         position: "fixed",
         top: rect.bottom + 4,
-        left: rect.left,
-        width: rect.width,
+        // Wider than the button: keep it 8px inside the right edge.
+        left: width > rect.width ? Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) : rect.left,
+        width,
         maxHeight: Math.max(80, window.innerHeight - rect.bottom - 8),
         zIndex: 9999,
       });
@@ -96,7 +112,7 @@ export default function GlassDropdown({
       window.removeEventListener("scroll", recalculate, { capture: true });
       window.removeEventListener("resize", recalculate);
     };
-  }, [open]);
+  }, [open, panelMinWidth]);
 
   const selected = options.find((o) => o.value === value);
   const displayLabel = selected?.label ?? (value ? value : placeholder);
@@ -126,11 +142,18 @@ export default function GlassDropdown({
       >
         <span className="flex items-center gap-2 min-w-0 flex-1">
           {leadingIcon}
-          <span
-            className={`truncate ${showPlaceholder ? "text-gray-500" : "text-gray-200"}`}
-          >
-            {displayLabel}
-          </span>
+          {selected?.shortLabel ? (
+            <>
+              <span className="truncate text-gray-200 sm:hidden">{selected.shortLabel}</span>
+              <span className="truncate text-gray-200 hidden sm:inline">{displayLabel}</span>
+            </>
+          ) : (
+            <span
+              className={`truncate ${showPlaceholder ? "text-gray-500" : "text-gray-200"}`}
+            >
+              {displayLabel}
+            </span>
+          )}
         </span>
         <ChevronDown
           className={`w-4 h-4 shrink-0 text-gray-400 transition-transform ${open ? "rotate-180" : ""}`}

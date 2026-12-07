@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
+import { RefreshCw } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import MonthDropdown from "@/components/MonthDropdown";
 import DateField from "@/components/DateField";
@@ -471,16 +472,21 @@ export default function NetWorthPage() {
   return (
     <DashboardLayout>
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <h1 className="text-2xl font-semibold text-white">Net Worth</h1>
-          <div className="flex items-center gap-2">
+        {/* One line on every phone: the controls shrink, never wrap below the title. */}
+        <div className="flex items-center justify-between gap-2 sm:gap-3">
+          <h1 className="text-2xl font-semibold text-white shrink-0">Net Worth</h1>
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            {/* An icon on a phone, where the title and month picker need the room. */}
             <button
               type="button"
               onClick={handleRefresh}
               disabled={isRefreshing}
-              className="px-3 py-2 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 hover:text-white hover:bg-[#2d2d2d] disabled:opacity-60"
+              aria-label={isRefreshing ? "Refreshing" : "Refresh"}
+              title="Refresh"
+              className="shrink-0 flex items-center gap-2 p-2 sm:px-3 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 hover:text-white hover:bg-[#2d2d2d] disabled:opacity-60"
             >
-              {isRefreshing ? "Refreshing..." : "Refresh"}
+              <RefreshCw className={`w-4 h-4 sm:hidden ${isRefreshing ? "animate-spin" : ""}`} aria-hidden />
+              <span className="hidden sm:inline">{isRefreshing ? "Refreshing..." : "Refresh"}</span>
             </button>
             <MonthDropdown />
           </div>

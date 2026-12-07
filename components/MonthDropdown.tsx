@@ -18,7 +18,7 @@ export default function MonthDropdown() {
   const { selectedMonth, setSelectedMonth } = useMonth();
 
   return (
-    <div className="flex items-stretch gap-1">
+    <div className="flex items-stretch gap-1 min-w-0">
       <button
         type="button"
         onClick={() => setSelectedMonth(stepMonth(selectedMonth, -1))}
@@ -33,7 +33,9 @@ export default function MonthDropdown() {
         value={selectedMonth}
         onChange={setSelectedMonth}
         options={MONTH_OPTIONS}
-        className="sm:min-w-[200px]"
+        // A phone's button reads "Dec 2026"; its list still says "December 2026".
+        className="min-w-0 sm:min-w-[200px]"
+        panelMinWidth={176}
         aria-label="Select month"
         leadingIcon={<Calendar className="hidden sm:block w-4 h-4 text-[#50C878] shrink-0" />}
       />

@@ -4,9 +4,9 @@ import { createContext, useContext, useState, useCallback, ReactNode } from "rea
 
 export const MONTH_OPTIONS = [
   ...["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"].map(
-    (m, i) => ({ value: `${i + 1}`, label: `${m} 2026` })
+    (m, i) => ({ value: `${i + 1}`, label: `${m} 2026`, shortLabel: `${m.slice(0, 3)} 2026` })
   ),
-  { value: "full", label: "Full Year 2026" },
+  { value: "full", label: "Full Year 2026", shortLabel: "Full Year" },
 ];
 
 /**
