@@ -9,6 +9,16 @@ export const MONTH_OPTIONS = [
   { value: "full", label: "Full Year 2026" },
 ];
 
+/**
+ * The month one step back or forward, January–December. From Full Year, back
+ * is December and forward is January.
+ */
+export function stepMonth(selectedMonth: string, delta: -1 | 1): string {
+  const m = Number(selectedMonth);
+  if (!Number.isInteger(m) || m < 1 || m > 12) return delta < 0 ? "12" : "1";
+  return String(Math.min(12, Math.max(1, m + delta)));
+}
+
 type MonthContextType = {
   selectedMonth: string;
   setSelectedMonth: (value: string) => void;

@@ -37,15 +37,15 @@ export const PIE_COLORS = [
   "#9D59D5", // purple
   "#FF5C5C", // red
   "#3BDBB4", // teal
-  "#c1e998", // light green
-  "#ffdb99", // peach
-  "#ff8000", // dark orange
+  "#ff8000", // dark orange (Entertainment)
+  "#00ACC1", // cyan (Gas)
+  "#c1e998", // light green (Groceries)
   "#c0aedc", // lavender
-  "#663399", // purple
+  "#ffdb99", // peach (Rent)
   "#ffffcc", // light yellow
   "#4EA8FF", // blue (Investments)
   "#E91E63", // pink (Gifts)
-  "#00ACC1", // cyan (Personal Care)
+  "#663399", // purple (Personal Care)
   "#A1887F", // warm gray-brown (Subscriptions)
   "#6C7BE0", // indigo (Travel)
 ];

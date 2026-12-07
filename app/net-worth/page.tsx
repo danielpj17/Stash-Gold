@@ -11,7 +11,7 @@ import NetWorthTiles from "@/components/netWorth/NetWorthTiles";
 import NetWorthChart from "@/components/netWorth/NetWorthChart";
 import AccountBalanceCards from "@/components/netWorth/AccountBalanceCards";
 import { backdropDismissProps, handleModalEnterKey, modalDragHandleProps } from "@/lib/modalBehavior";
-import { useMonth } from "@/contexts/MonthContext";
+import { stepMonth, useMonth } from "@/contexts/MonthContext";
 import { useRefresh } from "@/contexts/RefreshContext";
 import { useExpensesData } from "@/contexts/ExpensesDataContext";
 import { useAccounts } from "@/contexts/AccountsContext";
@@ -60,12 +60,6 @@ function shortMonthLabel(selectedMonth: string): string {
  * The month dropdown's value one month over, within its January–December
  * 2026 options. From "Full year", back is December and forward January.
  */
-function stepMonth(selectedMonth: string, delta: -1 | 1): string {
-  const m = Number(selectedMonth);
-  if (!Number.isInteger(m) || m < 1 || m > 12) return delta < 0 ? "12" : "1";
-  return String(Math.min(12, Math.max(1, m + delta)));
-}
-
 function localToday(): string {
   return new Date().toLocaleDateString("en-CA");
 }
