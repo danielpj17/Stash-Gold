@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Copy, Check, Loader2, Plus, Ban, Smartphone, ChevronDown } from "lucide-react";
+import { stashConfirm } from "@/components/StashDialog";
 
 type TokenSummary = {
   id: string;
@@ -134,7 +135,7 @@ export default function ShortcutSetupCard({ alwaysOpen = false }: { alwaysOpen?:
 
   const handleRevoke = useCallback(
     async (token: TokenSummary) => {
-      if (!window.confirm(`Revoke "${token.name}" (${token.prefix}…)? Any Shortcut using it stops working.`)) {
+      if (!await stashConfirm(`Revoke "${token.name}" (${token.prefix}…)? Any Shortcut using it stops working.`)) {
         return;
       }
       try {
@@ -159,7 +160,7 @@ export default function ShortcutSetupCard({ alwaysOpen = false }: { alwaysOpen?:
   const handleRevokeOthers = useCallback(
     async (targets: TokenSummary[]) => {
       const plural = targets.length === 1 ? "token" : "tokens";
-      if (!window.confirm(`Revoke ${targets.length} older ${plural}? Any Shortcut using them stops working.`)) {
+      if (!await stashConfirm(`Revoke ${targets.length} older ${plural}? Any Shortcut using them stops working.`)) {
         return;
       }
       try {

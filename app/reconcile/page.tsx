@@ -43,6 +43,7 @@ import UnconfirmedChip from "@/components/UnconfirmedChip";
 import { pendingAmountSuggestions, type PendingSuggestion } from "@/lib/email/csvSuggest";
 import { RECONCILIATION_RESET_CONFIRM } from "@/lib/reconciliationReset";
 import { backdropDismissProps, handleModalEnterKey, modalDragHandleProps } from "@/lib/modalBehavior";
+import { stashAlert, stashConfirm } from "@/components/StashDialog";
 
 /**
  * An account's UUID. Accounts are user-defined now, so this can't be a closed
@@ -1794,7 +1795,7 @@ export default function ReconcilePage() {
         if (Array.isArray(body.accounts)) setAccounts(body.accounts);
         await refreshStatementInputs();
       } catch (err) {
-        window.alert(err instanceof Error ? err.message : "Failed to update the account.");
+        await stashAlert(err instanceof Error ? err.message : "Failed to update the account.");
       } finally {
         setFlippingDirectionFor(null);
       }
@@ -3741,7 +3742,7 @@ export default function ReconcilePage() {
 
   const handleClearFile = useCallback(
     async (accountName: string, fileName: string) => {
-      if (!window.confirm(`Remove "${fileName}"? This deletes its statement rows along with their claim links and processed markers, so the transactions leave this account entirely and you can re-upload a corrected file. Transactions that another uploaded file also covers are kept.`)) return;
+      if (!await stashConfirm(`Remove "${fileName}"? This deletes its statement rows along with their claim links and processed markers, so the transactions leave this account entirely and you can re-upload a corrected file. Transactions that another uploaded file also covers are kept.`)) return;
       try {
         const res = await fetch("/api/reconciliation/uploaded-files", {
           method: "DELETE",
@@ -3806,7 +3807,7 @@ export default function ReconcilePage() {
   const handleRemoveDuplicateRows = useCallback(
     async (accountName: string) => {
       if (typeof window !== "undefined") {
-        const ok = window.confirm(
+        const ok = await stashConfirm(
           `Remove already-reconciled duplicate statement rows for "${labelFor(accountName)}"?\n\nThis deletes redundant copies of transactions that are already matched or processed — the leftovers from re-importing overlapping statements. Your matches, claims, and genuinely-unmatched transactions are not affected.`,
         );
         if (!ok) return;
@@ -3847,7 +3848,7 @@ export default function ReconcilePage() {
         }
         if (typeof window !== "undefined") {
           const count = data.removedCount ?? 0;
-          window.alert(
+          await stashAlert(
             count > 0
               ? `Removed ${count} duplicate row${count === 1 ? "" : "s"} from ${labelFor(accountName)}.`
               : `No already-reconciled duplicate rows were found for ${labelFor(accountName)}.`,
@@ -3864,7 +3865,7 @@ export default function ReconcilePage() {
 
   const handleRematchFromSheet = useCallback(async () => {
     if (typeof window !== "undefined") {
-      const ok = window.confirm(
+      const ok = await stashConfirm(
         "Re-match all uploaded statements against what's recorded?\n\nThis links bank transactions to entries recorded since the last upload. Exact matches move to \"Matched\"; the rest become suggested matches you can bulk-approve. Nothing is removed.",
       );
       if (!ok) return;
@@ -3874,7 +3875,7 @@ export default function ReconcilePage() {
     try {
       await rematchAllStoredAccounts();
       if (typeof window !== "undefined") {
-        window.alert(
+        await stashAlert(
           "Re-match complete. Exact matches moved to \"Matched\". Review the remaining suggested matches and use Bulk Approve to confirm them.",
         );
       }
@@ -3910,7 +3911,7 @@ export default function ReconcilePage() {
       if (!file || !accountId) return;
       const rows = await parseCsvFile(file).catch(() => [] as string[][]);
       if (rows.length === 0) {
-        window.alert("That CSV file has no data rows.");
+        await stashAlert("That CSV file has no data rows.");
         return;
       }
       setCsvMapping({ accountId, rows, pendingFile: null });
@@ -3942,7 +3943,7 @@ export default function ReconcilePage() {
   const handleDisconnectSheetLink = useCallback(
     async (match: MatchResult) => {
       if (typeof window !== "undefined") {
-        const ok = window.confirm(
+        const ok = await stashConfirm(
           "Remove the link between this bank line and the entry it matched, unmark it processed, and put it back in review?\n\nThis pair will stop auto-matching to each other, so the line is free to match something else. Claiming them together again re-enables it.",
         );
         if (!ok) return;

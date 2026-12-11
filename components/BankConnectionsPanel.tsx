@@ -10,6 +10,7 @@ import CopyValue from "@/components/CopyValue";
 import { isDemo } from "@/lib/demo";
 import { clearPendingLink, openPlaidLink, savePendingLink } from "@/lib/plaidLink";
 import { PLAID_USE_CASE } from "@/lib/plaidSignup";
+import { stashAlert, stashConfirm } from "@/components/StashDialog";
 
 type FeedAccount = {
   accountId: string;
@@ -249,11 +250,11 @@ export default function BankConnectionsPanel() {
         : `${bank} connected. For each of its accounts below, pick the Stash account it feeds, or add it to Stash as a new one.`;
     });
 
-  const setMode = (item: FeedItem, mode: "shadow" | "live") => {
+  const setMode = async (item: FeedItem, mode: "shadow" | "live") => {
     if (mode === item.mode) return;
     if (
       mode === "live" &&
-      !window.confirm(
+      !await stashConfirm(
         `Switch ${item.institutionName} to LIVE?\n\nIts posted lines will start adding real transactions — only ones nothing in Stash already shows. ` +
           "Check the shadow report first.\n\nLines read during shadow stay shadow; nothing is backfilled.",
       )
@@ -288,9 +289,9 @@ export default function BankConnectionsPanel() {
       await post(`/api/plaid/items/${item.id}`, { autoRefresh: on }, "PATCH");
     });
 
-  const remove = (item: FeedItem) => {
+  const remove = async (item: FeedItem) => {
     if (
-      !window.confirm(
+      !await stashConfirm(
         `Disconnect ${item.institutionName}?\n\nPlaid stops reading it. Transactions it already added stay. ` +
           "Reconnecting later counts as a new connection on Plaid's Trial plan (10 in total).",
       )
@@ -308,12 +309,12 @@ export default function BankConnectionsPanel() {
    * of the matching kind (lib/plaid/newAccount.ts). One request each, in
    * order, so the names come out unique and the first becomes the default.
    */
-  const addToStash = (item: FeedItem, accounts: FeedAccount[]) => {
+  const addToStash = async (item: FeedItem, accounts: FeedAccount[]) => {
     if (accounts.length === 0) return;
     if (
       accounts.length > 1 &&
       activeAccounts.length > 0 &&
-      !window.confirm(
+      !await stashConfirm(
         `Add these ${accounts.length} accounts to Stash as new accounts?\n\n${accounts.map(bankAccountLabel).join("\n")}\n\n` +
           "If one of them is already in Stash (say, a checking account you set up for Reconcile or email alerts), " +
           "pick it from that account's list instead — otherwise its transactions would be split across two accounts.",
@@ -766,12 +767,12 @@ function OwnKeys({
         </button>
         <button
           type="button"
-          onClick={() => {
+          onClick={async () => {
             if (hasOwnKeyConnections) {
-              window.alert("Disconnect the banks connected with these keys first.");
+              await stashAlert("Disconnect the banks connected with these keys first.");
               return;
             }
-            if (window.confirm("Remove your Plaid keys from this Stash?")) onRemove();
+            if (await stashConfirm("Remove your Plaid keys from this Stash?")) onRemove();
           }}
           disabled={disabled}
           className="text-gray-400 hover:text-red-300"

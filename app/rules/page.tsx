@@ -8,6 +8,7 @@ import ToggleRow from "@/components/ToggleRow";
 import { useRefresh } from "@/contexts/RefreshContext";
 import { EXPENSE_CATEGORIES } from "@/lib/constants";
 import { fmtWhen } from "@/lib/emailSyncLabels";
+import { stashAlert, stashConfirm } from "@/components/StashDialog";
 
 type Alias = { key: string; exampleRaw: string; lastSeenAt: string | null };
 type Merchant = {
@@ -133,14 +134,14 @@ export default function RulesPage() {
           ? ` (${claimed} matched in Reconcile ${claimed === 1 ? "stays" : "stay"} as ${claimed === 1 ? "it is" : "they are"}.)`
           : "";
         if (count === 0) {
-          if (claimed) window.alert(`Saved for new payments.${skipped}`);
+          if (claimed) await stashAlert(`Saved for new payments.${skipped}`);
           return;
         }
         const plural = count === 1 ? "" : "s";
         const question = on
           ? `Also turn ${m.displayName}'s ${count} earlier Venmo payment${plural} into Income?${skipped}`
           : `Also turn ${m.displayName}'s ${count} earlier Venmo payment${plural} back into paybacks (transfers from Other)?${skipped}`;
-        if (!window.confirm(question)) return;
+        if (!await stashConfirm(question)) return;
         const res = await fetch(`/api/merchants/${m.id}/venmo-income`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -168,14 +169,14 @@ export default function RulesPage() {
         const p = (await preview.json()) as { total: number; personFiled: Array<{ category: string; count: number }> };
         if (!preview.ok) throw new Error("Failed to count");
         if (p.total === 0) {
-          window.alert(`Every ${m.displayName} transaction is already filed as ${category}.`);
+          await stashAlert(`Every ${m.displayName} transaction is already filed as ${category}.`);
           return;
         }
         const filed = p.personFiled.filter((x) => x.category !== category);
         const detail = filed.length
           ? ` — ${filed.map((x) => `${x.count} of them you filed as ${x.category}`).join(", ")}`
           : "";
-        if (!window.confirm(`Re-file ${p.total} ${m.displayName} transaction${p.total === 1 ? "" : "s"} as ${category}${detail}?`)) {
+        if (!await stashConfirm(`Re-file ${p.total} ${m.displayName} transaction${p.total === 1 ? "" : "s"} as ${category}${detail}?`)) {
           return;
         }
         const res = await fetch(`/api/merchants/${m.id}`, {
@@ -200,7 +201,7 @@ export default function RulesPage() {
     async (from: Merchant, intoId: string) => {
       const into = merchants?.find((m) => m.id === intoId);
       if (!into) return;
-      if (!window.confirm(`Merge "${from.displayName}" into "${into.displayName}"? Its raw names and transactions move over; "${into.displayName}"'s rule applies.`)) {
+      if (!await stashConfirm(`Merge "${from.displayName}" into "${into.displayName}"? Its raw names and transactions move over; "${into.displayName}"'s rule applies.`)) {
         return;
       }
       setBusy(true);

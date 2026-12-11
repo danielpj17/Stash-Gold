@@ -30,6 +30,7 @@ import { changeSince, momBaseline, withLiveToday, ytdBaseline } from "@/lib/netW
 import type { NetWorthHistory } from "@/lib/netWorth/history";
 import { CACHE_KEYS, readScopedCache, writeScopedCache } from "@/lib/clientCache";
 import { ASSET_CATEGORIES, LIABILITY_CATEGORIES } from "@/lib/constants";
+import { stashConfirm } from "@/components/StashDialog";
 
 type ManualItem = {
   id: string;
@@ -440,7 +441,7 @@ export default function NetWorthPage() {
     const id = manualForm.id;
     if (!id) return;
     const noun = manualFormTab === "assets" ? "asset" : "liability";
-    if (!window.confirm(`Delete "${manualForm.name.trim() || `this ${noun}`}"? It leaves your net worth from today on.`)) return;
+    if (!await stashConfirm(`Delete "${manualForm.name.trim() || `this ${noun}`}"? It leaves your net worth from today on.`)) return;
     const apiPath = manualFormTab === "assets" ? "/api/assets" : "/api/liabilities";
     setSavingRow(`delete:${id}`);
     setTableError(null);

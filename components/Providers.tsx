@@ -7,6 +7,7 @@ import { RefreshProvider } from "@/contexts/RefreshContext";
 import { AccountsProvider } from "@/contexts/AccountsContext";
 import { ExpensesDataProvider } from "@/contexts/ExpensesDataContext";
 import NotificationNavigator from "@/components/NotificationNavigator";
+import { StashDialogHost } from "@/components/StashDialog";
 
 export default function Providers({
   children,
@@ -21,6 +22,8 @@ export default function Providers({
     // trip on the free tier.
     <SessionProvider session={session} refetchInterval={0} refetchOnWindowFocus={false}>
       <NotificationNavigator />
+      {/* Stash's own alert/confirm (stashAlert / stashConfirm). */}
+      <StashDialogHost />
       <MonthProvider>
         <RefreshProvider>
           <AccountsProvider>

@@ -7,6 +7,7 @@ import { useAccounts } from "@/contexts/AccountsContext";
 import { useRefresh } from "@/contexts/RefreshContext";
 import { fmtCents, fmtDollars } from "@/lib/emailSyncLabels";
 import UnconfirmedChip from "@/components/UnconfirmedChip";
+import { stashConfirm } from "@/components/StashDialog";
 
 type Merchant = { id: string; displayName: string; mode: string; shortlist: string[]; defaultCategory: string | null };
 type Item = {
@@ -116,7 +117,7 @@ export default function CategorizeQueue() {
 
   const deleteRow = useCallback(
     async (id: string) => {
-      if (!window.confirm("Delete this entry? The other one stays.")) return;
+      if (!await stashConfirm("Delete this entry? The other one stays.")) return;
       setBusy(id);
       try {
         const res = await fetch(`/api/transactions/${encodeURIComponent(id)}`, { method: "DELETE" });

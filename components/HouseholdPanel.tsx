@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, Mail, Trash2, UserPlus } from "lucide-react";
+import { stashConfirm } from "@/components/StashDialog";
 
 export type HouseholdMember = {
   id: string;
@@ -117,7 +118,7 @@ export default function HouseholdPanel() {
     async (member: HouseholdMember) => {
       const who = labelForMember(member);
       if (
-        !window.confirm(
+        !await stashConfirm(
           `Remove ${who}? They'll lose access to this Stash. Nothing they entered is deleted.`,
         )
       ) {
@@ -139,7 +140,7 @@ export default function HouseholdPanel() {
 
   const handleLeave = useCallback(async () => {
     if (
-      !window.confirm(
+      !await stashConfirm(
         "Leave this shared Stash? You'll go back to an empty one of your own. Nothing is deleted.",
       )
     ) {

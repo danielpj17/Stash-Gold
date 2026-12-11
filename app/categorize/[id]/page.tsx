@@ -11,6 +11,7 @@ import { useRefresh } from "@/contexts/RefreshContext";
 import { EXPENSE_CATEGORIES, EXPENSE_TYPE_OPTIONS, CATEGORY_COLORS } from "@/lib/constants";
 import { EMAIL_SYNC_CONFIG } from "@/lib/email/config";
 import { amountChangeLabel, fmtCents, fmtDollars } from "@/lib/emailSyncLabels";
+import { stashConfirm } from "@/components/StashDialog";
 
 type Item = {
   id: string;
@@ -374,7 +375,7 @@ export default function CategorizeItemPage() {
   );
 
   const split = useCallback(async () => {
-    if (!window.confirm("Split this back into the two separate purchases the alerts described?")) return;
+    if (!await stashConfirm("Split this back into the two separate purchases the alerts described?")) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/transactions/${encodeURIComponent(id)}/split`, { method: "POST" });

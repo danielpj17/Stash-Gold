@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Ban, Check, Copy, KeyRound, Loader2, Plus } from "lucide-react";
 import { fmtWhen, statusLabel } from "@/lib/emailSyncLabels";
+import { stashConfirm } from "@/components/StashDialog";
 
 type Mode = "shadow" | "live" | "off";
 
@@ -126,7 +127,7 @@ export default function EmailSyncPanel() {
 
   const revoke = useCallback(
     async (token: Token) => {
-      if (!window.confirm(`Revoke "${token.name}" (${token.prefix}…)? The Gmail poller stops until it gets a new key.`)) {
+      if (!await stashConfirm(`Revoke "${token.name}" (${token.prefix}…)? The Gmail poller stops until it gets a new key.`)) {
         return;
       }
       setBusy(true);
@@ -152,7 +153,7 @@ export default function EmailSyncPanel() {
       const missed = from === "off" ? "while it was off" : "during shadow";
       if (
         mode === "live" &&
-        !window.confirm(
+        !await stashConfirm(
           "Switch email sync to LIVE?\n\nCard alerts will start creating real transactions. Check the shadow report " +
             `first: a week of it matching what you logged by hand is the go-ahead.\n\nEmails that arrived ${missed} ` +
             "are never added — you logged those by hand.",
@@ -162,7 +163,7 @@ export default function EmailSyncPanel() {
       }
       if (
         mode === "off" &&
-        !window.confirm(
+        !await stashConfirm(
           "Turn email sync OFF?\n\nAlert emails will be ignored and not kept: nothing is added, checked or shown in " +
             "the shadow report. Emails that arrive while it's off are never added, even after you turn it back on.\n\n" +
             "Transactions already added stay, and bank connections keep working.",

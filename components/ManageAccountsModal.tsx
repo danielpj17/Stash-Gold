@@ -17,6 +17,7 @@ import GlassDropdown from "@/components/GlassDropdown";
 import NumberField from "@/components/NumberField";
 import { useAccounts } from "@/contexts/AccountsContext";
 import { ACCOUNT_KINDS, type AccountKind, type FinancialAccount } from "@/lib/accounts";
+import { stashConfirm } from "@/components/StashDialog";
 
 const KIND_LABELS: Record<AccountKind, string> = {
   checking: "Checking",
@@ -221,7 +222,7 @@ export default function ManageAccountsModal({
 
   const handleDelete = useCallback(
     async (account: FinancialAccount) => {
-      const ok = window.confirm(
+      const ok = await stashConfirm(
         `Delete "${account.name}"?\n\n` +
           "It disappears from your accounts and pickers. Statements you've already " +
           "reconciled against it stay matched — nothing is un-matched.\n\n" +
