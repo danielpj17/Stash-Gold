@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ChevronDown, ChevronRight, Loader2, Search } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
+import ToggleRow from "@/components/ToggleRow";
 import { useRefresh } from "@/contexts/RefreshContext";
 import { EXPENSE_CATEGORIES } from "@/lib/constants";
 import { fmtWhen } from "@/lib/emailSyncLabels";
@@ -29,28 +30,28 @@ type Merchant = {
 
 /**
  * "Record as Income" for a person who pays you on Venmo — a wage, not a
- * payback. Future payments only; nothing past changes.
+ * payback. It decides new payments; flipping it then offers to convert the
+ * ones already recorded (setVenmoIncome).
  */
 function IncomeSwitch({ m, busy, onChange }: { m: Merchant; busy: boolean; onChange: (on: boolean) => void }) {
   return (
-    <label className="flex items-start gap-2 text-xs cursor-pointer">
-      <input
-        type="checkbox"
+    // Bleeds to the row's edges so its text lines up with the name above.
+    <div className="-mx-3">
+      <ToggleRow
         checked={m.moneyInAsIncome}
         disabled={busy}
-        onChange={(e) => onChange(e.target.checked)}
-        className="mt-0.5 accent-[#50C878]"
+        onChange={onChange}
+        label="Record their Venmo payments as Income"
+        description={
+          <>
+            {m.moneyInAsIncome
+              ? "Each new payment is Income on your Venmo account, named as above."
+              : "Off: each payment is a transfer from Other (a payback), so the balance moves but the budget doesn't."}{" "}
+            Switching asks about earlier payments.
+          </>
+        }
       />
-      <span>
-        <span className="block text-gray-200">Record their Venmo payments as Income</span>
-        <span className="block text-gray-500">
-          {m.moneyInAsIncome
-            ? "Each new payment is Income on your Venmo account, named as above."
-            : "Off: each payment is a transfer from Other (a payback), so the balance moves but the budget doesn't."}{" "}
-          New payments only.
-        </span>
-      </span>
-    </label>
+    </div>
   );
 }
 
@@ -73,6 +74,7 @@ export default function RulesPage() {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [venmoOpen, setVenmoOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -110,6 +112,51 @@ export default function RulesPage() {
       }
     },
     [load],
+  );
+
+  /**
+   * The Income switch, then the payments already recorded: switching asks
+   * whether to convert them too (never silently — a payback someone meant as
+   * a payback stays one unless they say so).
+   */
+  const setVenmoIncome = useCallback(
+    async (m: Merchant, on: boolean) => {
+      await save(m, { moneyInAsIncome: on });
+      setBusy(true);
+      try {
+        const preview = await fetch(`/api/merchants/${m.id}/venmo-income?toIncome=${on ? 1 : 0}`, { cache: "no-store" });
+        const p = (await preview.json().catch(() => ({}))) as { count?: number; claimed?: number; error?: string };
+        if (!preview.ok) throw new Error(p.error ?? "Failed to count earlier payments");
+        const count = p.count ?? 0;
+        const claimed = p.claimed ?? 0;
+        const skipped = claimed
+          ? ` (${claimed} matched in Reconcile ${claimed === 1 ? "stays" : "stay"} as ${claimed === 1 ? "it is" : "they are"}.)`
+          : "";
+        if (count === 0) {
+          if (claimed) window.alert(`Saved for new payments.${skipped}`);
+          return;
+        }
+        const plural = count === 1 ? "" : "s";
+        const question = on
+          ? `Also turn ${m.displayName}'s ${count} earlier Venmo payment${plural} into Income?${skipped}`
+          : `Also turn ${m.displayName}'s ${count} earlier Venmo payment${plural} back into paybacks (transfers from Other)?${skipped}`;
+        if (!window.confirm(question)) return;
+        const res = await fetch(`/api/merchants/${m.id}/venmo-income`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ toIncome: on }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data?.error ?? "Failed to convert");
+        triggerRefresh();
+        await load();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [save, load, triggerRefresh],
   );
 
   const applyToPast = useCallback(
@@ -205,8 +252,39 @@ export default function RulesPage() {
   }, [merchants, query]);
   const shown = useMemo(() => matching.filter((m) => !m.moneyIn), [matching]);
   const sources = useMemo(() => matching.filter((m) => m.moneyIn), [matching]);
+  /** Bank deposit sources (a paycheck) keep a row each; Venmo payers share one. */
+  const deposits = useMemo(() => sources.filter((m) => !m.paysYou), [sources]);
+  const venmoPayers = useMemo(() => sources.filter((m) => m.paysYou), [sources]);
+  // A search that finds a Venmo payer shows them without a tap.
+  const venmoExpanded = venmoOpen || (query.trim() !== "" && venmoPayers.length > 0);
   /** Merge / move targets stay on the same side: a store never absorbs an employer. */
   const peersOf = (m: Merchant) => (merchants ?? []).filter((x) => x.id !== m.id && x.moneyIn === m.moneyIn);
+
+  /** One Money in source: its name (the description new money gets), what it's been, the Income switch. */
+  const sourceRow = (m: Merchant) => (
+                <li key={m.id} className="px-3 py-2.5 space-y-1.5 text-sm">
+                  <label className="block">
+                    <span className="sr-only">Name for {m.displayName}</span>
+                    <input
+                      defaultValue={m.displayName}
+                      maxLength={80}
+                      onBlur={(e) => {
+                        const next = e.target.value.trim();
+                        if (next && next !== m.displayName) void save(m, { displayName: next });
+                      }}
+                      className="w-full rounded-md bg-[#1f1f1f] border border-charcoal-dark px-3 py-1.5 text-white focus:outline-none focus:border-[#50C878]"
+                    />
+                  </label>
+                  <span className="block text-xs text-gray-500 break-all">
+                    {m.aliases.map((a) => a.exampleRaw).join(" · ")} · {m.transactionCount}{" "}
+                    {m.paysYou ? "payment" : "deposit"}
+                    {m.transactionCount === 1 ? "" : "s"} · seen {fmtWhen(m.lastSeenAt)}
+                  </span>
+                  {m.paysYou && (
+                    <IncomeSwitch m={m} busy={busy} onChange={(on) => void setVenmoIncome(m, on)} />
+                  )}
+                </li>
+  );
 
   const select = "rounded-md bg-[#1f1f1f] border border-charcoal-dark px-2 py-1.5 text-sm text-white";
 
@@ -348,7 +426,7 @@ export default function RulesPage() {
                         )}
                       </div>
                       {m.paysYou && (
-                        <IncomeSwitch m={m} busy={busy} onChange={(on) => void save(m, { moneyInAsIncome: on })} />
+                        <IncomeSwitch m={m} busy={busy} onChange={(on) => void setVenmoIncome(m, on)} />
                       )}
                       {m.mode === "skip" && (
                         <p className="text-xs text-gray-400">
@@ -450,33 +528,41 @@ export default function RulesPage() {
               Who sends you money. Bank deposits, like a paycheck, are always Income, and the name here is the
               description each new deposit gets. Money from a person on Venmo is a payback (a transfer from Other,
               described by their note) unless you switch it to Income, for someone who pays you through Venmo.
-              Changes apply to new money only.
+              Renaming applies to new money only; the Income switch also offers to convert earlier payments.
             </p>
             <ul className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden divide-y divide-charcoal-dark">
-              {sources.map((m) => (
-                <li key={m.id} className="px-3 py-2.5 space-y-1.5 text-sm">
-                  <label className="block">
-                    <span className="sr-only">Name for {m.displayName}</span>
-                    <input
-                      defaultValue={m.displayName}
-                      maxLength={80}
-                      onBlur={(e) => {
-                        const next = e.target.value.trim();
-                        if (next && next !== m.displayName) void save(m, { displayName: next });
-                      }}
-                      className="w-full rounded-md bg-[#1f1f1f] border border-charcoal-dark px-3 py-1.5 text-white focus:outline-none focus:border-[#50C878]"
-                    />
-                  </label>
-                  <span className="block text-xs text-gray-500 break-all">
-                    {m.aliases.map((a) => a.exampleRaw).join(" · ")} · {m.transactionCount}{" "}
-                    {m.paysYou ? "payment" : "deposit"}
-                    {m.transactionCount === 1 ? "" : "s"} · seen {fmtWhen(m.lastSeenAt)}
-                  </span>
-                  {m.paysYou && (
-                    <IncomeSwitch m={m} busy={busy} onChange={(on) => void save(m, { moneyInAsIncome: on })} />
+              {deposits.map(sourceRow)}
+              {venmoPayers.length > 0 && (
+                <li className="text-sm">
+                  <button
+                    type="button"
+                    onClick={() => setVenmoOpen((o) => !o)}
+                    aria-expanded={venmoExpanded}
+                    className="w-full flex items-center gap-2 px-3 py-3 text-left hover:bg-white/5 transition-colors"
+                  >
+                    {venmoExpanded ? (
+                      <ChevronDown className="w-4 h-4 text-gray-400 shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />
+                    )}
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-white">Venmo</span>
+                      <span className="block text-xs text-gray-500">
+                        {venmoPayers.length} {venmoPayers.length === 1 ? "person pays" : "people pay"} you
+                        {(() => {
+                          const n = venmoPayers.filter((m) => m.moneyInAsIncome).length;
+                          return n ? ` · ${n} recorded as Income` : " · all paybacks";
+                        })()}
+                      </span>
+                    </span>
+                  </button>
+                  {venmoExpanded && (
+                    <ul className="border-t border-charcoal-dark bg-[#202020] divide-y divide-charcoal-dark">
+                      {venmoPayers.map(sourceRow)}
+                    </ul>
                   )}
                 </li>
-              ))}
+              )}
             </ul>
           </section>
         )}

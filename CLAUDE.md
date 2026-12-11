@@ -440,8 +440,11 @@ and rationale: `docs/email-sync-plan.md`. Setup: `docs/email-sync-setup.md`.
   kept as a merchant row, and **Record their Venmo payments as Income**
   (`merchants.money_in_as_income`, migration 018) turns one person's
   payments into Income on that Venmo account (`decideIncome`, named by the
-  merchant) — a wage paid through Venmo. Set by hand, never inferred; new
-  payments only. Read through `to_jsonb` so ingest works before 018 runs.
+  merchant) — a wage paid through Venmo. Set by hand, never inferred. The
+  switch decides new payments; flipping it then ASKS whether to convert that
+  person's earlier Venmo payments too (`/api/merchants/[id]/venmo-income`:
+  Venmo-event rows only, skipping any matched in Reconcile). Read through
+  `to_jsonb` so ingest works before 018 runs.
   Bank refunds and
   deposits still become Income. A deposit is described by its **source**
   (a merchant row, renamed under Rules → **Money in**, e.g. a paycheck as

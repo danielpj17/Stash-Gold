@@ -31,8 +31,14 @@ export async function GET() {
                   FROM transactions t
                  WHERE t.user_id = m.user_id AND t.merchant_id = m.id) AS income_only,
                -- Has sent you money at all (someone you both pay and are paid
-               -- by): the Income switch shows on their merchant rule too.
-               (SELECT bool_or(t.kind = 'transfer' AND t.transfer_from = 'Other')
+               -- by): the Income switch shows on their merchant rule too. A
+               -- Venmo payment already turned into Income still counts, so
+               -- the switch stays to turn it back.
+               (SELECT bool_or((t.kind = 'transfer' AND t.transfer_from = 'Other')
+                               OR (t.kind = 'income' AND EXISTS (
+                                     SELECT 1 FROM email_events e
+                                      WHERE e.user_id = t.user_id AND e.id = t.email_event_id
+                                        AND (e.parser_id = 'venmo' OR e.parsed->>'venmo' = 'true'))))
                   FROM transactions t
                  WHERE t.user_id = m.user_id AND t.merchant_id = m.id) AS venmo_payer,
                -- Migration 018, read so it works before 018 is applied.
