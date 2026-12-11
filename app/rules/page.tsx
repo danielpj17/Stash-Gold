@@ -138,10 +138,11 @@ export default function RulesPage() {
           return;
         }
         const plural = count === 1 ? "" : "s";
+        // The switch is already saved; this only asks about the past.
         const question = on
-          ? `Also turn ${m.displayName}'s ${count} earlier Venmo payment${plural} into Income?${skipped}`
-          : `Also turn ${m.displayName}'s ${count} earlier Venmo payment${plural} back into paybacks (transfers from Other)?${skipped}`;
-        if (!await stashConfirm(question)) return;
+          ? `New Venmo payments from ${m.displayName} will be Income.\n\nTurn their ${count} earlier payment${plural} into Income too?${skipped}`
+          : `New Venmo payments from ${m.displayName} will be paybacks (transfers from Other).\n\nTurn their ${count} earlier payment${plural} back into paybacks too?${skipped}`;
+        if (!(await stashConfirm(question, { ok: "Yes", cancel: "No" }))) return;
         const res = await fetch(`/api/merchants/${m.id}/venmo-income`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },

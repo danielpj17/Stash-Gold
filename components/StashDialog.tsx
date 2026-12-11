@@ -17,10 +17,13 @@ import { useEffect, useRef, useState } from "react";
  * React is rendering never updates the host mid-render.
  */
 
+type Labels = { ok?: string; cancel?: string };
+
 type Request = {
   id: number;
   kind: "alert" | "confirm";
   message: string;
+  labels: Labels;
   resolve: (ok: boolean) => void;
 };
 
@@ -28,9 +31,9 @@ let nextId = 1;
 let listener: ((r: Request) => void) | null = null;
 const waiting: Request[] = [];
 
-function open(kind: Request["kind"], message: string): Promise<boolean> {
+function open(kind: Request["kind"], message: string, labels: Labels = {}): Promise<boolean> {
   return new Promise((resolve) => {
-    const request: Request = { id: nextId++, kind, message, resolve };
+    const request: Request = { id: nextId++, kind, message, labels, resolve };
     setTimeout(() => {
       if (listener) listener(request);
       else waiting.push(request);
@@ -38,9 +41,12 @@ function open(kind: Request["kind"], message: string): Promise<boolean> {
   });
 }
 
-/** OK / Cancel. Resolves true for OK; Escape, Cancel or a tap outside are false. */
-export function stashConfirm(message: string): Promise<boolean> {
-  return open("confirm", message);
+/**
+ * OK / Cancel, or your own words for a real question (`{ ok: "Yes", cancel: "No" }`).
+ * Resolves true for OK; Escape, Cancel or a tap outside are false.
+ */
+export function stashConfirm(message: string, labels?: Labels): Promise<boolean> {
+  return open("confirm", message, labels);
 }
 
 /** A message with OK. Resolves when it's closed. */
@@ -109,7 +115,7 @@ export function StashDialogHost() {
               onClick={() => close(false)}
               className="rounded-lg bg-[#353535] px-4 py-2 text-sm text-gray-200 hover:bg-[#404040] hover:text-white transition-colors"
             >
-              Cancel
+              {current.labels.cancel ?? "Cancel"}
             </button>
           )}
           <button
@@ -118,7 +124,7 @@ export function StashDialogHost() {
             onClick={() => close(true)}
             className="rounded-lg bg-[#50C878] px-5 py-2 text-sm font-medium text-[#1A1A1A] hover:brightness-110 transition"
           >
-            OK
+            {current.labels.ok ?? "OK"}
           </button>
         </div>
       </div>
