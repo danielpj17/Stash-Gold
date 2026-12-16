@@ -7,10 +7,16 @@ import DashboardLayout from "@/components/DashboardLayout";
 import CategorizeBanner from "@/components/CategorizeBanner";
 import UnconfirmedChip from "@/components/UnconfirmedChip";
 import MonthDropdown from "@/components/MonthDropdown";
-import BudgetPie, { type BudgetSlice } from "@/components/BudgetPie";
+import { BudgetHighlightProvider, useBudgetRow } from "@/components/BudgetHighlight";
+import BudgetPie, {
+  AWAITING_CATEGORY,
+  AWAITING_COLOR,
+  OVER_TEXT_CLASS,
+  type BudgetSlice,
+} from "@/components/BudgetPie";
 import GlassDropdown from "@/components/GlassDropdown";
 import { useSession } from "next-auth/react";
-import { useMonth } from "@/contexts/MonthContext";
+import { MONTH_OPTIONS, useMonth } from "@/contexts/MonthContext";
 import { useRefresh } from "@/contexts/RefreshContext";
 import { useExpensesData } from "@/contexts/ExpensesDataContext";
 import { isUnconfirmed, rowMatchesMonth, transferMatchesMonth, submitTransfer } from "@/services/transactionsApi";
@@ -268,49 +274,35 @@ function buildDailyExpenses(rows: SheetRow[], selectedMonth: string): DailyPoint
   }));
 }
 
-function buildDailyIncome(rows: SheetRow[], selectedMonth: string): DailyPoint[] {
-  const income = rows.filter((r) => r.expenseType === "Income");
-  const isFull = selectedMonth === "full";
+type SpendingPoint = { label: string; current?: number; previous?: number };
 
-  if (isFull) {
-    if (income.length === 0) return [];
-    const byKey: Record<string, number> = {};
-    income.forEach((r) => {
-      if (!r.timestamp) return;
-      const d = new Date(r.timestamp);
-      if (Number.isNaN(d.getTime())) return;
-      const key = formatLocalDateKey(getWeekStartDate(d));
-      byKey[key] = (byKey[key] ?? 0) + r.amount;
-    });
-    const entries = Object.entries(byKey).sort(([a], [b]) => a.localeCompare(b));
-    return entries.map(([key, amount]) => ({
-      label: formatWeekLabel(new Date(`${key}T00:00:00`)),
-      amount,
+/**
+ * Running total of spending, day by day (week by week for Full Year), beside
+ * the month before. No comparison for January or Full Year: Stash has no
+ * earlier period to show.
+ */
+function buildSpending(allRows: SheetRow[], selectedMonth: string): { points: SpendingPoint[]; previousMonth: string | null } {
+  const cumulative = (month: string) => {
+    let sum = 0;
+    return buildDailyExpenses(allRows.filter((r) => rowMatchesMonth(r, month)), month).map(({ label, amount }) => ({
+      label,
+      total: (sum += amount),
     }));
-  }
+  };
+  const current = cumulative(selectedMonth);
+  const monthNum = Number(selectedMonth);
+  const before = monthNum >= 2 && monthNum <= 12 ? cumulative(String(monthNum - 1)) : [];
+  const previous = (before.at(-1)?.total ?? 0) > 0 ? before : [];
 
-  const byKey: Record<string, number> = {};
-  income.forEach((r) => {
-    if (!r.timestamp) return;
-    const d = new Date(r.timestamp);
-    if (Number.isNaN(d.getTime())) return;
-    const key = String(d.getDate());
-    byKey[key] = (byKey[key] ?? 0) + r.amount;
-  });
-  const days = getDaysInSelectedMonth(selectedMonth);
-  return days.map((day) => ({
-    label: String(day),
-    amount: byKey[String(day)] ?? 0,
+  const points = Array.from({ length: Math.max(current.length, previous.length) }, (_, i) => ({
+    label: (current[i] ?? previous[i]).label,
+    current: current[i]?.total,
+    previous: previous[i]?.total,
   }));
+  return { points, previousMonth: previous.length > 0 ? String(monthNum - 1) : null };
 }
 
-function toCumulative(points: DailyPoint[]): DailyPoint[] {
-  let sum = 0;
-  return points.map(({ label, amount }) => {
-    sum += amount;
-    return { label, amount: sum };
-  });
-}
+const monthName = (value: string) => MONTH_OPTIONS.find((o) => o.value === value)?.label.split(" ")[0] ?? "";
 
 const fmtDollars = (n: number) =>
   "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -319,12 +311,107 @@ const chartMargin = { top: 6, right: 6, bottom: 6, left: 2 };
 const gridStroke = "rgba(255,255,255,0.06)";
 const axisStroke = "#9ca3af";
 
+/** Category · Budgeted · Spent · Left, shared by the table's header and rows. */
+const BUDGET_GRID = "grid grid-cols-[minmax(0,1fr)_60px_60px_60px] sm:grid-cols-[minmax(0,1fr)_64px_64px_64px] 2xl:grid-cols-[minmax(0,1fr)_74px_74px_74px] gap-x-1 sm:gap-x-2 px-1.5 sm:px-2";
+/** Tighter on a computer, and tighter again on a short laptop screen, so the page fits without scrolling. */
+const BUDGET_ROW_PAD = "py-[7px] lg:py-[5px] lg:[@media(max-height:820px)]:py-[3px]";
+
+function ColorSquare({ color }: { color: string }) {
+  return <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: color }} aria-hidden />;
+}
+
+function BudgetRow({
+  row,
+  budget,
+  striped,
+  onOpen,
+}: {
+  row: { category: string; total: number; unconfirmed: number };
+  budget: number;
+  striped: boolean;
+  onOpen: (category: string) => void;
+}) {
+  const { lit, rowProps } = useBudgetRow(row.category, row.total > 0);
+  const pct = budget > 0 ? (row.total / budget) * 100 : row.total > 0 ? 100 : 0;
+  const overBudget = isOverBudget(row.total, budget);
+  const barColor = overBudget ? OVER_BUDGET_COLOR : getProgressColor(pct);
+  const barWidth = Math.min(pct, 100);
+  // The unconfirmed share is drawn at the END of the bar, so the solid part is
+  // what a person actually filed. The category's popup says how much it is.
+  const unconfirmedWidth = row.total > 0 ? Math.min(barWidth, (row.unconfirmed / row.total) * barWidth) : 0;
+  const left = (Math.round(budget * 100) - Math.round(row.total * 100)) / 100;
+
+  return (
+    <button
+      type="button"
+      {...rowProps}
+      onClick={() => onOpen(row.category)}
+      className={`relative w-full ${BUDGET_GRID} ${BUDGET_ROW_PAD} items-center text-left text-sm cursor-pointer transition-colors ${
+        lit ? "bg-[#3a3a3a]" : `hover:bg-[#333] ${striped ? "bg-[#2C2C2C]" : "bg-[#252525]"}`
+      }`}
+    >
+      <span className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+        <ColorSquare color={CATEGORY_COLORS[row.category] ?? "#888"} />
+        <span className="min-w-0 truncate text-gray-300">{row.category}</span>
+      </span>
+      <span className="text-right text-gray-400 tabular-nums text-xs">{fmtDollars(budget)}</span>
+      <span className="text-right text-gray-200 tabular-nums text-xs">{fmtDollars(row.total)}</span>
+      <span className={`text-right tabular-nums text-xs ${overBudget ? OVER_TEXT_CLASS : "text-white"}`}>
+        {budget <= 0 ? "\u2014" : left < 0 ? `-${fmtDollars(-left)}` : fmtDollars(left)}
+      </span>
+      <span className="absolute inset-x-1.5 sm:inset-x-2 bottom-1 lg:bottom-0.5 h-0.5 rounded-full bg-[#1a1a1a] overflow-hidden">
+        <span className="flex h-full" style={{ width: `${barWidth}%` }}>
+          <span
+            className="block h-full rounded-l-full transition-all duration-500"
+            style={{
+              width: `${barWidth > 0 ? ((barWidth - unconfirmedWidth) / barWidth) * 100 : 0}%`,
+              backgroundColor: barColor,
+            }}
+          />
+          {unconfirmedWidth > 0 && (
+            <span
+              className="block h-full rounded-r-full transition-all duration-500 opacity-60"
+              title="Includes purchases whose category is Stash's guess"
+              style={{
+                width: `${(unconfirmedWidth / barWidth) * 100}%`,
+                backgroundImage: `repeating-linear-gradient(135deg, ${barColor} 0 3px, transparent 3px 5px)`,
+              }}
+            />
+          )}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/** Purchases with no category yet: they count in the total, so they get a row and a slice. */
+function AwaitingRow({ total, count }: { total: number; count: number }) {
+  const { lit, rowProps } = useBudgetRow(AWAITING_CATEGORY, total > 0);
+  return (
+    <Link
+      href="/categorize"
+      {...rowProps}
+      className={`w-full ${BUDGET_GRID} ${BUDGET_ROW_PAD} items-center text-sm text-yellow-100 transition-colors ${
+        lit ? "bg-yellow-400/15" : "bg-yellow-400/5 hover:bg-yellow-400/10"
+      }`}
+    >
+      <span className="col-span-2 flex items-center gap-1.5 sm:gap-2 min-w-0">
+        <ColorSquare color={AWAITING_COLOR} />
+        <span className="min-w-0 truncate">
+          {AWAITING_CATEGORY} ({count})
+        </span>
+      </span>
+      <span className="text-right tabular-nums text-xs">{fmtDollars(total)}</span>
+    </Link>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /*  Component                                                          */
 /* ------------------------------------------------------------------ */
 
 export default function BudgetPage() {
-  const { selectedMonth, selectedLabel } = useMonth();
+  const { selectedMonth } = useMonth();
   const { refreshKey, triggerRefresh } = useRefresh();
   const { allRows, allTransfers, loading, error } = useExpensesData();
   const { data: session } = useSession();
@@ -517,18 +604,14 @@ export default function BudgetPage() {
         value: d.total,
         color: CATEGORY_COLORS[d.category] ?? "#888",
       })),
-      ...(awaiting.total > 0 ? [{ category: "Awaiting category", value: awaiting.total, color: "#7C8087" }] : []),
+      ...(awaiting.total > 0 ? [{ category: AWAITING_CATEGORY, value: awaiting.total, color: AWAITING_COLOR }] : []),
     ],
     [expenseData, awaiting.total],
   );
 
-  const dailyExpenses = useMemo(
-    () => toCumulative(buildDailyExpenses(rows, selectedMonth)),
-    [rows, selectedMonth]
-  );
-  const dailyIncome = useMemo(
-    () => toCumulative(buildDailyIncome(rows, selectedMonth)),
-    [rows, selectedMonth]
+  const { points: spending, previousMonth } = useMemo(
+    () => buildSpending(allRows, selectedMonth),
+    [allRows, selectedMonth],
   );
 
   const accountBalances = useMemo(() => {
@@ -698,8 +781,12 @@ export default function BudgetPage() {
           </div>
         )}
 
-        <div className="grid gap-4 lg:grid-cols-3">
-          {/* Left column: Budget on top of Income */}
+        {/* On a computer the Budget table sets the height: Income / Transfers
+            and a long account list scroll inside their cards and the Spending
+            chart takes what's left, so the page fits one screen. On a phone it's one column in this order. */}
+        <BudgetHighlightProvider period={selectedMonth}>
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1.15fr)]">
+          {/* Left column: the Budget table, the ring's legend */}
           <div className="flex flex-col gap-4">
             <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
@@ -711,99 +798,61 @@ export default function BudgetPage() {
                 </span>
               </div>
 
-              <div className="p-3 flex-1 min-h-0 bg-[#252525]">
+              <div className="p-2 sm:p-3 flex-1 min-h-0 bg-[#252525]">
                 {totalBudget <= 0 && (
                   <p className="text-gray-400 text-sm py-2 text-center mb-2">
                     No budget set for this month. Click a category to set one.
                   </p>
                 )}
 
-                <div className="flex items-center gap-2 px-2 pb-2 text-gray-500 text-[11px] font-medium uppercase tracking-wide border-b border-charcoal-dark">
-                  <span className="w-[88px] min-w-0 truncate">Category</span>
-                  <span className="w-[68px] shrink-0 text-right">Spent</span>
-                  <span className="flex-1 min-w-0" />
-                  <span className="w-[72px] shrink-0 text-right">Budgeted</span>
+                <div
+                  className={`${BUDGET_GRID} pb-2 text-gray-500 text-[11px] font-medium uppercase tracking-wide border-b border-charcoal-dark`}
+                >
+                  <span>Category</span>
+                  <span className="text-right">Budgeted</span>
+                  <span className="text-right">Spent</span>
+                  <span className="text-right">Left</span>
                 </div>
 
-                <div className="-mx-0">
+                <div>
                   {[...expenseData]
                     .sort((a, b) => a.category.localeCompare(b.category))
-                    .map((row, index) => {
-                    const budget = budgetGoals[row.category] ?? 0;
-                    const pct =
-                      budget > 0
-                        ? (row.total / budget) * 100
-                        : row.total > 0
-                          ? 100
-                          : 0;
-                    const overBudget = isOverBudget(row.total, budget);
-                    const barColor = overBudget ? OVER_BUDGET_COLOR : getProgressColor(pct);
-                    const barWidth = Math.min(pct, 100);
-                    // The unconfirmed share is drawn at the END of the bar, so
-                    // the solid part is what a person actually filed.
-                    const unconfirmedWidth =
-                      row.total > 0 ? Math.min(barWidth, (row.unconfirmed / row.total) * barWidth) : 0;
-
-                    return (
-                      <button
-                        type="button"
+                    .map((row, index) => (
+                      <BudgetRow
                         key={row.category}
-                        onClick={() => openCategory(row.category)}
-                        className={`relative w-full flex items-center gap-2 text-white px-2 py-[7px] text-left cursor-pointer hover:bg-[#333] transition-colors text-sm ${
-                          index % 2 === 0 ? "bg-[#2C2C2C]" : "bg-[#252525]"
-                        }`}
-                      >
-                        <span className="w-[88px] min-w-0 text-gray-300 truncate">{row.category}</span>
-                        <span className="w-[68px] shrink-0 text-right text-gray-200 tabular-nums text-xs">
-                          {fmtDollars(row.total)}
-                        </span>
-                        {/* The unconfirmed share is the dashed end of the bar; the
-                            category's popup says how much (it widened the row here). */}
-                        <span className="flex-1 min-w-0" />
-                        <span className="w-[72px] shrink-0 text-right text-gray-400 tabular-nums text-xs">
-                          {fmtDollars(budget)}
-                        </span>
-                        <span className="absolute inset-x-2 bottom-1 h-0.5 rounded-full bg-[#1a1a1a] overflow-hidden">
-                          <span className="flex h-full" style={{ width: `${barWidth}%` }}>
-                            <span
-                              className="block h-full rounded-l-full transition-all duration-500"
-                              style={{
-                                width: `${barWidth > 0 ? ((barWidth - unconfirmedWidth) / barWidth) * 100 : 0}%`,
-                                backgroundColor: barColor,
-                              }}
-                            />
-                            {unconfirmedWidth > 0 && (
-                              <span
-                                className="block h-full rounded-r-full transition-all duration-500 opacity-60"
-                                title="Includes purchases whose category is Stash's guess"
-                                style={{
-                                  width: `${(unconfirmedWidth / barWidth) * 100}%`,
-                                  backgroundImage: `repeating-linear-gradient(135deg, ${barColor} 0 3px, transparent 3px 5px)`,
-                                }}
-                              />
-                            )}
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                  {awaiting.count > 0 && (
-                    <Link
-                      href="/categorize"
-                      className="w-full flex items-center gap-2 px-2 py-[7px] text-sm text-yellow-100 bg-yellow-400/5 hover:bg-yellow-400/10 transition-colors"
-                    >
-                      <span className="flex-1 min-w-0 truncate">
-                        Awaiting category · {awaiting.count} purchase{awaiting.count === 1 ? "" : "s"}
-                      </span>
-                      <span className="shrink-0 tabular-nums text-xs">{fmtDollars(awaiting.total)}</span>
-                    </Link>
-                  )}
+                        row={row}
+                        budget={budgetGoals[row.category] ?? 0}
+                        striped={index % 2 === 0}
+                        onOpen={openCategory}
+                      />
+                    ))}
+                  {awaiting.count > 0 && <AwaitingRow total={awaiting.total} count={awaiting.count} />}
                 </div>
               </div>
             </div>
+          </div>
 
-            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col">
-              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
+          {/* Middle column: the ring on top of Income / Transfers */}
+          <div className="flex flex-col gap-4">
+            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col shrink-0">
+              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
+                <h2 className="text-white font-semibold">Budget Usage</h2>
+              </div>
+              <div className="p-2 bg-[#252525]">
+                {totalBudget <= 0 ? (
+                  <div className="flex items-center justify-center h-60 text-gray-400 text-sm">
+                    Set a budget to see the chart.
+                  </div>
+                ) : (
+                  <BudgetPie slices={budgetSlices} spent={expenseTotal} budget={totalBudget} />
+                )}
+              </div>
+            </div>
+
+            {/* As tall as its rows, up to the space left in the column. */}
+            <div className="lg:relative lg:flex-1 lg:min-h-[180px]">
+            <div className="lg:absolute lg:inset-x-0 lg:top-0 lg:max-h-full rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col">
+              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
@@ -844,9 +893,9 @@ export default function BudgetPage() {
                   </span>
                 </div>
               </div>
-              <div className="p-4 flex-1 min-h-0 bg-[#252525]">
+              <div className="px-4 py-3 flex-1 min-h-0 overflow-y-auto bg-[#252525]">
                 {incomeCardMode === "income" ? (
-                  <div className="min-h-[180px] text-sm -mx-2">
+                  <div className="text-sm -mx-2">
                     {incomeTransactions.length === 0 ? (
                       <p className="text-gray-400 px-2 py-2">No income entries for this period.</p>
                     ) : (
@@ -867,7 +916,7 @@ export default function BudgetPage() {
                     )}
                   </div>
                 ) : (
-                  <div className="min-h-[180px] text-sm -mx-2">
+                  <div className="text-sm -mx-2">
                     {showTransferForm && (
                       <div className="mx-2 mb-3 p-3 rounded-lg bg-[#1e1e1e] border border-charcoal-dark space-y-2">
                         <div className="flex flex-col sm:flex-row gap-2">
@@ -967,102 +1016,78 @@ export default function BudgetPage() {
                 )}
               </div>
             </div>
-          </div>
-
-          {/* Middle column: Budget Usage pie */}
-          <div className="flex flex-col gap-4">
-            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col">
-              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
-                <h2 className="text-white font-semibold">Budget Usage &mdash; {selectedLabel}</h2>
-              </div>
-
-              <div className="p-2 flex-1 min-h-0 bg-[#252525]">
-                {totalBudget <= 0 ? (
-                  <div className="flex items-center justify-center h-56 text-gray-400 text-sm">
-                    Set a budget to see the chart.
-                  </div>
-                ) : (
-                  <BudgetPie slices={budgetSlices} spent={expenseTotal} budget={totalBudget} period={selectedMonth} />
-                )}
-              </div>
             </div>
           </div>
 
-          {/* Right column: Expenses over month on top of Income over month */}
-          <div className="flex flex-col gap-4">
-            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col">
-              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
-                <h2 className="text-white font-semibold">
-                  Expenses: {selectedLabel}
-                </h2>
-              </div>
-              <div className="pt-2 pr-4 pb-2 pl-0 flex-1 min-h-[260px] min-w-0 bg-[#252525] flex flex-col">
-                {dailyExpenses.length === 0 ? (
-                  <p className="text-gray-400 text-sm flex items-center justify-center h-full">No expense data for this period.</p>
-                ) : (
-                  <div className="flex-1 min-h-0 w-full -ml-2">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={dailyExpenses} margin={chartMargin}>
-                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                        <XAxis dataKey="label" stroke={axisStroke} tick={{ fill: "#9ca3af", fontSize: 11 }} />
-                        <YAxis stroke={axisStroke} tick={{ fill: "#9ca3af", fontSize: 11 }} tickFormatter={(v) => `$${v}`} />
-                        <Tooltip
-                          formatter={(value: number) => [`$${Number(value).toLocaleString()}`, "Cumulative"]}
-                          contentStyle={{
-                            backgroundColor: "#2F2F2F",
-                            border: "1px solid #474747",
-                            borderRadius: "8px",
-                            color: "#e5e7eb",
-                          }}
-                          labelStyle={{ color: "#CCCCCC" }}
-                        />
-                        <Line type="stepAfter" dataKey="amount" stroke="#4EA8FF" strokeWidth={2} dot={false} name="Expenses" />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col">
-              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
-                <h2 className="text-white font-semibold">
-                  Income: {selectedLabel}
-                </h2>
-              </div>
-              <div className="pt-2 pr-4 pb-2 pl-0 flex-1 min-h-[260px] min-w-0 bg-[#252525] flex flex-col">
-                {dailyIncome.length === 0 ? (
-                  <p className="text-gray-400 text-sm flex items-center justify-center h-full">No income data for this period.</p>
-                ) : (
-                  <div className="flex-1 min-h-0 w-full -ml-2">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={dailyIncome} margin={chartMargin}>
-                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                        <XAxis dataKey="label" stroke={axisStroke} tick={{ fill: "#9ca3af", fontSize: 11 }} />
-                        <YAxis stroke={axisStroke} tick={{ fill: "#9ca3af", fontSize: 11 }} tickFormatter={(v) => `$${v}`} />
-                        <Tooltip
-                          formatter={(value: number) => [`$${Number(value).toLocaleString()}`, "Cumulative"]}
-                          contentStyle={{
-                            backgroundColor: "#2F2F2F",
-                            border: "1px solid #474747",
-                            borderRadius: "8px",
-                            color: "#e5e7eb",
-                          }}
-                          labelStyle={{ color: "#CCCCCC" }}
-                        />
-                        <Line type="stepAfter" dataKey="amount" stroke="#50C878" strokeWidth={2} dot={false} name="Income" />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col">
+          {/* Right column: Spending on top of Account Balances (side by side while there are only two columns) */}
+          <div className="lg:col-span-2 xl:col-span-1 xl:relative">
+          <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start xl:flex xl:items-stretch xl:absolute xl:inset-0">
+            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col xl:flex-1 xl:min-h-[190px]">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
+                <h2 className="text-white font-semibold">Spending</h2>
+                {previousMonth && (
+                  <div className="flex items-center gap-3 text-xs text-gray-400">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-3 h-0.5 rounded-full bg-[#4EA8FF]" aria-hidden />
+                      {monthName(selectedMonth)}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-3 h-0.5 rounded-full bg-[#7b818c]" aria-hidden />
+                      {monthName(previousMonth)}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div className="pt-3 pr-4 pb-1 pl-0 h-[250px] xl:h-auto xl:flex-1 xl:min-h-0 min-w-0 bg-[#252525] flex flex-col">
+                {spending.length === 0 ? (
+                  <p className="text-gray-400 text-sm flex items-center justify-center h-full">No spending for this period.</p>
+                ) : (
+                  <div className="relative flex-1 min-h-0 w-full">
+                    <div className="absolute inset-0 -left-1">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={spending} margin={chartMargin}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                        <XAxis dataKey="label" stroke={axisStroke} tick={{ fill: "#9ca3af", fontSize: 11 }} />
+                        <YAxis
+                          stroke={axisStroke}
+                          tick={{ fill: "#9ca3af", fontSize: 11 }}
+                          tickFormatter={(v) => `$${Number(v).toLocaleString()}`}
+                        />
+                        <Tooltip
+                          formatter={(value: number, name: string) => [fmtDollars(Number(value)), name]}
+                          labelFormatter={(label) => (selectedMonth === "full" ? label : `Through day ${label}`)}
+                          contentStyle={{
+                            backgroundColor: "#2F2F2F",
+                            border: "1px solid #474747",
+                            borderRadius: "8px",
+                            color: "#e5e7eb",
+                          }}
+                          labelStyle={{ color: "#CCCCCC" }}
+                        />
+                        {previousMonth && (
+                          <Line type="stepAfter" dataKey="previous" stroke="#7b818c" strokeOpacity={0.7} strokeWidth={1.5} dot={false} name={monthName(previousMonth)} />
+                        )}
+                        <Line
+                          type="stepAfter"
+                          dataKey="current"
+                          stroke="#4EA8FF"
+                          strokeWidth={2}
+                          dot={false}
+                          name={selectedMonth === "full" ? "Spent" : monthName(selectedMonth)}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col xl:min-h-0">
+              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3 shrink-0">
                 <h2 className="text-white font-semibold">Account Balances</h2>
               </div>
-              <div className="p-3 flex-1 min-h-0 bg-[#252525]">
+              <div className="p-3 flex-1 min-h-0 xl:overflow-y-auto bg-[#252525]">
                 <div className="overflow-x-auto -mx-2">
                   {visibleAccountBalances.length === 0 ? (
                     <p className="text-gray-400 text-sm px-2 py-2">No accounts with a non-zero balance.</p>
@@ -1080,12 +1105,8 @@ export default function BudgetPage() {
                             key={name}
                             className={`border-b border-charcoal-dark/80 ${index % 2 === 0 ? "bg-[#2C2C2C]" : "bg-[#252525]"}`}
                           >
-                            <td className="py-1.5 pr-2 pl-2 text-gray-200">{name}</td>
-                            <td
-                              className={`py-1.5 text-right pr-2 tabular-nums ${
-                                balance < 0 ? "text-red-400" : ""
-                              }`}
-                            >
+                            <td className="py-1.5 lg:py-1 pr-2 pl-2 text-gray-200">{name}</td>
+                            <td className="py-1.5 lg:py-1 text-right pr-2 tabular-nums">
                               {balance < 0 ? `(${fmtDollars(Math.abs(balance))})` : fmtDollars(balance)}
                             </td>
                           </tr>
@@ -1097,7 +1118,9 @@ export default function BudgetPage() {
               </div>
             </div>
           </div>
+          </div>
         </div>
+        </BudgetHighlightProvider>
 
         {/* ==================== Category detail modal ==================== */}
         {selectedCategory && (
