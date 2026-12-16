@@ -16,7 +16,7 @@ import BudgetPie, {
 } from "@/components/BudgetPie";
 import GlassDropdown from "@/components/GlassDropdown";
 import { useSession } from "next-auth/react";
-import { MONTH_OPTIONS, useMonth } from "@/contexts/MonthContext";
+import { useMonth } from "@/contexts/MonthContext";
 import { useRefresh } from "@/contexts/RefreshContext";
 import { useExpensesData } from "@/contexts/ExpensesDataContext";
 import { isUnconfirmed, rowMatchesMonth, transferMatchesMonth, submitTransfer } from "@/services/transactionsApi";
@@ -204,8 +204,6 @@ function formatDateMMDDYY(timestamp?: string): string {
   return d.toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", year: "2-digit" });
 }
 
-type DailyPoint = { label: string; amount: number };
-
 function getWeekStartDate(date: Date): Date {
   const start = new Date(date);
   const day = start.getDay();
@@ -238,71 +236,31 @@ function getDaysInSelectedMonth(selectedMonth: string): number[] {
   return days;
 }
 
-function buildDailyExpenses(rows: SheetRow[], selectedMonth: string): DailyPoint[] {
-  const expenses = rows.filter((r) => r.expenseType !== "Income");
+type CashPoint = { label: string; spending: number; income: number };
+
+/** Running totals of spending and income, day by day (week by week for Full Year). */
+function buildCashLines(rows: SheetRow[], selectedMonth: string): CashPoint[] {
   const isFull = selectedMonth === "full";
-
-  if (isFull) {
-    if (expenses.length === 0) return [];
-    const byKey: Record<string, number> = {};
-    expenses.forEach((r) => {
-      if (!r.timestamp) return;
-      const d = new Date(r.timestamp);
-      if (Number.isNaN(d.getTime())) return;
-      const key = formatLocalDateKey(getWeekStartDate(d));
-      byKey[key] = (byKey[key] ?? 0) + r.amount;
-    });
-    const entries = Object.entries(byKey).sort(([a], [b]) => a.localeCompare(b));
-    return entries.map(([key, amount]) => ({
-      label: formatWeekLabel(new Date(`${key}T00:00:00`)),
-      amount,
-    }));
-  }
-
-  const byKey: Record<string, number> = {};
-  expenses.forEach((r) => {
+  const byKey = new Map<string, { spending: number; income: number }>();
+  rows.forEach((r) => {
     if (!r.timestamp) return;
     const d = new Date(r.timestamp);
     if (Number.isNaN(d.getTime())) return;
-    const key = String(d.getDate());
-    byKey[key] = (byKey[key] ?? 0) + r.amount;
+    const key = isFull ? formatLocalDateKey(getWeekStartDate(d)) : String(d.getDate());
+    const bucket = byKey.get(key) ?? { spending: 0, income: 0 };
+    bucket[r.expenseType === "Income" ? "income" : "spending"] += r.amount;
+    byKey.set(key, bucket);
   });
-  const days = getDaysInSelectedMonth(selectedMonth);
-  return days.map((day) => ({
-    label: String(day),
-    amount: byKey[String(day)] ?? 0,
-  }));
+
+  const keys = isFull ? Array.from(byKey.keys()).sort() : getDaysInSelectedMonth(selectedMonth).map(String);
+  let spending = 0;
+  let income = 0;
+  return keys.map((key) => {
+    spending += byKey.get(key)?.spending ?? 0;
+    income += byKey.get(key)?.income ?? 0;
+    return { label: isFull ? formatWeekLabel(new Date(`${key}T00:00:00`)) : key, spending, income };
+  });
 }
-
-type SpendingPoint = { label: string; current?: number; previous?: number };
-
-/**
- * Running total of spending, day by day (week by week for Full Year), beside
- * the month before. No comparison for January or Full Year: Stash has no
- * earlier period to show.
- */
-function buildSpending(allRows: SheetRow[], selectedMonth: string): { points: SpendingPoint[]; previousMonth: string | null } {
-  const cumulative = (month: string) => {
-    let sum = 0;
-    return buildDailyExpenses(allRows.filter((r) => rowMatchesMonth(r, month)), month).map(({ label, amount }) => ({
-      label,
-      total: (sum += amount),
-    }));
-  };
-  const current = cumulative(selectedMonth);
-  const monthNum = Number(selectedMonth);
-  const before = monthNum >= 2 && monthNum <= 12 ? cumulative(String(monthNum - 1)) : [];
-  const previous = (before.at(-1)?.total ?? 0) > 0 ? before : [];
-
-  const points = Array.from({ length: Math.max(current.length, previous.length) }, (_, i) => ({
-    label: (current[i] ?? previous[i]).label,
-    current: current[i]?.total,
-    previous: previous[i]?.total,
-  }));
-  return { points, previousMonth: previous.length > 0 ? String(monthNum - 1) : null };
-}
-
-const monthName = (value: string) => MONTH_OPTIONS.find((o) => o.value === value)?.label.split(" ")[0] ?? "";
 
 const fmtDollars = (n: number) =>
   "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -346,7 +304,7 @@ function BudgetRow({
       type="button"
       {...rowProps}
       onClick={() => onOpen(row.category)}
-      className={`relative w-full ${BUDGET_GRID} ${BUDGET_ROW_PAD} items-center text-left text-sm cursor-pointer transition-colors ${
+      className={`relative w-full xl:flex-1 ${BUDGET_GRID} ${BUDGET_ROW_PAD} items-center text-left text-sm cursor-pointer transition-colors ${
         lit ? "bg-[#3a3a3a]" : `hover:bg-[#333] ${striped ? "bg-[#2C2C2C]" : "bg-[#252525]"}`
       }`}
     >
@@ -391,7 +349,7 @@ function AwaitingRow({ total, count }: { total: number; count: number }) {
     <Link
       href="/categorize"
       {...rowProps}
-      className={`w-full ${BUDGET_GRID} ${BUDGET_ROW_PAD} items-center text-sm text-yellow-100 transition-colors ${
+      className={`w-full xl:flex-1 ${BUDGET_GRID} ${BUDGET_ROW_PAD} items-center text-sm text-yellow-100 transition-colors ${
         lit ? "bg-yellow-400/15" : "bg-yellow-400/5 hover:bg-yellow-400/10"
       }`}
     >
@@ -609,10 +567,7 @@ export default function BudgetPage() {
     [expenseData, awaiting.total],
   );
 
-  const { points: spending, previousMonth } = useMemo(
-    () => buildSpending(allRows, selectedMonth),
-    [allRows, selectedMonth],
-  );
+  const cashLines = useMemo(() => buildCashLines(rows, selectedMonth), [rows, selectedMonth]);
 
   const accountBalances = useMemo(() => {
     return computeAccountBalances(
@@ -741,7 +696,8 @@ export default function BudgetPage() {
 
   return (
     <DashboardLayout>
-      <div className="space-y-4">
+      {/* The screen's height less DashboardLayout's padding (and, installed, its bottom bar). */}
+      <div className="space-y-4 xl:flex xl:flex-col xl:min-h-[calc(100dvh-3rem)] xl:standalone:min-h-[calc(100dvh-8rem)]">
         {/* One line on every phone: the controls shrink, never wrap below the title. */}
         <div className="flex items-center justify-between gap-2 sm:gap-3">
           <h1 className="text-2xl font-semibold text-white shrink-0">Budget</h1>
@@ -781,14 +737,17 @@ export default function BudgetPage() {
           </div>
         )}
 
-        {/* On a computer the Budget table sets the height: Income / Transfers
-            and a long account list scroll inside their cards and the Spending
-            chart takes what's left, so the page fits one screen. On a phone it's one column in this order. */}
+        {/* On a computer the grid fills the screen and never outgrows it: the
+            Budget table's rows share the height, the chart takes what the ring
+            leaves, and long account or income lists scroll inside their cards
+            (the xl:absolute columns add no height of their own). Below lg the
+            column wrappers dissolve (`contents`) and each card's order-N sets
+            the phone's order. */}
         <BudgetHighlightProvider period={selectedMonth}>
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1.15fr)]">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1.15fr)_minmax(0,1fr)] xl:flex-1 xl:max-h-[880px]">
           {/* Left column: the Budget table, the ring's legend */}
-          <div className="flex flex-col gap-4">
-            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col">
+          <div className="order-1 lg:order-none">
+            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col xl:h-full">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
                 <h2 className="text-white font-semibold">Budget</h2>
                 <span className="text-sm font-semibold text-white whitespace-nowrap">
@@ -798,7 +757,7 @@ export default function BudgetPage() {
                 </span>
               </div>
 
-              <div className="p-2 sm:p-3 flex-1 min-h-0 bg-[#252525]">
+              <div className="p-2 sm:p-3 flex-1 min-h-0 bg-[#252525] xl:flex xl:flex-col">
                 {totalBudget <= 0 && (
                   <p className="text-gray-400 text-sm py-2 text-center mb-2">
                     No budget set for this month. Click a category to set one.
@@ -814,7 +773,7 @@ export default function BudgetPage() {
                   <span className="text-right">Left</span>
                 </div>
 
-                <div>
+                <div className="xl:flex-1 xl:flex xl:flex-col">
                   {[...expenseData]
                     .sort((a, b) => a.category.localeCompare(b.category))
                     .map((row, index) => (
@@ -832,9 +791,10 @@ export default function BudgetPage() {
             </div>
           </div>
 
-          {/* Middle column: the ring on top of Income / Transfers */}
-          <div className="flex flex-col gap-4">
-            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col shrink-0">
+          {/* Middle column: the ring on top of Spending & Income */}
+          <div className="contents lg:block xl:relative">
+          <div className="contents lg:flex lg:flex-col lg:gap-4 xl:absolute xl:inset-0">
+            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col shrink-0 order-2 lg:order-none">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
                 <h2 className="text-white font-semibold">Budget Usage</h2>
               </div>
@@ -849,9 +809,97 @@ export default function BudgetPage() {
               </div>
             </div>
 
-            {/* As tall as its rows, up to the space left in the column. */}
-            <div className="lg:relative lg:flex-1 lg:min-h-[180px]">
-            <div className="lg:absolute lg:inset-x-0 lg:top-0 lg:max-h-full rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col">
+            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col order-4 lg:order-none xl:flex-1">
+              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
+                <h2 className="text-white font-semibold whitespace-nowrap">Spending &amp; Income</h2>
+                <div className="flex items-center gap-3 text-xs text-gray-400">
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-3 h-0.5 rounded-full bg-[#4EA8FF]" aria-hidden />
+                    Spending
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-3 h-0.5 rounded-full bg-[#50C878]" aria-hidden />
+                    Income
+                  </span>
+                </div>
+              </div>
+              <div className="pt-3 pr-4 pb-1 pl-0 h-[280px] xl:h-auto xl:flex-1 xl:min-h-0 min-w-0 bg-[#252525] flex flex-col">
+                {cashLines.length === 0 ? (
+                  <p className="text-gray-400 text-sm flex items-center justify-center h-full">Nothing to show for this period.</p>
+                ) : (
+                  <div className="relative flex-1 min-h-0 w-full">
+                    <div className="absolute inset-0 -left-1">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart data={cashLines} margin={chartMargin}>
+                          <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                          <XAxis dataKey="label" stroke={axisStroke} tick={{ fill: "#9ca3af", fontSize: 11 }} />
+                          <YAxis
+                            stroke={axisStroke}
+                            tick={{ fill: "#9ca3af", fontSize: 11 }}
+                            tickFormatter={(v) => `$${Number(v).toLocaleString()}`}
+                          />
+                          <Tooltip
+                            formatter={(value: number, name: string) => [fmtDollars(Number(value)), name]}
+                            labelFormatter={(label) => (selectedMonth === "full" ? label : `Through day ${label}`)}
+                            contentStyle={{
+                              backgroundColor: "#2F2F2F",
+                              border: "1px solid #474747",
+                              borderRadius: "8px",
+                              color: "#e5e7eb",
+                            }}
+                            labelStyle={{ color: "#CCCCCC" }}
+                          />
+                          <Line type="stepAfter" dataKey="income" stroke="#50C878" strokeWidth={2} dot={false} name="Income" />
+                          <Line type="stepAfter" dataKey="spending" stroke="#4EA8FF" strokeWidth={2} dot={false} name="Spending" />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+          </div>
+
+          {/* Right column: Account Balances on top of Income / Transfers (side by side while there are only two columns) */}
+          <div className="contents lg:block lg:col-span-2 xl:col-span-1 xl:relative">
+          <div className="contents lg:grid lg:grid-cols-2 lg:items-start lg:gap-4 xl:flex xl:flex-col xl:items-stretch xl:absolute xl:inset-0">
+            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col order-5 lg:order-none xl:min-h-[200px]">
+              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3 shrink-0">
+                <h2 className="text-white font-semibold">Account Balances</h2>
+              </div>
+              <div className="p-3 flex-1 min-h-0 xl:overflow-y-auto scrollbar-glass bg-[#252525]">
+                <div className="overflow-x-auto -mx-2">
+                  {visibleAccountBalances.length === 0 ? (
+                    <p className="text-gray-400 text-sm px-2 py-2">No accounts with a non-zero balance.</p>
+                  ) : (
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="text-left text-gray-400 border-b border-charcoal-dark">
+                          <th className="pb-1.5 pr-2 pl-2">Account</th>
+                          <th className="pb-1.5 text-right pr-2">Balance</th>
+                        </tr>
+                      </thead>
+                      <tbody className="text-white">
+                        {visibleAccountBalances.map(([name, balance], index) => (
+                          <tr
+                            key={name}
+                            className={`border-b border-charcoal-dark/80 ${index % 2 === 0 ? "bg-[#2C2C2C]" : "bg-[#252525]"}`}
+                          >
+                            <td className="py-1.5 lg:py-1 pr-2 pl-2 text-gray-200">{name}</td>
+                            <td className="py-1.5 lg:py-1 text-right pr-2 tabular-nums">
+                              {balance < 0 ? `(${fmtDollars(Math.abs(balance))})` : fmtDollars(balance)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col order-3 lg:order-none xl:min-h-[130px] xl:shrink-[1000]">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-1">
                   <button
@@ -893,7 +941,7 @@ export default function BudgetPage() {
                   </span>
                 </div>
               </div>
-              <div className="px-4 py-3 flex-1 min-h-0 overflow-y-auto bg-[#252525]">
+              <div className="px-4 py-3 flex-1 min-h-0 xl:overflow-y-auto scrollbar-glass bg-[#252525]">
                 {incomeCardMode === "income" ? (
                   <div className="text-sm -mx-2">
                     {incomeTransactions.length === 0 ? (
@@ -1014,107 +1062,6 @@ export default function BudgetPage() {
                     )}
                   </div>
                 )}
-              </div>
-            </div>
-            </div>
-          </div>
-
-          {/* Right column: Spending on top of Account Balances (side by side while there are only two columns) */}
-          <div className="lg:col-span-2 xl:col-span-1 xl:relative">
-          <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start xl:flex xl:items-stretch xl:absolute xl:inset-0">
-            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col xl:flex-1 xl:min-h-[190px]">
-              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
-                <h2 className="text-white font-semibold">Spending</h2>
-                {previousMonth && (
-                  <div className="flex items-center gap-3 text-xs text-gray-400">
-                    <span className="flex items-center gap-1.5">
-                      <span className="w-3 h-0.5 rounded-full bg-[#4EA8FF]" aria-hidden />
-                      {monthName(selectedMonth)}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <span className="w-3 h-0.5 rounded-full bg-[#7b818c]" aria-hidden />
-                      {monthName(previousMonth)}
-                    </span>
-                  </div>
-                )}
-              </div>
-              <div className="pt-3 pr-4 pb-1 pl-0 h-[250px] xl:h-auto xl:flex-1 xl:min-h-0 min-w-0 bg-[#252525] flex flex-col">
-                {spending.length === 0 ? (
-                  <p className="text-gray-400 text-sm flex items-center justify-center h-full">No spending for this period.</p>
-                ) : (
-                  <div className="relative flex-1 min-h-0 w-full">
-                    <div className="absolute inset-0 -left-1">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={spending} margin={chartMargin}>
-                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                        <XAxis dataKey="label" stroke={axisStroke} tick={{ fill: "#9ca3af", fontSize: 11 }} />
-                        <YAxis
-                          stroke={axisStroke}
-                          tick={{ fill: "#9ca3af", fontSize: 11 }}
-                          tickFormatter={(v) => `$${Number(v).toLocaleString()}`}
-                        />
-                        <Tooltip
-                          formatter={(value: number, name: string) => [fmtDollars(Number(value)), name]}
-                          labelFormatter={(label) => (selectedMonth === "full" ? label : `Through day ${label}`)}
-                          contentStyle={{
-                            backgroundColor: "#2F2F2F",
-                            border: "1px solid #474747",
-                            borderRadius: "8px",
-                            color: "#e5e7eb",
-                          }}
-                          labelStyle={{ color: "#CCCCCC" }}
-                        />
-                        {previousMonth && (
-                          <Line type="stepAfter" dataKey="previous" stroke="#7b818c" strokeOpacity={0.7} strokeWidth={1.5} dot={false} name={monthName(previousMonth)} />
-                        )}
-                        <Line
-                          type="stepAfter"
-                          dataKey="current"
-                          stroke="#4EA8FF"
-                          strokeWidth={2}
-                          dot={false}
-                          name={selectedMonth === "full" ? "Spent" : monthName(selectedMonth)}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col xl:min-h-0">
-              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3 shrink-0">
-                <h2 className="text-white font-semibold">Account Balances</h2>
-              </div>
-              <div className="p-3 flex-1 min-h-0 xl:overflow-y-auto bg-[#252525]">
-                <div className="overflow-x-auto -mx-2">
-                  {visibleAccountBalances.length === 0 ? (
-                    <p className="text-gray-400 text-sm px-2 py-2">No accounts with a non-zero balance.</p>
-                  ) : (
-                    <table className="w-full text-sm">
-                      <thead>
-                        <tr className="text-left text-gray-400 border-b border-charcoal-dark">
-                          <th className="pb-1.5 pr-2 pl-2">Account</th>
-                          <th className="pb-1.5 text-right pr-2">Balance</th>
-                        </tr>
-                      </thead>
-                      <tbody className="text-white">
-                        {visibleAccountBalances.map(([name, balance], index) => (
-                          <tr
-                            key={name}
-                            className={`border-b border-charcoal-dark/80 ${index % 2 === 0 ? "bg-[#2C2C2C]" : "bg-[#252525]"}`}
-                          >
-                            <td className="py-1.5 lg:py-1 pr-2 pl-2 text-gray-200">{name}</td>
-                            <td className="py-1.5 lg:py-1 text-right pr-2 tabular-nums">
-                              {balance < 0 ? `(${fmtDollars(Math.abs(balance))})` : fmtDollars(balance)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
               </div>
             </div>
           </div>

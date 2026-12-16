@@ -970,9 +970,10 @@ only as history — it carries a staleness banner. Do not treat it as current.
 - Full Year view aggregates all 12 months
 - The Budget table is the ring's legend. `components/BudgetHighlight.tsx` holds
   the one highlighted category (by name) that lights both; `BudgetPie.tsx` draws
-  the ring. On a computer the table sets the page's height and nothing else may
-  grow past it (Income / Transfers and Account Balances scroll in their cards),
-  so the page fits one screen. On a phone the table comes first
+  the ring. On a computer the page fills one screen and nothing may grow past
+  it: Account Balances and Income / Transfers scroll in their cards, and the
+  Spending & Income chart takes what the ring leaves. On a phone the table
+  comes first
 - Category names normalize through `budgetCategoryMigration.ts`
 
 Expense **categories** are still hardcoded in `lib/constants.ts` — budget
