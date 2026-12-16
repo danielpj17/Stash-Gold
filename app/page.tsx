@@ -7,6 +7,7 @@ import DashboardLayout from "@/components/DashboardLayout";
 import CategorizeBanner from "@/components/CategorizeBanner";
 import UnconfirmedChip from "@/components/UnconfirmedChip";
 import MonthDropdown from "@/components/MonthDropdown";
+import BudgetPie, { type BudgetSlice } from "@/components/BudgetPie";
 import GlassDropdown from "@/components/GlassDropdown";
 import { useSession } from "next-auth/react";
 import { useMonth } from "@/contexts/MonthContext";
@@ -33,10 +34,6 @@ import {
   type StatementBalanceInputs,
 } from "@/services/accountBalancesService";
 import {
-  PieChart,
-  Pie,
-  Cell,
-  Sector,
   ResponsiveContainer,
   Tooltip,
   LineChart,
@@ -326,8 +323,6 @@ const axisStroke = "#9ca3af";
 /*  Component                                                          */
 /* ------------------------------------------------------------------ */
 
-type PieSlice = { category: string; value: number; isOverBudget: boolean };
-
 export default function BudgetPage() {
   const { selectedMonth, selectedLabel } = useMonth();
   const { refreshKey, triggerRefresh } = useRefresh();
@@ -349,7 +344,6 @@ export default function BudgetPage() {
   const [budgetLoadPending, setBudgetLoadPending] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [editBudgetValue, setEditBudgetValue] = useState("");
-  const [activePieIndex, setActivePieIndex] = useState<number | null>(null);
 
   const [incomeCardMode, setIncomeCardMode] = useState<"income" | "transfers">("income");
   const [showTransferForm, setShowTransferForm] = useState(false);
@@ -515,52 +509,19 @@ export default function BudgetPage() {
     [categoryTransactions],
   );
 
-  const budgetPieData: PieSlice[] = useMemo(() => {
-    if (totalBudget <= 0) return [];
-    return expenseData
-      .filter((d) => d.total > 0)
-      .map((d) => {
-        const catBudget = budgetGoals[d.category] ?? 0;
-        return {
-          category: d.category,
-          value: d.total,
-          isOverBudget: catBudget > 0 && d.total > catBudget,
-        };
-      });
-  }, [expenseData, totalBudget, budgetGoals]);
+  /** The Budget Usage ring. Uncategorized purchases count in the total, so they get a slice too. */
+  const budgetSlices: BudgetSlice[] = useMemo(
+    () => [
+      ...expenseData.map((d) => ({
+        category: d.category,
+        value: d.total,
+        color: CATEGORY_COLORS[d.category] ?? "#888",
+      })),
+      ...(awaiting.total > 0 ? [{ category: "Awaiting category", value: awaiting.total, color: "#7C8087" }] : []),
+    ],
+    [expenseData, awaiting.total],
+  );
 
-  const legendData = useMemo(() => {
-    if (totalBudget <= 0) return [];
-    return budgetPieData.map((d) => ({
-      ...d,
-      pct: (d.value / totalBudget) * 100,
-    }));
-  }, [budgetPieData, totalBudget]);
-
-  const legendTableData = useMemo(() => {
-    return EXPENSE_CATEGORIES.map((cat) => {
-      const value = expenseData.find((d) => d.category === cat)?.total ?? 0;
-      const catBudget = budgetGoals[cat] ?? 0;
-      const pct = totalBudget > 0 ? (value / totalBudget) * 100 : 0;
-      return {
-        category: cat,
-        value,
-        pct,
-        isOverBudget: catBudget > 0 && value > catBudget,
-      };
-    });
-  }, [expenseData, totalBudget, budgetGoals]);
-
-  const pieChartData = useMemo(() => {
-    if (totalBudget <= 0) return [];
-    const spentValue = budgetPieData.reduce((sum, d) => sum + d.value, 0);
-    const remainingValue = Math.max(totalBudget - spentValue, 0);
-    if (remainingValue <= 0) return budgetPieData;
-    return [
-      ...budgetPieData,
-      { category: "__blank__", value: remainingValue, isOverBudget: false },
-    ];
-  }, [budgetPieData, totalBudget]);
   const dailyExpenses = useMemo(
     () => toCumulative(buildDailyExpenses(rows, selectedMonth)),
     [rows, selectedMonth]
@@ -1011,13 +972,8 @@ export default function BudgetPage() {
           {/* Middle column: Budget Usage pie */}
           <div className="flex flex-col gap-4">
             <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col">
-              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
+              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
                 <h2 className="text-white font-semibold">Budget Usage &mdash; {selectedLabel}</h2>
-                {totalBudget > 0 && (
-                  <span className="text-sm font-semibold text-white whitespace-nowrap tabular-nums">
-                    {((expenseTotal / totalBudget) * 100).toFixed(1)}%
-                  </span>
-                )}
               </div>
 
               <div className="p-2 flex-1 min-h-0 bg-[#252525]">
@@ -1026,131 +982,7 @@ export default function BudgetPage() {
                     Set a budget to see the chart.
                   </div>
                 ) : (
-                  <div onMouseLeave={() => setActivePieIndex(null)}>
-                    <div className="h-56 w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <PieChart margin={{ top: 0, right: 0, bottom: 0, left: 0 }}>
-                          <Pie
-                            data={pieChartData}
-                            dataKey="value"
-                            nameKey="category"
-                            cx="50%"
-                            cy="50%"
-                            innerRadius="62%"
-                            outerRadius="88%"
-                            paddingAngle={2}
-                            startAngle={90}
-                            endAngle={-270}
-                            activeIndex={activePieIndex ?? undefined}
-                            onMouseEnter={(_d, i) => {
-                              const row = pieChartData[i];
-                              setActivePieIndex(row?.category === "__blank__" ? null : i);
-                            }}
-                            onMouseLeave={() => setActivePieIndex(null)}
-                            style={{ outline: "none" }}
-                            activeShape={(props: unknown) => {
-                              const p = props as React.ComponentProps<typeof Sector> & {
-                                style?: React.CSSProperties;
-                                payload?: PieSlice;
-                              };
-                              const isBlank = p.payload?.category === "__blank__";
-                              return (
-                                <Sector
-                                  {...p}
-                                  stroke={isBlank ? "none" : "white"}
-                                  strokeWidth={isBlank ? 0 : 2}
-                                  style={{ ...p.style, outline: "none" }}
-                                />
-                              );
-                            }}
-                            inactiveShape={(props: unknown) => {
-                              const p = props as React.ComponentProps<typeof Sector> & {
-                                style?: React.CSSProperties;
-                              };
-                              return <Sector {...p} stroke="none" style={{ ...p.style, opacity: 0.45, outline: "none" }} />;
-                            }}
-                          >
-                            {pieChartData.map((slice) => {
-                              if (slice.category === "__blank__") {
-                                return (
-                                  <Cell
-                                    key="__blank__"
-                                    fill="rgba(0,0,0,0)"
-                                    stroke="none"
-                                    style={{ outline: "none" }}
-                                  />
-                                );
-                              }
-                              const color = CATEGORY_COLORS[slice.category] ?? "#888";
-                              return (
-                                <Cell
-                                  key={slice.category}
-                                  fill={color}
-                                  stroke="white"
-                                  strokeWidth={1}
-                                  style={{ outline: "none" }}
-                                />
-                              );
-                            })}
-                          </Pie>
-                          <Tooltip
-                            active={activePieIndex !== null}
-                            content={() => {
-                              if (activePieIndex == null || totalBudget <= 0) return null;
-                              const slice = pieChartData[activePieIndex];
-                              if (!slice || slice.category === "__blank__") return null;
-                              const pct = (slice.value / totalBudget) * 100;
-                              return (
-                                <div
-                                  style={{
-                                    backgroundColor: "#282828",
-                                    border: "1px solid #333333",
-                                    borderRadius: "8px",
-                                    color: "#e5e7eb",
-                                    padding: "8px 12px",
-                                  }}
-                                >
-                                  {slice.category}: {fmtDollars(slice.value)} ({pct.toFixed(1)}%)
-                                </div>
-                              );
-                            }}
-                          />
-                        </PieChart>
-                      </ResponsiveContainer>
-                    </div>
-
-                    <div className="mt-3 overflow-x-auto -mx-2">
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="text-left text-gray-400 border-b border-charcoal-dark">
-                            <th className="pb-1.5 pr-2 pl-2">Category</th>
-                            <th className="pb-1.5 text-right pr-2">% of Budget</th>
-                          </tr>
-                        </thead>
-                        <tbody className="text-white">
-                          {[...legendTableData]
-                            .sort((a, b) => b.pct - a.pct)
-                            .map((row) => (
-                              <tr key={row.category} className="border-b border-charcoal-dark/80 odd:bg-[#2C2C2C]">
-                                <td className="py-1.5 pr-2 pl-2 text-gray-200">
-                                  <span
-                                    className="inline-block w-3 h-3 rounded-sm shrink-0 mr-2 align-middle"
-                                    style={{
-                                      backgroundColor: CATEGORY_COLORS[row.category] ?? "#888",
-                                    }}
-                                    aria-hidden
-                                  />
-                                  {row.category}
-                                </td>
-                                <td className="py-1.5 text-right pr-2 tabular-nums">
-                                  {row.pct.toFixed(1)}%
-                                </td>
-                              </tr>
-                            ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
+                  <BudgetPie slices={budgetSlices} spent={expenseTotal} budget={totalBudget} period={selectedMonth} />
                 )}
               </div>
             </div>

@@ -15,8 +15,22 @@ body {
   @apply bg-charcoal text-gray-100 antialiased;
 }
 
-/* Remove focus/selection outline on pie chart tap (Recharts internal focus ring) */
-.expense-pie-chart *:focus {
+/* Budget Usage ring (components/BudgetPie.tsx). `.is-active` is the slice (or
+   its table row) under the mouse, or the one tapped. Not :hover: it would light
+   a slice the middle of the ring isn't describing, e.g. when the month changes
+   under a still mouse, or after a tap on a touch screen. */
+.budget-slice {
+  stroke: #4a4a4a;
+  stroke-width: 1px;
+  cursor: pointer;
+  transition: stroke 0.15s, stroke-width 0.15s;
+}
+.budget-slice.is-active {
+  stroke: #ffffff;
+  stroke-width: 2.5px;
+}
+/* Recharts' own focus ring, drawn on click. */
+.budget-pie *:focus {
   outline: none;
 }
 
