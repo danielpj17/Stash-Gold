@@ -126,60 +126,8 @@ export function normalizeRow(raw: Record<string, unknown>): SheetRow {
   };
 }
 
-function monthNameFromNumber(month: number): string {
-  return [
-    "january",
-    "february",
-    "march",
-    "april",
-    "may",
-    "june",
-    "july",
-    "august",
-    "september",
-    "october",
-    "november",
-    "december",
-  ][month - 1] ?? "";
-}
-
-/** Exported for client-side filtering when using full-year cache. */
-export function rowMatchesMonth(row: SheetRow, selectedMonth?: string): boolean {
-  if (!selectedMonth || selectedMonth === "full") return true;
-  const monthNum = Number(selectedMonth);
-  if (!Number.isFinite(monthNum) || monthNum < 1 || monthNum > 12) return true;
-
-  // Prefer explicit Month column if present.
-  const rawMonth = String(row.month ?? "").trim().toLowerCase();
-  if (rawMonth) {
-    const monthName = monthNameFromNumber(monthNum);
-    const normalizedNumeric = String(parseInt(rawMonth, 10));
-    if (
-      rawMonth === String(monthNum) ||
-      rawMonth === monthName ||
-      rawMonth === `${monthName} 2026` ||
-      normalizedNumeric === String(monthNum)
-    ) {
-      return true;
-    }
-  }
-
-  // Fallback: infer from timestamp if month column is missing/inconsistent.
-  if (row.timestamp) {
-    const d = new Date(row.timestamp);
-    if (!Number.isNaN(d.getTime()) && d.getMonth() + 1 === monthNum) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-/**
- * Fetch every expense/income row. The optional month filter is applied
- * client-side below, exactly as before.
- */
-export async function getExpenses(month?: string): Promise<SheetRow[]> {
+/** Fetch every expense/income row, all years. Pages filter with `rowInPeriod` (lib/period.ts). */
+export async function getExpenses(): Promise<SheetRow[]> {
   const url = `${TRANSACTIONS_API}?kind=expenses`;
   const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) {
@@ -190,8 +138,7 @@ export async function getExpenses(month?: string): Promise<SheetRow[]> {
   const rows: Record<string, unknown>[] = Array.isArray(data)
     ? (data as Record<string, unknown>[])
     : ((data.rows ?? data.data ?? []) as Record<string, unknown>[]);
-  const normalized: SheetRow[] = rows.map((r) => normalizeRow(r));
-  return normalized.filter((row: SheetRow) => rowMatchesMonth(row, month));
+  return rows.map((r) => normalizeRow(r));
 }
 
 /**
@@ -405,37 +352,7 @@ export function normalizeTransferRow(raw: Record<string, unknown>): TransferRow 
   };
 }
 
-/** Exported for client-side filtering when using full-year cache. */
-export function transferMatchesMonth(row: TransferRow, selectedMonth?: string): boolean {
-  if (!selectedMonth || selectedMonth === "full") return true;
-  const monthNum = Number(selectedMonth);
-  if (!Number.isFinite(monthNum) || monthNum < 1 || monthNum > 12) return true;
-
-  const rawMonth = String(row.month ?? "").trim().toLowerCase();
-  if (rawMonth) {
-    const monthName = monthNameFromNumber(monthNum);
-    const normalizedNumeric = String(parseInt(rawMonth, 10));
-    if (
-      rawMonth === String(monthNum) ||
-      rawMonth === monthName ||
-      rawMonth === `${monthName} 2026` ||
-      normalizedNumeric === String(monthNum)
-    ) {
-      return true;
-    }
-  }
-
-  if (row.timestamp) {
-    const d = new Date(row.timestamp);
-    if (!Number.isNaN(d.getTime()) && d.getMonth() + 1 === monthNum) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-export async function getTransfers(month?: string): Promise<TransferRow[]> {
+export async function getTransfers(): Promise<TransferRow[]> {
   const url = `${TRANSACTIONS_API}?kind=transfers`;
   const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) {
@@ -446,8 +363,7 @@ export async function getTransfers(month?: string): Promise<TransferRow[]> {
   const rows: Record<string, unknown>[] = Array.isArray(data)
     ? (data as Record<string, unknown>[])
     : ((data.rows ?? data.data ?? []) as Record<string, unknown>[]);
-  const normalized = rows.map((r) => normalizeTransferRow(r));
-  return normalized.filter((row) => transferMatchesMonth(row, month));
+  return rows.map((r) => normalizeTransferRow(r));
 }
 
 export async function submitTransfer(payload: {

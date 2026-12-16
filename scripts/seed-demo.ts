@@ -28,8 +28,10 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool, neon, neonConfig } from "@neondatabase/serverless";
+import { budgetKey } from "@/lib/budgets";
 import { DEMO_EMAIL } from "@/lib/demo";
 import { MERCHANT_KEY_VERSION, merchantKey } from "@/lib/email/merchantKey";
+import { monthOf } from "@/lib/period";
 import { computeCsvIdentityKeys, type BankProfile } from "@/services/reconciliationService";
 
 // ---------------------------------------------------------------------------
@@ -593,7 +595,7 @@ await insertRows(
   })),
 );
 
-// Budget: one month's numbers carry forward; December gets more for gifts.
+// Budget: one month's numbers carry forward; December gets more for gifts, January goes back.
 const BUDGET: Record<string, number> = {
   Rent: 1650,
   Tithing: 430,
@@ -612,9 +614,14 @@ const BUDGET: Record<string, number> = {
   Travel: 100,
   Donation: 25,
 };
+const budgets = { [budgetKey(monthOf(months[0].year, 1))]: BUDGET };
+for (const { year, month } of months) {
+  if (month === 1) budgets[budgetKey(monthOf(year, 1))] = BUDGET;
+  if (month === 12) budgets[budgetKey(monthOf(year, 12))] = { ...BUDGET, Gifts: 250 };
+}
 await sql`
   INSERT INTO budget_store (user_id, data)
-  VALUES (${userId}::uuid, ${JSON.stringify({ "1": BUDGET, "12": { ...BUDGET, Gifts: 250 } })}::jsonb)
+  VALUES (${userId}::uuid, ${JSON.stringify(budgets)}::jsonb)
 `;
 
 await sql`INSERT INTO email_sync_settings (user_id, mode) VALUES (${userId}::uuid, 'off')`;

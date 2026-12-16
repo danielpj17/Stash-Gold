@@ -29,7 +29,8 @@ npm run email:link-venmo-payers [-- --apply]  # link past received Venmo payment
 the bank feed's mapping, decisions, balances and investment holdings
 (`lib/plaid/*.test.ts`), live prices (`lib/quotes/*.test.ts`), Sync
 status's tallies (`lib/syncStatus.test.ts`), the dashboard's budget-load
-retry rule (`lib/budgetLoad.test.ts`), what the demo refuses
+retry rule (`lib/budgetLoad.test.ts`), months, years and budgets across them
+(`lib/period.test.ts`, `lib/budgets.test.ts`), what the demo refuses
 (`lib/demo.test.ts`) and Net Worth's buckets, history rebuild and chart
 (`lib/netWorth/*.test.ts`);
 everything else is verified manually in the browser. There is **no ESLint**
@@ -148,7 +149,8 @@ silent and expensive.
 - `/api/accounts` — user-defined accounts and their CSV parsing profiles;
   `PATCH` with `{ order }` sets `sort_order` (drag-to-reorder)
 - `/api/accounts/[id]/csv-preview` — mapping detection + live parse preview
-- `/api/budget` — monthly budgets as JSONB, one row per user
+- `/api/budget` — monthly budgets as JSONB, one row per user. `PATCH` saves one
+  month; the old whole-store `PUT` is refused (see "Budget Logic")
 - `/api/reconciliation/*` — bank CSV matching state
 - `/api/reconciliation/feed-accounts` — accounts a bank connection feeds;
   Reconcile matches their Plaid lines as statement rows with no upload (`/match`
@@ -694,14 +696,19 @@ the real deployment**:
 ### State Management
 
 Five React contexts (in `contexts/`):
-- `ExpensesDataContext` — caches full-year transactions; refetches on `refreshKey`
+- `ExpensesDataContext` — caches every year's transactions, and `firstMonth`; refetches on `refreshKey`
 - `AccountsContext` — accounts, `labelFor(id)`, `defaultAccount`, CSV profile presence
-- `MonthContext` — selected month (1–12 or `"full"`)
+- `MonthContext` — the selected period: a month (`"2027-01"`) or a Full Year
+  (`"2027"`), plus `thisMonth`. A page left open on the current month moves on
+  when it's returned to in a new one
 - `RefreshContext` — `refreshKey` + `triggerRefresh()`
 - `SidebarContext` — sidebar state
 
-Pages `useMemo`-filter cached full-year data by `selectedMonth`, so month
-switching costs no network calls.
+Pages `useMemo`-filter the cached rows with `rowInPeriod` (`lib/period.ts`, PURE),
+so month switching costs no network calls. A row's year comes from its `date`
+(the household's timezone), else from its timestamp corrected by `month`,
+**never from UTC**, where a Dec 31 evening is already January. Nothing names a
+year, so there is nothing to edit each January.
 
 **Every browser cache is keyed by user id** via `lib/clientCache.ts`. The PWA
 service worker deliberately has `runtimeCaching: []` — its default config
@@ -882,7 +889,7 @@ cash flow), Account Balances by bucket, then the Investments table. On a phone t
   snapshot whole; today is always today's (live) figures.
 - Cash flow and savings rate come from `summarizeCashFlow`
   (`services/netWorthService.ts`) over the month's cached rows. The tile's
-  ‹ › steps the shared month (the header dropdown follows), January–December. The savings
+  ‹ › steps the shared month (the header dropdown follows), across New Year. The savings
   rate counts money moved to investments as not saved — kept as it was.
 - Manual assets and liabilities are added (+), edited and deleted (a row
   opens the modal) in their Account Balances cards; the old table is gone.
@@ -909,6 +916,7 @@ statement row moves a balance (see "Balances").
 | File | Notes |
 |------|-------|
 | `lib/db.ts` | The only `neon()` call site in the app |
+| `lib/period.ts`, `lib/budgets.ts` | PURE: the selected month or year; budgets per month across years |
 | `lib/apiAuth.ts` | `requireUser()` — the single identity seam; splits `userId` (scope) from `actorId` (person) |
 | `lib/household.ts` | Household membership, invite tokens, the `hasOwnData` join guard |
 | `types/next-auth.d.ts` | Session/AdapterUser augmentation for `dataOwnerId` |
@@ -965,9 +973,20 @@ only as history — it carries a staleness banner. Do not treat it as current.
 
 ### Budget Logic
 
-- Monthly budgets stored as `Record<monthNumber, Record<categoryName, amount>>`
-- A month with no budget inherits (carry-forward) from the previous month
-- Full Year view aggregates all 12 months
+- Monthly budgets stored as `Record<monthKey, Record<categoryName, amount>>`.
+  **Keys `"1"`–`"12"` are 2026, permanently**; every other year is `"2027-01"`.
+  They were never rewritten, so there is nothing to migrate. All of it goes
+  through `lib/budgets.ts` (PURE); never index the store by hand
+- A month with no budget inherits (carry-forward) from the last one before it,
+  across years. 2026 alone also wraps round to its own December, as it did
+  before budgets had years
+- Full Year is the sum of what its 12 months show, carried-forward and future
+  ones included, less the months before the first transaction
+- **A save sends one month** and the server merges it in (`PATCH`, one
+  statement), so it can't wipe another. Editing a past year also pins the next
+  January at what it was inheriting (only if it has no budget), so the edit
+  can't move it. `PUT` answers 409: only a page from before budgets had years
+  sends it, and it would drop the other years
 - The Budget table is the ring's legend. `components/BudgetHighlight.tsx` holds
   the one highlighted category (by name) that lights both; `BudgetPie.tsx` draws
   the ring. On a computer the page fills one screen and nothing may grow past

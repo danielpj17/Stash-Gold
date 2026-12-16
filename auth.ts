@@ -88,6 +88,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => {
         if (session.user) {
           session.user.id = user.id;
           session.user.dataOwnerId = user.data_owner_id ?? null;
+          session.user.timezone = user.timezone ?? null;
         }
         return session;
       },

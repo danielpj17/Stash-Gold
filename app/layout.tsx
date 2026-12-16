@@ -3,6 +3,7 @@ import "./globals.css";
 import { auth } from "@/auth";
 import Providers from "@/components/Providers";
 import { isDemo } from "@/lib/demo";
+import { localDate } from "@/lib/email/occurredAt";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -36,11 +37,14 @@ export default async function RootLayout({
   // /api/auth/session round trip, and cache readers can key by user id
   // synchronously instead of waiting a tick and flashing empty.
   const session = await auth();
+  // Never the server's own month: it runs on UTC, already January on the
+  // evening of December 31.
+  const initialMonth = localDate(new Date().toISOString(), session?.user?.timezone ?? "America/Denver").slice(0, 7);
 
   return (
     <html lang="en">
       <body className="min-h-screen bg-charcoal">
-        <Providers session={session}>{children}</Providers>
+        <Providers session={session} initialMonth={initialMonth}>{children}</Providers>
         {/* The demo deployment only (lib/demo.ts): say so on every page. */}
         {isDemo() && (
           <div className="fixed bottom-20 right-3 lg:bottom-3 z-50 pointer-events-none rounded-full border border-[#50C878]/40 bg-[#1A1A1A]/90 px-3 py-1 text-[11px] text-[#50C878] shadow">

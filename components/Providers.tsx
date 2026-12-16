@@ -12,9 +12,12 @@ import { StashDialogHost } from "@/components/StashDialog";
 export default function Providers({
   children,
   session,
+  initialMonth,
 }: {
   children: React.ReactNode;
   session: Session | null;
+  /** This month when the page was rendered; see MonthProvider. */
+  initialMonth: string;
 }) {
   return (
     // The session is seeded from the server layout, and it lasts 90 days, so
@@ -24,7 +27,7 @@ export default function Providers({
       <NotificationNavigator />
       {/* Stash's own alert/confirm (stashAlert / stashConfirm). */}
       <StashDialogHost />
-      <MonthProvider>
+      <MonthProvider initialMonth={initialMonth}>
         <RefreshProvider>
           <AccountsProvider>
             <ExpensesDataProvider>{children}</ExpensesDataProvider>

@@ -5,32 +5,16 @@ import {
   migrateBudgetCategoryKeys,
   type MonthlyBudgets,
 } from "@/lib/budgetCategoryMigration";
+import { budgetKey, parseBudgetSave } from "@/lib/budgets";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function isValidMonthKey(k: string): boolean {
-  const n = parseInt(k, 10);
-  return Number.isFinite(n) && n >= 1 && n <= 12;
-}
-
-function normalizeBody(raw: unknown): MonthlyBudgets | null {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const out: MonthlyBudgets = {};
-  for (const [key, val] of Object.entries(raw)) {
-    if (!isValidMonthKey(key)) continue;
-    if (val === null || typeof val !== "object" || Array.isArray(val)) continue;
-    const categoryMap: Record<string, number> = {};
-    for (const [cat, amount] of Object.entries(val)) {
-      if (typeof cat !== "string") continue;
-      const n = typeof amount === "number" && Number.isFinite(amount) ? amount : Number(amount);
-      if (Number.isFinite(n)) categoryMap[cat] = n;
-    }
-    out[key] = categoryMap;
-  }
-  return out;
-}
-
+/**
+ * The whole store as it is kept: "1".."12" are 2026, other years "2027-01"
+ * (lib/budgets.ts). Old category names are renamed on the way out and never
+ * written back: a read that rewrote the store could undo a save made meanwhile.
+ */
 export async function GET() {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
@@ -42,14 +26,7 @@ export async function GET() {
       typeof raw === "object" && raw !== null && !Array.isArray(raw)
         ? (raw as MonthlyBudgets)
         : {};
-    const data = migrateBudgetCategoryKeys(base);
-    if (data !== base) {
-      await sql`
-        INSERT INTO budget_store (user_id, data) VALUES (${userId}::uuid, ${data})
-        ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data
-      `;
-    }
-    return NextResponse.json(data);
+    return NextResponse.json(migrateBudgetCategoryKeys(base));
   } catch (err) {
     console.error("Budget GET error:", errorMessage(err));
     return NextResponse.json(
@@ -59,30 +36,48 @@ export async function GET() {
   }
 }
 
-export async function PUT(request: NextRequest) {
+/**
+ * Save one month. Merged into the stored row in one statement, so no other
+ * month can be lost. `pin` goes under what's stored (it fills a gap, never
+ * replaces) and the edit on top.
+ */
+export async function PATCH(request: NextRequest) {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
-  const normalized = normalizeBody(body);
-  if (normalized === null) {
+  const save = parseBudgetSave(await request.json().catch(() => null));
+  if (!save) {
     return NextResponse.json({ error: "Invalid budget data" }, { status: 400 });
   }
-  const data = migrateBudgetCategoryKeys(normalized);
+  const edit = JSON.stringify({ [budgetKey(save.month)]: save.budget });
+  const pin = JSON.stringify(save.pin ? { [budgetKey(save.pin.month)]: save.pin.budget } : {});
   try {
-    await sql`
-      INSERT INTO budget_store (user_id, data) VALUES (${userId}::uuid, ${data})
-      ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data
+    const rows = await sql`
+      INSERT INTO budget_store (user_id, data)
+      VALUES (${userId}::uuid, ${pin}::jsonb || ${edit}::jsonb)
+      ON CONFLICT (user_id) DO UPDATE
+        SET data = ${pin}::jsonb || budget_store.data || ${edit}::jsonb
+      RETURNING data
     `;
-    return NextResponse.json(data);
+    return NextResponse.json(migrateBudgetCategoryKeys(rows[0].data as MonthlyBudgets));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error("Budget PUT error:", errorMessage(err));
+    console.error("Budget PATCH error:", errorMessage(err));
     return NextResponse.json({ error: message }, { status: 502 });
   }
+}
+
+/**
+ * How Stash saved before budgets had years: the entire store, from a page that
+ * knows only one. Accepting it from a tab or installed app still running that
+ * code would drop the other years, and file January 2027's edit under January
+ * 2026. Refused; that page shows this message.
+ */
+export async function PUT() {
+  const ctx = await requireUser();
+  if (isErrorResponse(ctx)) return ctx;
+  return NextResponse.json(
+    { error: "Stash was updated. Reload to edit budgets." },
+    { status: 409 }
+  );
 }

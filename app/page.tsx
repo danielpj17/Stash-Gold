@@ -19,11 +19,14 @@ import { useSession } from "next-auth/react";
 import { useMonth } from "@/contexts/MonthContext";
 import { useRefresh } from "@/contexts/RefreshContext";
 import { useExpensesData } from "@/contexts/ExpensesDataContext";
-import { isUnconfirmed, rowMatchesMonth, transferMatchesMonth, submitTransfer } from "@/services/transactionsApi";
+import { isUnconfirmed, submitTransfer } from "@/services/transactionsApi";
 import type { SheetRow } from "@/services/transactionsApi";
 import { useAccounts } from "@/contexts/AccountsContext";
 import { CACHE_KEYS, readScopedCache, writeScopedCache } from "@/lib/clientCache";
 import { loadBudgets } from "@/lib/budgetLoad";
+import type { MonthlyBudgets } from "@/lib/budgetCategoryMigration";
+import { buildBudgetSave, resolveBudget } from "@/lib/budgets";
+import { daysToShow, isFullYear, rowDay, rowInPeriod } from "@/lib/period";
 import { backdropDismissProps, modalDragHandleProps } from "@/lib/modalBehavior";
 import {
   EXPENSE_CATEGORIES,
@@ -50,10 +53,8 @@ import {
 } from "recharts";
 
 /* ------------------------------------------------------------------ */
-/*  Budget: resolve display goals (copy from previous month if unset)   */
+/*  Budget cache (what a month shows is resolved in lib/budgets.ts)    */
 /* ------------------------------------------------------------------ */
-
-type MonthlyBudgets = Record<string, Record<string, number>>;
 
 /**
  * Caches the full budget store in localStorage so the dashboard renders real budget
@@ -69,43 +70,6 @@ function readBudgetCache(userId: string | null): MonthlyBudgets | null {
 
 function writeBudgetCache(userId: string | null, data: MonthlyBudgets) {
   writeScopedCache(CACHE_KEYS.budgets, userId, data);
-}
-
-function resolveBudgetForMonth(
-  month: string,
-  allBudgets: MonthlyBudgets | null,
-  visited: Set<string> = new Set()
-): Record<string, number> {
-  const zeros: Record<string, number> = {};
-  EXPENSE_CATEGORIES.forEach((cat) => (zeros[cat] = 0));
-  if (!allBudgets || typeof allBudgets !== "object") return zeros;
-
-  if (month === "full") {
-    const totals: Record<string, number> = {};
-    EXPENSE_CATEGORIES.forEach((cat) => (totals[cat] = 0));
-    for (let m = 1; m <= 12; m++) {
-      const md = allBudgets[String(m)] ?? {};
-      EXPENSE_CATEGORIES.forEach((cat) => {
-        totals[cat] += md[cat] ?? 0;
-      });
-    }
-    return totals;
-  }
-
-  if (visited.has(month)) return zeros;
-  visited.add(month);
-
-  const md = allBudgets[month];
-  if (md !== undefined && md !== null && typeof md === "object") {
-    const result: Record<string, number> = {};
-    EXPENSE_CATEGORIES.forEach((cat) => {
-      result[cat] = md[cat] ?? 0;
-    });
-    return result;
-  }
-
-  const prevMonth = month === "1" ? "12" : String(Number(month) - 1);
-  return resolveBudgetForMonth(prevMonth, allBudgets, visited);
 }
 
 /* ------------------------------------------------------------------ */
@@ -223,36 +187,23 @@ function formatLocalDateKey(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-function getDaysInSelectedMonth(selectedMonth: string): number[] {
-  const monthNum = Number(selectedMonth);
-  if (!Number.isFinite(monthNum) || monthNum < 1 || monthNum > 12) return [];
-  const year = 2026;
-  const lastDay = new Date(year, monthNum, 0).getDate();
-  const now = new Date();
-  const isCurrentMonth = now.getFullYear() === year && now.getMonth() + 1 === monthNum;
-  const endDay = isCurrentMonth ? Math.min(now.getDate(), lastDay) : lastDay;
-  const days: number[] = [];
-  for (let d = 1; d <= endDay; d++) days.push(d);
-  return days;
-}
-
 type CashPoint = { label: string; spending: number; income: number };
 
 /** Running totals of spending and income, day by day (week by week for Full Year). */
 function buildCashLines(rows: SheetRow[], selectedMonth: string): CashPoint[] {
-  const isFull = selectedMonth === "full";
+  const isFull = isFullYear(selectedMonth);
   const byKey = new Map<string, { spending: number; income: number }>();
   rows.forEach((r) => {
-    if (!r.timestamp) return;
-    const d = new Date(r.timestamp);
-    if (Number.isNaN(d.getTime())) return;
+    const day = rowDay(r);
+    if (!day) return;
+    const d = new Date(`${day}T00:00:00`);
     const key = isFull ? formatLocalDateKey(getWeekStartDate(d)) : String(d.getDate());
     const bucket = byKey.get(key) ?? { spending: 0, income: 0 };
     bucket[r.expenseType === "Income" ? "income" : "spending"] += r.amount;
     byKey.set(key, bucket);
   });
 
-  const keys = isFull ? Array.from(byKey.keys()).sort() : getDaysInSelectedMonth(selectedMonth).map(String);
+  const keys = isFull ? Array.from(byKey.keys()).sort() : daysToShow(selectedMonth).map(String);
   let spending = 0;
   let income = 0;
   return keys.map((key) => {
@@ -369,9 +320,9 @@ function AwaitingRow({ total, count }: { total: number; count: number }) {
 /* ------------------------------------------------------------------ */
 
 export default function BudgetPage() {
-  const { selectedMonth } = useMonth();
+  const { selectedMonth, thisMonth } = useMonth();
   const { refreshKey, triggerRefresh } = useRefresh();
-  const { allRows, allTransfers, loading, error } = useExpensesData();
+  const { allRows, allTransfers, firstMonth, loading, error } = useExpensesData();
   const { data: session } = useSession();
   const userId = session?.user?.id ?? null;
   const { activeAccounts, labelFor } = useAccounts();
@@ -381,8 +332,8 @@ export default function BudgetPage() {
   // localStorage) and break hydration. See ExpensesDataContext.
   const [allBudgets, setAllBudgets] = useState<MonthlyBudgets | null>(null);
   // True only once budgets are confirmed loaded from the server this session. Cached budgets
-  // are shown immediately, but editing/saving stays blocked until this is true — a save PUTs
-  // the entire store, so we must not overwrite Neon based on stale cache.
+  // are shown immediately, but editing/saving stays blocked until this is true — a save writes
+  // the whole month, seeded from what it shows, so it must not start from a stale cache.
   const [budgetsConfirmed, setBudgetsConfirmed] = useState(false);
   const [budgetError, setBudgetError] = useState<string | null>(null);
   // True while a budget load (including its automatic retries) is in flight.
@@ -401,17 +352,17 @@ export default function BudgetPage() {
   const [statementInputs, setStatementInputs] = useState<StatementBalanceInputs | null>(null);
 
   const rows = useMemo(
-    () => allRows.filter((r) => rowMatchesMonth(r, selectedMonth)),
+    () => allRows.filter((r) => rowInPeriod(r, selectedMonth)),
     [allRows, selectedMonth]
   );
   const transfers = useMemo(
-    () => allTransfers.filter((t) => transferMatchesMonth(t, selectedMonth)),
+    () => allTransfers.filter((t) => rowInPeriod(t, selectedMonth)),
     [allTransfers, selectedMonth]
   );
 
   const budgetGoals = useMemo(
-    () => resolveBudgetForMonth(selectedMonth, allBudgets),
-    [selectedMonth, allBudgets]
+    () => resolveBudget(selectedMonth, allBudgets, firstMonth),
+    [selectedMonth, allBudgets, firstMonth]
   );
 
   useEffect(() => {
@@ -509,6 +460,10 @@ export default function BudgetPage() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectedCategory]);
+
+  // The month can move on by itself when a page left open comes back in a new
+  // one (MonthProvider). An open category must not save into that month.
+  useEffect(() => setSelectedCategory(null), [selectedMonth]);
 
   /* ---------- derived data ---------- */
 
@@ -612,10 +567,10 @@ export default function BudgetPage() {
 
   /** Resolves true once the budget is persisted, so Enter can close the modal on success only. */
   const handleSaveBudget = useCallback(async (): Promise<boolean> => {
-    if (!selectedCategory || selectedMonth === "full") return false;
-    // Saving replaces the ENTIRE budget store in Neon. If budgets haven't finished
-    // loading (null) we don't have the other months/categories in memory, so writing
-    // now would wipe them. Refuse and tell the user to refresh.
+    if (!selectedCategory || isFullYear(selectedMonth)) return false;
+    // A save writes the whole month (the server merges it in; no other month is
+    // touched). If budgets haven't finished loading we don't have its other
+    // categories, so writing now would zero them. Refuse and say to refresh.
     if (!budgetsConfirmed || allBudgets === null) {
       setBudgetError(
         "Budgets haven't loaded yet. Refresh the page before editing to avoid overwriting your saved budgets."
@@ -624,18 +579,13 @@ export default function BudgetPage() {
     }
     const num = parseFloat(editBudgetValue.replace(/,/g, ""));
     const amount = Number.isNaN(num) ? 0 : num;
-    const base = allBudgets ?? {};
-    // Seed from carry-forward (same as display) so we don't persist zeros for categories the user never edited.
-    const monthData = { ...resolveBudgetForMonth(selectedMonth, allBudgets) };
-    monthData[selectedCategory] = amount;
-    const next: MonthlyBudgets = { ...base, [selectedMonth]: monthData };
     try {
       const res = await fetch("/api/budget", {
-        method: "PUT",
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(next),
+        body: JSON.stringify(buildBudgetSave(allBudgets, selectedMonth, selectedCategory, amount, thisMonth)),
       });
-      const body = await res.json().catch(() => ({}));
+      const body = await res.json().catch(() => null);
       if (!res.ok) {
         const msg =
           typeof body?.error === "string"
@@ -644,9 +594,13 @@ export default function BudgetPage() {
         setBudgetError(msg);
         return false;
       }
-      const savedBudgets = (body as MonthlyBudgets) ?? next;
-      setAllBudgets(savedBudgets);
-      writeBudgetCache(userId, savedBudgets);
+      if (body === null) {
+        // Saved, but the answer was cut off: load what's stored.
+        triggerRefresh();
+      } else {
+        setAllBudgets(body as MonthlyBudgets);
+        writeBudgetCache(userId, body);
+      }
       setBudgetError(null);
       return true;
     } catch (e) {
@@ -654,7 +608,7 @@ export default function BudgetPage() {
       setBudgetError(msg);
       return false;
     }
-  }, [selectedCategory, selectedMonth, editBudgetValue, allBudgets, budgetsConfirmed, userId]);
+  }, [selectedCategory, selectedMonth, editBudgetValue, allBudgets, budgetsConfirmed, userId, thisMonth, triggerRefresh]);
 
   const handleSubmitTransfer = useCallback(async () => {
     const num = parseFloat(tfAmount.replace(/,/g, ""));
@@ -840,7 +794,7 @@ export default function BudgetPage() {
                           />
                           <Tooltip
                             formatter={(value: number, name: string) => [fmtDollars(Number(value)), name]}
-                            labelFormatter={(label) => (selectedMonth === "full" ? label : `Through day ${label}`)}
+                            labelFormatter={(label) => (isFullYear(selectedMonth) ? label : `Through day ${label}`)}
                             contentStyle={{
                               backgroundColor: "#2F2F2F",
                               border: "1px solid #474747",
@@ -1104,7 +1058,7 @@ export default function BudgetPage() {
 
               <div className="p-4 flex-1 min-h-0 overflow-y-auto">
                 {/* Budget edit row (only for single months, not "Full Year") */}
-                {selectedMonth !== "full" && (
+                {!isFullYear(selectedMonth) && (
                   <div className="flex items-center gap-2 mb-4 pb-4 border-b border-charcoal-dark">
                     <label htmlFor="modal-budget-input" className="text-sm text-gray-300 shrink-0">
                       Monthly budget:

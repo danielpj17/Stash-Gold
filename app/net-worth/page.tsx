@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { RefreshCw } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
-import MonthDropdown from "@/components/MonthDropdown";
+import MonthDropdown, { useMonthSteps } from "@/components/MonthDropdown";
 import DateField from "@/components/DateField";
 import InvestmentsSection, { type InvestmentsData } from "@/components/InvestmentsSection";
 import NetWorthHero from "@/components/netWorth/NetWorthHero";
@@ -12,11 +12,11 @@ import NetWorthTiles from "@/components/netWorth/NetWorthTiles";
 import NetWorthChart from "@/components/netWorth/NetWorthChart";
 import AccountBalanceCards from "@/components/netWorth/AccountBalanceCards";
 import { backdropDismissProps, handleModalEnterKey, modalDragHandleProps } from "@/lib/modalBehavior";
-import { stepMonth, useMonth } from "@/contexts/MonthContext";
+import { useMonth } from "@/contexts/MonthContext";
 import { useRefresh } from "@/contexts/RefreshContext";
 import { useExpensesData } from "@/contexts/ExpensesDataContext";
 import { useAccounts } from "@/contexts/AccountsContext";
-import { rowMatchesMonth, transferMatchesMonth } from "@/services/transactionsApi";
+import { periodTileLabel, rowInPeriod } from "@/lib/period";
 import { summarizeCashFlow } from "@/services/netWorthService";
 import {
   computeAccountBalances,
@@ -51,17 +51,6 @@ type ManualFormState = {
   details: Record<string, string>;
 };
 
-/** The month dropdown's choice, short: "Dec", or "Full year". */
-function shortMonthLabel(selectedMonth: string): string {
-  const m = Number(selectedMonth);
-  if (!Number.isInteger(m) || m < 1 || m > 12) return "Full year";
-  return new Date(2026, m - 1, 1).toLocaleDateString("en-US", { month: "short" });
-}
-
-/**
- * The month dropdown's value one month over, within its January–December
- * 2026 options. From "Full year", back is December and forward January.
- */
 function localToday(): string {
   return new Date().toLocaleDateString("en-CA");
 }
@@ -95,7 +84,8 @@ async function fetchManualItems(url: string): Promise<ManualItem[]> {
 }
 
 export default function NetWorthPage() {
-  const { selectedMonth, setSelectedMonth } = useMonth();
+  const { selectedMonth, thisMonth } = useMonth();
+  const { prev: prevMonth, next: nextMonth } = useMonthSteps();
   const { triggerRefresh } = useRefresh();
   const { allRows, allTransfers, loading: expensesLoading, error: expensesError } = useExpensesData();
   const { activeAccounts, labelFor } = useAccounts();
@@ -142,11 +132,11 @@ export default function NetWorthPage() {
   const historyReqRef = useRef(0);
 
   const filteredRows = useMemo(
-    () => allRows.filter((row) => rowMatchesMonth(row, selectedMonth)),
+    () => allRows.filter((row) => rowInPeriod(row, selectedMonth)),
     [allRows, selectedMonth]
   );
   const filteredTransfers = useMemo(
-    () => allTransfers.filter((row) => transferMatchesMonth(row, selectedMonth)),
+    () => allTransfers.filter((row) => rowInPeriod(row, selectedMonth)),
     [allTransfers, selectedMonth]
   );
   const cashFlow = useMemo(() => summarizeCashFlow(filteredRows, filteredTransfers), [filteredRows, filteredTransfers]);
@@ -519,11 +509,11 @@ export default function NetWorthPage() {
               assetsMom={changes.assetsMom}
               liabilitiesMom={changes.liabilitiesMom}
               cashFlow={cashFlow}
-              monthLabel={shortMonthLabel(selectedMonth)}
-              canPrevMonth={selectedMonth === "full" || Number(selectedMonth) > 1}
-              canNextMonth={selectedMonth === "full" || Number(selectedMonth) < 12}
-              onPrevMonth={() => setSelectedMonth(stepMonth(selectedMonth, -1))}
-              onNextMonth={() => setSelectedMonth(stepMonth(selectedMonth, 1))}
+              monthLabel={periodTileLabel(selectedMonth, thisMonth)}
+              canPrevMonth={prevMonth !== null}
+              canNextMonth={nextMonth !== null}
+              onPrevMonth={() => prevMonth?.()}
+              onNextMonth={() => nextMonth?.()}
               ready={ready}
             />
           </div>

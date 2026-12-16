@@ -13,8 +13,8 @@ import type { MonthlyBudgets } from "@/lib/budgetCategoryMigration";
  *   again won't change the answer, so it's final straight away.
  *
  * "ok" is the only outcome that carries budgets. Whatever the caller does with
- * a failure, it must not treat one as the stored budgets: saving PUTs the
- * whole store, so saving from a failed load would overwrite it.
+ * a failure, it must not treat one as the stored budgets: a save writes the
+ * whole month as loaded, so saving from a failed load would zero the rest of it.
  */
 export type BudgetLoadOutcome =
   | { kind: "ok"; budgets: MonthlyBudgets }

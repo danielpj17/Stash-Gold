@@ -1,5 +1,5 @@
 /**
- * Module augmentation for the two extra `users` columns the app reads.
+ * Module augmentation for the extra `users` columns the app reads.
  *
  * `session.user.id` was already assigned in auth.ts and happened to typecheck
  * against the library's own optional `id`; `dataOwnerId` does not, so both the
@@ -20,6 +20,8 @@ declare module "next-auth" {
        * their own. Resolved into `ApiUser.userId` by requireUser().
        */
       dataOwnerId: string | null;
+      /** `users.timezone`: which month the first render opens on (app/layout.tsx). */
+      timezone: string | null;
     } & DefaultSession["user"];
   }
 }
@@ -28,5 +30,6 @@ declare module "@auth/core/adapters" {
   interface AdapterUser {
     /** Raw column off `users`, as the adapter's SELECT * returns it. */
     data_owner_id?: string | null;
+    timezone?: string | null;
   }
 }

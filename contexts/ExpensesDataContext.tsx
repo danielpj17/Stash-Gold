@@ -6,6 +6,7 @@ import {
   useState,
   useEffect,
   useLayoutEffect,
+  useMemo,
   type ReactNode,
 } from "react";
 import { useSession } from "next-auth/react";
@@ -13,10 +14,13 @@ import { useRefresh } from "@/contexts/RefreshContext";
 import { CACHE_KEYS, readScopedCache, writeScopedCache } from "@/lib/clientCache";
 import { getExpenses, getTransfers } from "@/services/transactionsApi";
 import type { SheetRow, TransferRow } from "@/services/transactionsApi";
+import { firstMonthOf } from "@/lib/period";
 
 type ExpensesDataContextType = {
   allRows: SheetRow[];
   allTransfers: TransferRow[];
+  /** The month of the earliest transaction ("2026-03"), or null with none. */
+  firstMonth: string | null;
   loading: boolean;
   error: string | null;
 };
@@ -29,7 +33,7 @@ type CachedData = {
 };
 
 /**
- * Fetches full-year expenses and transfers once (no month filter) and keeps them in memory.
+ * Fetches every year's expenses and transfers once (no month filter) and keeps them in memory.
  * Pages filter by selectedMonth client-side for instant month/page switching.
  * On return visits, renders immediately from localStorage while revalidating in the background.
  *
@@ -95,9 +99,11 @@ export function ExpensesDataProvider({ children }: { children: ReactNode }) {
     };
   }, [refreshKey, status, userId]);
 
+  const firstMonth = useMemo(() => firstMonthOf(allRows, allTransfers), [allRows, allTransfers]);
+
   return (
     <ExpensesDataContext.Provider
-      value={{ allRows, allTransfers, loading, error }}
+      value={{ allRows, allTransfers, firstMonth, loading, error }}
     >
       {children}
     </ExpensesDataContext.Provider>
