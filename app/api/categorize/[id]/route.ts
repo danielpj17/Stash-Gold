@@ -5,6 +5,8 @@ import { EXPENSE_TYPE_OPTIONS } from "@/lib/constants";
 import { loadAlertAccounts, mapMerchant } from "@/lib/email/context";
 import { isVenmoAccount } from "@/lib/email/decide";
 import { ruleAfterAnswer } from "@/lib/email/rules";
+import { parseSplits, type CategorySplit } from "@/lib/splits";
+import { loadSplits, replaceSplitsStatements, splitsTableExists } from "@/lib/splitsDb";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,7 +29,7 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ id
     const row = rows[0];
     if (!row) return NextResponse.json({ error: "Transaction not found" }, { status: 404 });
 
-    const [history, name, source, claim, accounts] = await Promise.all([
+    const [history, name, source, claim, accounts, splits] = await Promise.all([
       sql`
         SELECT old_amount, new_amount, reason, changed_at
           FROM transaction_amount_changes
@@ -48,13 +50,15 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ id
                ) AS claimed
       ` as unknown as Promise<Array<{ claimed: boolean }>>,
       loadAlertAccounts(sql, userId),
+      loadSplits(sql, userId, [id]),
     ]);
     // Venmo accounts: by Venmo email, or fed by a Venmo bank connection.
     const venmoAccountIds = accounts.filter(isVenmoAccount).map((a) => a.id);
     const knownSide = row.transfer_from ?? row.transfer_to;
 
     return NextResponse.json({
-      item: mapQueueRow(row),
+      // `splits`: the pieces carved out for other categories; `category` keeps the rest.
+      item: { ...mapQueueRow(row), splits: splits.get(id) ?? [] },
       fromEmail: row.email_event_id !== null,
       // A Venmo payment to a person (Venmo's email, or a Venmo account's bank-
       // feed line): the screen offers no pre-picked guess.
@@ -85,7 +89,13 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ id
 }
 
 /**
- * Answer: { category, always?, addToShortlist?, shortlist?, description?, amount? } (plan §5.5).
+ * Answer: { category, always?, addToShortlist?, shortlist?, description?, amount?, splits? } (plan §5.5).
+ *
+ * `splits` ([{ category, amount }], lib/splits.ts) carves pieces of the
+ * purchase out for other categories; the picked category keeps the rest. Sent
+ * → replaces the stored lines in the same transaction as the pick (an empty
+ * list clears them). Never remembered by a merchant rule: a split differs
+ * every trip, so only the picked category teaches anything.
  * `description`, when sent, replaces the row's description in the same
  * update — the screen lets you edit it before you pick.
  *
@@ -134,6 +144,35 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   }
 
   try {
+    // Split lines are checked against the amount the pick leaves the row with.
+    let splits: CategorySplit[] | null = null;
+    if (body.splits !== undefined && body.splits !== null) {
+      let total = amount;
+      if (total === null) {
+        const current = (await sql`
+          SELECT amount FROM transactions WHERE user_id = ${userId} AND id = ${id}
+        `) as Array<{ amount: string }>;
+        if (!current[0]) return NextResponse.json({ error: "Transaction not found" }, { status: 404 });
+        total = Number(current[0].amount);
+      }
+      const parsed = parseSplits(body.splits, { total, mainCategory: category });
+      if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
+      splits = parsed.splits;
+    } else if (isIncome) {
+      splits = []; // an income counts whole: drop any split it had as a purchase
+    }
+    const canStoreSplits = await splitsTableExists(sql);
+    if (splits && splits.length > 0 && !canStoreSplits) {
+      return NextResponse.json(
+        { error: "Splitting needs docs/migrations/020-transaction-splits.sql to be run first" },
+        { status: 503 },
+      );
+    }
+    const splitStatements =
+      splits !== null && canStoreSplits
+        ? replaceSplitsStatements(sql, userId, id, splits, { onlyIfNeedsReview: true })
+        : [];
+
     if (amount !== null) {
       const claimed = (await sql`
         SELECT EXISTS (
@@ -165,6 +204,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
            AND t.review_status = 'needs_review' AND t.kind <> 'transfer'
            AND ${amount}::numeric IS NOT NULL AND t.amount <> ${amount}::numeric
       `,
+      // Before the update, while the row still reads needs_review: the lines
+      // land only if this pick does.
+      ...splitStatements,
       sql`
         UPDATE transactions
            SET category = ${category},
@@ -187,7 +229,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
                              WHERE e.user_id = transactions.user_id AND e.id = transactions.email_event_id), false) AS from_venmo
       `,
     ]);
-    const updated = results[2] as Array<{ merchant_id: string | null; from_venmo: boolean }>;
+    const updated = results[results.length - 1] as Array<{ merchant_id: string | null; from_venmo: boolean }>;
 
     if (updated.length === 0) {
       const current = (await sql`

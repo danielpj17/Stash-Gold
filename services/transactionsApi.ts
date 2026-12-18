@@ -11,6 +11,8 @@
  * reconciliation tables reference in `sheet_row_id`.
  */
 
+import type { CategorySplit } from "@/lib/splits";
+
 const TRANSACTIONS_API = "/api/transactions";
 
 export type SheetRow = {
@@ -44,6 +46,12 @@ export type SheetRow = {
   autoMerged?: boolean;
   /** "Possible duplicate" of this row id. */
   duplicateOf?: string | null;
+  /**
+   * Pieces of this purchase filed under other categories; `expenseType` keeps
+   * the rest. Absent when it isn't split. Budget math goes through
+   * `expandSplits` / `categoryShares` (lib/splits.ts), never these directly.
+   */
+  splits?: CategorySplit[];
 };
 
 /**
@@ -80,7 +88,20 @@ function readEmailSyncFields(raw: Record<string, unknown>): Partial<SheetRow> {
     originalAmount: readOptionalNumber(raw, "originalAmount"),
     autoMerged: typeof raw.autoMerged === "boolean" ? raw.autoMerged : undefined,
     duplicateOf: typeof raw.duplicateOf === "string" ? raw.duplicateOf : raw.duplicateOf === null ? null : undefined,
+    splits: readSplits(raw.splits),
   };
+}
+
+/** Split lines as /api/transactions sends them; anything malformed is dropped. */
+function readSplits(value: unknown): CategorySplit[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const lines = value
+    .map((v) => {
+      const rec = v !== null && typeof v === "object" ? (v as Record<string, unknown>) : {};
+      return { category: typeof rec.category === "string" ? rec.category : "", amount: Number(rec.amount) };
+    })
+    .filter((l) => l.category && Number.isFinite(l.amount) && l.amount > 0);
+  return lines.length > 0 ? lines : undefined;
 }
 
 function getRawValue(raw: Record<string, unknown>, keys: string[]): unknown {
@@ -235,6 +256,8 @@ export type TransactionPatch = {
   amountReason?: "manual" | "csv";
   expenseType?: string;
   description?: string;
+  /** Replaces the split lines (lib/splits.ts); `[]` clears them. */
+  splits?: CategorySplit[];
 };
 
 async function patchTransaction(

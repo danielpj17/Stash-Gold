@@ -368,6 +368,20 @@ CREATE UNIQUE INDEX idx_amount_changes_event
   ON transaction_amount_changes (user_id, transaction_id, email_event_id)
   WHERE email_event_id IS NOT NULL;
 
+-- A purchase split across categories (migration 020). The transaction keeps
+-- its one amount, so everything that matches money is unchanged; these lines
+-- carve pieces out of it for the budget and the row's own category keeps the
+-- rest (lib/splits.ts). Only an expense's lines count.
+CREATE TABLE transaction_splits (
+  user_id        UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+  position       SMALLINT NOT NULL,
+  category       TEXT NOT NULL,
+  amount         NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, transaction_id, position)
+);
+
 
 -- ---------------------------------------------------------------------
 -- Budget — one JSONB blob per user. The old `id = 1` singleton is gone.

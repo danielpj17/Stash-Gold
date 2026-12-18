@@ -6,6 +6,7 @@ import { loadScopeTimezone } from "@/lib/email/context";
 import { amountsCompatible } from "@/lib/email/decide";
 import { localDate } from "@/lib/email/occurredAt";
 import { isEmailSyncLive } from "@/lib/email/settings";
+import { attachSplits } from "@/lib/splitsDb";
 
 export type TransactionKind = "expense" | "income" | "transfer";
 
@@ -296,7 +297,8 @@ export async function selectTransactionRow(
     [userId, id],
   )) as TransactionRow[];
 
-  return stripDateIfDisabled(rows[0] ?? { rowId: id });
+  const withSplits = kind === "transfer" || !rows[0] ? rows : await attachSplits(sql, userId, rows, { only: true });
+  return stripDateIfDisabled(withSplits[0] ?? { rowId: id });
 }
 
 /** What the client needs to offer "Keep both instead?" after an absorb. */

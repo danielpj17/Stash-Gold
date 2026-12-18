@@ -62,6 +62,8 @@ const USER_SCOPED = [
   "merchants",
   "merchant_aliases",
   "transaction_amount_changes",
+  // Category splits (020).
+  "transaction_splits",
   // Bank feed through Plaid (011).
   "plaid_items",
   "plaid_accounts",
@@ -128,6 +130,7 @@ const EXPECTED_CONSTRAINTS = [
   ["plaid_security_prices", ["user_id", "security_id", "price_date"]],
   ["plaid_investment_values", ["user_id", "account_id", "value_date"]],
   ["live_quote_cache", ["user_id"]],
+  ["transaction_splits", ["user_id", "transaction_id", "position"]],
   // financial_accounts' name uniqueness is a PARTIAL index (live rows only),
   // which doesn't appear in information_schema — checked separately below.
 ];
@@ -233,6 +236,7 @@ async function main() {
     plaid_investment_values: "014-plaid-investments.sql",
     live_quote_cache: "016-live-quotes.sql",
     net_worth_snapshots: "019-net-worth-snapshots.sql",
+    transaction_splits: "020-transaction-splits.sql",
   };
   for (const t of [...AUTH_TABLES, ...USER_SCOPED, ...ACTOR_SCOPED, ...OTHER_TABLES]) {
     if (tables.has(t)) continue;

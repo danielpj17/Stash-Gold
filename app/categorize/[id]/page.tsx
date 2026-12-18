@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Check, Loader2, Pencil, Scissors, X } from "lucide-react";
+import { ArrowLeft, Check, Loader2, Pencil, Plus, Scissors, Split, Trash2, X } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import ToggleRow from "@/components/ToggleRow";
 import { useAccounts } from "@/contexts/AccountsContext";
@@ -12,6 +12,7 @@ import { EXPENSE_CATEGORIES, EXPENSE_TYPE_OPTIONS, CATEGORY_COLORS } from "@/lib
 import { EMAIL_SYNC_CONFIG } from "@/lib/email/config";
 import { amountChangeLabel, fmtCents, fmtDollars } from "@/lib/emailSyncLabels";
 import { stashConfirm } from "@/components/StashDialog";
+import { MAX_SPLIT_LINES, type CategorySplit } from "@/lib/splits";
 
 type Item = {
   id: string;
@@ -28,6 +29,8 @@ type Item = {
   reviewStatus: "needs_review" | "confirmed";
   isPending: boolean;
   autoMerged: boolean;
+  /** Pieces filed under other categories; `category` keeps the rest (lib/splits.ts). */
+  splits: CategorySplit[];
   merchant: { id: string; displayName: string; mode: string; shortlist: string[]; defaultCategory: string | null } | null;
 };
 type Detail = {
@@ -55,6 +58,12 @@ function parseMoneyCents(raw: string): number | null {
   const cents = Math.round(Number(s) * 100);
   return cents > 0 ? cents : null;
 }
+
+/** A split line as typed: the amount stays text until it's saved. */
+type SplitLine = { key: number; category: string; amount: string };
+let nextSplitKey = 1;
+const toSplitLines = (splits: CategorySplit[]): SplitLine[] =>
+  splits.map((s) => ({ key: nextSplitKey++, category: s.category, amount: s.amount.toFixed(2) }));
 
 /**
  * The categorize screen (plan §5.10): big buttons for the shortlist or the
@@ -93,6 +102,11 @@ export default function CategorizeItemPage() {
   const [nameDraft, setNameDraft] = useState("");
   const [nameBusy, setNameBusy] = useState(false);
   const [amountSaved, setAmountSaved] = useState(false);
+  // Split across categories: the lines carve pieces out for other categories
+  // and the category picked below keeps the rest. Saved with the pick, or on
+  // its own ("Save split") once the row is filed.
+  const [splitLines, setSplitLines] = useState<SplitLine[]>([]);
+  const [splitSaved, setSplitSaved] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -101,6 +115,7 @@ export default function CategorizeItemPage() {
       if (!res.ok) throw new Error(data?.error ?? `Failed to load (${res.status})`);
       setDetail(data as Detail);
       setDescription((data as Detail).item.description ?? "");
+      setSplitLines(toSplitLines((data as Detail).item.splits ?? []));
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load");
@@ -153,6 +168,44 @@ export default function CategorizeItemPage() {
     item !== null && FINAL_AMOUNT_CATEGORIES.includes(item.category ?? merchant?.defaultCategory ?? "");
   const showFinal = canSetFinal && (finalOpen || expectFinal || finalAmount !== "");
 
+  /** Only a purchase splits; an income or a transfer counts whole. */
+  const canSplit = item !== null && item.kind === "expense";
+  /** The total the split divides: the final amount being typed, else the row's. */
+  const splitTotalCents = item ? (finalChanged && finalCents !== null ? finalCents : Math.round(item.amount * 100)) : 0;
+  const splitLineCents = splitLines.map((l) => parseMoneyCents(l.amount));
+  const splitLinesCents = splitLineCents.reduce<number>((s, c) => s + (c ?? 0), 0);
+  const splitRestCents = splitTotalCents - splitLinesCents;
+  /** Why the lines on screen can't be saved, or null when they can. */
+  const splitProblem =
+    splitLines.length === 0
+      ? null
+      : splitLines.some((l) => !l.category)
+        ? "Pick a category for each line."
+        : splitLineCents.some((c) => c === null)
+          ? "Enter an amount like 12.50 for each line."
+          : splitRestCents <= 0
+            ? `The split adds up to ${fmtCents(splitLinesCents)}, more than the ${fmtCents(splitTotalCents)} purchase.`
+            : null;
+  const splitChanged =
+    item !== null &&
+    JSON.stringify(splitLines.map((l, i) => [l.category, splitLineCents[i]])) !==
+      JSON.stringify((item.splits ?? []).map((s) => [s.category, Math.round(s.amount * 100)]));
+  /** Sent with any save, only when edited — an untouched split never rewrites the row. */
+  const splitsPatch = useMemo(
+    () =>
+      canSplit && splitChanged && splitProblem === null
+        ? { splits: splitLines.map((l, i) => ({ category: l.category, amount: (splitLineCents[i] ?? 0) / 100 })) }
+        : {},
+    [canSplit, splitChanged, splitProblem, splitLines, splitLineCents],
+  );
+  /** Stops a pick that would drop the split on the floor; null when it's fine. */
+  const splitBlocksPick = (category: string): string | null => {
+    if (!canSplit || splitLines.length === 0) return null;
+    if (splitProblem) return splitProblem;
+    if (category === "Income") return "An income can't be split. Remove the split lines first.";
+    return null;
+  };
+
   /**
    * Rename the merchant: every alert under it shows the new name from now on.
    * When the description still reads as the old name (an alert's raw text),
@@ -202,6 +255,11 @@ export default function CategorizeItemPage() {
         setError("Enter the final amount like 12.50, or clear it.");
         return;
       }
+      const blocked = splitBlocksPick(category);
+      if (blocked) {
+        setError(blocked);
+        return;
+      }
       setBusy(true);
       setError("");
       try {
@@ -215,6 +273,7 @@ export default function CategorizeItemPage() {
             ...(addToShortlist ? { shortlist: shortlistPicks } : {}),
             ...descriptionPatch,
             ...amountPatch,
+            ...splitsPatch,
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -231,7 +290,8 @@ export default function CategorizeItemPage() {
         setBusy(false);
       }
     },
-    [id, always, addToShortlist, shortlistPicks, descriptionPatch, amountPatch, finalInvalid, router, triggerRefresh],
+    // splitBlocksPick reads splitProblem and splitLines.
+    [id, always, addToShortlist, shortlistPicks, descriptionPatch, amountPatch, splitsPatch, splitProblem, splitLines, finalInvalid, router, triggerRefresh],
   );
 
   /**
@@ -272,6 +332,11 @@ export default function CategorizeItemPage() {
         setError("Enter the final amount like 12.50, or clear it.");
         return;
       }
+      const blocked = splitBlocksPick(category);
+      if (blocked) {
+        setError(blocked);
+        return;
+      }
       setBusy(true);
       try {
         const res = await fetch(`/api/transactions/${encodeURIComponent(id)}`, {
@@ -281,9 +346,13 @@ export default function CategorizeItemPage() {
             expenseType: category,
             ...descriptionPatch,
             ...("amount" in amountPatch ? { ...amountPatch, amountReason: "manual" } : {}),
+            ...splitsPatch,
           }),
         });
-        if (!res.ok) throw new Error("Failed to change");
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data?.error ?? "Failed to change");
+        }
         triggerRefresh();
         router.push("/categorize");
       } catch (err) {
@@ -292,8 +361,34 @@ export default function CategorizeItemPage() {
         setBusy(false);
       }
     },
-    [id, descriptionPatch, amountPatch, finalInvalid, router, triggerRefresh],
+    // splitBlocksPick reads splitProblem and splitLines.
+    [id, descriptionPatch, amountPatch, splitsPatch, splitProblem, splitLines, finalInvalid, router, triggerRefresh],
   );
+
+  /** The split on its own, for a row that's already filed (nothing left to pick). */
+  const saveSplit = useCallback(async () => {
+    if (!("splits" in splitsPatch)) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/transactions/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(splitsPatch),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error ?? "Failed to save the split");
+      const saved = Array.isArray(data?.splits) ? (data.splits as CategorySplit[]) : [];
+      setDetail((d) => (d ? { ...d, item: { ...d.item, splits: saved.map((x) => ({ category: x.category, amount: Number(x.amount) })) } } : d));
+      setSplitLines(toSplitLines(saved.map((x) => ({ category: x.category, amount: Number(x.amount) }))));
+      setSplitSaved(true);
+      triggerRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save the split");
+    } finally {
+      setBusy(false);
+    }
+  }, [id, splitsPatch, triggerRefresh]);
 
   /** Final amount only, for a row that's already filed (nothing left to pick). */
   const saveAmount = useCallback(async () => {
@@ -633,6 +728,124 @@ export default function CategorizeItemPage() {
                 </p>
               ) : null}
             </div>
+
+            {canSplit && !keptOut && (
+              <div className="rounded-xl bg-[#252525] border border-charcoal-dark p-3 space-y-2">
+                {splitLines.length === 0 ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setSplitLines([{ key: nextSplitKey++, category: "", amount: "" }]);
+                      setSplitSaved(false);
+                    }}
+                    className="flex items-center gap-2 text-sm text-[#50C878] hover:brightness-110 disabled:opacity-50"
+                  >
+                    <Split className="w-4 h-4" aria-hidden /> Split across categories
+                  </button>
+                ) : (
+                  <>
+                    <p className="text-xs text-gray-400">Split across categories</p>
+                    {splitLines.map((line, i) => (
+                      <div key={line.key} className="flex items-center gap-2">
+                        {/* text-base (16px) so iOS doesn't zoom the page when a field is focused. */}
+                        <select
+                          aria-label={`Split line ${i + 1} category`}
+                          value={line.category}
+                          onChange={(e) => {
+                            const category = e.target.value;
+                            setSplitLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, category } : l)));
+                            setSplitSaved(false);
+                          }}
+                          className="min-w-0 flex-1 px-2 py-2 rounded-lg bg-charcoal border border-charcoal-dark text-base text-gray-200 focus:border-accent focus:ring-1 focus:ring-accent outline-none"
+                        >
+                          <option value="" disabled>
+                            Category…
+                          </option>
+                          {EXPENSE_CATEGORIES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="relative w-28 shrink-0">
+                          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-base text-gray-500">
+                            $
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            autoComplete="off"
+                            aria-label={`Split line ${i + 1} amount`}
+                            value={line.amount}
+                            placeholder="0.00"
+                            onChange={(e) => {
+                              const amount = e.target.value;
+                              setSplitLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, amount } : l)));
+                              setSplitSaved(false);
+                            }}
+                            className="w-full pl-6 pr-2 py-2 rounded-lg bg-charcoal border border-charcoal-dark text-base text-gray-200 tabular-nums placeholder-gray-500 focus:border-accent focus:ring-1 focus:ring-accent outline-none"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSplitLines((ls) => ls.filter((l) => l.key !== line.key));
+                            setSplitSaved(false);
+                          }}
+                          aria-label={`Remove split line ${i + 1}`}
+                          className="shrink-0 p-2 rounded-md text-gray-500 hover:text-white transition"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                    {splitLines.length < MAX_SPLIT_LINES && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSplitLines((ls) => [...ls, { key: nextSplitKey++, category: "", amount: "" }]);
+                          setSplitSaved(false);
+                        }}
+                        className="flex items-center gap-1.5 text-sm text-gray-300 hover:text-white"
+                      >
+                        <Plus className="w-4 h-4" aria-hidden /> Add a category
+                      </button>
+                    )}
+                    {splitProblem ? (
+                      <p className="text-xs text-red-400">{splitProblem}</p>
+                    ) : (
+                      <p className="text-xs text-gray-400">
+                        The rest, <span className="text-gray-200 tabular-nums">{fmtCents(splitRestCents)}</span>,{" "}
+                        {pickPending
+                          ? "goes to the category you pick below."
+                          : `stays in ${item.category ?? "its category"}.`}
+                      </p>
+                    )}
+                  </>
+                )}
+                {splitChanged && splitProblem === null ? (
+                  pickPending ? (
+                    <p className="text-xs text-gray-500">
+                      {splitLines.length === 0 ? "The split is removed" : "Saved"} with your pick below.
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void saveSplit()}
+                      disabled={busy}
+                      className="rounded-md bg-[#353535] px-3 py-1.5 text-sm text-gray-200 hover:text-white hover:bg-[#404040] transition disabled:opacity-50"
+                    >
+                      {splitLines.length === 0 ? "Remove split" : "Save split"}
+                    </button>
+                  )
+                ) : splitSaved ? (
+                  <p className="text-xs text-[#50C878] flex items-center gap-1">
+                    <Check className="w-3 h-3" aria-hidden /> Saved
+                  </p>
+                ) : null}
+              </div>
+            )}
 
             {item.kind === "transfer" ? (
               item.reviewStatus === "needs_review" ? (

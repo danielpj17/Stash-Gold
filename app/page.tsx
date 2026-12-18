@@ -27,6 +27,7 @@ import { loadBudgets } from "@/lib/budgetLoad";
 import type { MonthlyBudgets } from "@/lib/budgetCategoryMigration";
 import { buildBudgetSave, resolveBudget } from "@/lib/budgets";
 import { daysToShow, isFullYear, rowDay, rowInPeriod } from "@/lib/period";
+import { expandSplits } from "@/lib/splits";
 import { backdropDismissProps, modalDragHandleProps } from "@/lib/modalBehavior";
 import {
   EXPENSE_CATEGORIES,
@@ -467,7 +468,10 @@ export default function BudgetPage() {
 
   /* ---------- derived data ---------- */
 
-  const expenseData = useMemo(() => buildExpenseTotals(rows), [rows]);
+  // A purchase split across categories counts each piece in its own
+  // (lib/splits.ts). Category math only: totals, the ring, a category's list.
+  const budgetRows = useMemo(() => expandSplits(rows), [rows]);
+  const expenseData = useMemo(() => buildExpenseTotals(budgetRows), [budgetRows]);
   const awaiting = useMemo(() => buildAwaitingTotal(rows), [rows]);
   // Total = every category bar (unconfirmed shares included) + the Awaiting
   // line, so the header always equals what's drawn below it.
@@ -495,14 +499,14 @@ export default function BudgetPage() {
 
   const categoryTransactions = useMemo(() => {
     if (!selectedCategory) return [];
-    return rows
+    return budgetRows
       .filter((r) => normalizeExpenseCategoryType(r.expenseType) === selectedCategory)
       .sort((a, b) => {
         const tA = a.timestamp ? new Date(a.timestamp).getTime() : 0;
         const tB = b.timestamp ? new Date(b.timestamp).getTime() : 0;
         return tB - tA;
       });
-  }, [rows, selectedCategory]);
+  }, [budgetRows, selectedCategory]);
   /** The category's unconfirmed share, as its bar draws it (`buildExpenseTotals`). */
   const categoryUnconfirmed = useMemo(
     () => categoryTransactions.reduce((sum, r) => (isUnconfirmed(r) ? sum + r.amount : sum), 0),
@@ -1121,6 +1125,15 @@ export default function BudgetPage() {
                           <span className="text-gray-200">{row.description.trim() || "\u2014"}</span>
                           <span className="text-gray-500 text-xs ml-2 shrink-0">{formatDateMMDDYY(row.timestamp)}</span>
                           {isUnconfirmed(row) && <UnconfirmedChip transactionId={row.rowId} className="ml-2" />}
+                          {row.splitOf !== undefined && row.rowId && (
+                            <Link
+                              href={`/categorize/${encodeURIComponent(row.rowId)}`}
+                              className="ml-2 text-xs text-gray-400 underline decoration-dotted underline-offset-2 hover:text-white"
+                              title="Split across categories. Tap to change the split."
+                            >
+                              split of {fmtDollars(row.splitOf)}
+                            </Link>
+                          )}
                         </span>
                         <span className="text-right shrink-0">{fmtDollars(row.amount)}</span>
                       </div>

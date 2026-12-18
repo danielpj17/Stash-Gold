@@ -1,4 +1,5 @@
 import type { SheetRow, TransferRow } from "@/services/transactionsApi";
+import { expandSplits } from "@/lib/splits";
 
 /** A month's money in and out, for Net Worth's Monthly Cash Flow tile. */
 export type CashFlowSummary = {
@@ -38,7 +39,10 @@ function isInvestingLabel(value: string): boolean {
  * `saving` is income minus spending AND investing — so money moved into an
  * investment account lowers the savings rate. Kept as it always was.
  */
-export function summarizeCashFlow(expenses: SheetRow[], transfers: TransferRow[]): CashFlowSummary {
+export function summarizeCashFlow(rows: SheetRow[], transfers: TransferRow[]): CashFlowSummary {
+  // A purchase split across categories counts each piece in its own (lib/splits.ts):
+  // an Investments piece is investing, not spending.
+  const expenses = expandSplits(rows);
   const earning = expenses
     .filter((row) => row.expenseType.trim().toLowerCase() === "income")
     .reduce((sum, row) => sum + asFiniteNumber(row.amount), 0);

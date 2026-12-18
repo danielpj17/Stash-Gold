@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { getDefaultAccountId } from "@/lib/accounts";
+import { clearSplits } from "@/lib/splitsDb";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -114,6 +115,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       RETURNING id
     `) as Array<{ id: string }>;
     if (!updated[0]) return NextResponse.json({ error: "It changed while saving. Reload and try again." }, { status: 409 });
+    // A transfer has no category, so no split either (Undo brings it back unsplit).
+    await clearSplits(sql, userId, id);
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("dont-categorize failed", err instanceof Error ? err.message : "unknown error");

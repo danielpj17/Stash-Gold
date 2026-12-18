@@ -10,6 +10,7 @@ import {
   stripDateIfDisabled,
   type TransactionRow,
 } from "@/lib/transactions";
+import { attachSplits } from "@/lib/splitsDb";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -68,7 +69,10 @@ export async function GET(request: NextRequest) {
             [userId],
           )) as TransactionRow[]);
 
-    return NextResponse.json(rows.map(stripDateIfDisabled));
+    // A purchase split across categories carries `splits` (lib/splits.ts);
+    // every other row is returned exactly as before.
+    const withSplits = kind === "expenses" ? await attachSplits(sql, userId, rows) : rows;
+    return NextResponse.json(withSplits.map(stripDateIfDisabled));
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to load transactions" },

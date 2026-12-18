@@ -30,7 +30,8 @@ the bank feed's mapping, decisions, balances and investment holdings
 (`lib/plaid/*.test.ts`), live prices (`lib/quotes/*.test.ts`), Sync
 status's tallies (`lib/syncStatus.test.ts`), the dashboard's budget-load
 retry rule (`lib/budgetLoad.test.ts`), months, years and budgets across them
-(`lib/period.test.ts`, `lib/budgets.test.ts`), what the demo refuses
+(`lib/period.test.ts`, `lib/budgets.test.ts`), category splits
+(`lib/splits.test.ts`), what the demo refuses
 (`lib/demo.test.ts`) and Net Worth's buckets, history rebuild and chart
 (`lib/netWorth/*.test.ts`);
 everything else is verified manually in the browser. There is **no ESLint**
@@ -930,6 +931,7 @@ statement row moves a balance (see "Balances").
 | `app/guide/reconcile/page.tsx` | In-app user guide |
 | `app/guide/bank-feed/page.tsx` | New-user guide: a free Plaid Trial of their own → connected, named accounts. Shareable link |
 | `services/transactionsApi.ts` | Client transaction fetch/submit + type normalization |
+| `lib/splits.ts`, `lib/splitsDb.ts` | Category splits: PURE shares and validation; storage (migration 020) |
 | `services/reconciliationService.ts` | Match algorithm and hashing — **frozen**, see above |
 | `services/accountBalancesService.ts` | Balances: the bank's (via Plaid), else anchors + statements (or logged entries where there are none) |
 | `lib/plaid/balances.ts` | Bank balances: stored per sync, signed for Stash, stale after 3 days |
@@ -994,6 +996,32 @@ only as history — it carries a staleness banner. Do not treat it as current.
   Spending & Income chart takes what the ring leaves. On a phone the table
   comes first
 - Category names normalize through `budgetCategoryMigration.ts`
+
+### Category splits
+
+One purchase across several categories (a Target run: Groceries + Personal
+Care), migration 020. **The transaction is never split**: it keeps its one
+amount, so alert dedupe, follow-ups, the bank feed, Reconcile and balances
+see exactly what they always did — splitting into separate rows would have
+broken every rule that finds "the row" by amount. `transaction_splits` only
+carves pieces out for the budget, and the row's own `category` keeps the
+**rest**, so a tip or posted amount lands in the main category with no code
+of its own. If the amount later drops to or below the lines, the budget
+scales them to fit (`categoryShares`), never a negative.
+
+- Rules are PURE in `lib/splits.ts`; storage in `lib/splitsDb.ts`, which
+  degrades to "no splits" until 020 runs (saving a split is refused, 503).
+- Only an expense's lines count. Income, transfers and an uncategorized row
+  count whole whatever is stored; becoming Income or a transfer (Don't
+  categorize) clears them.
+- `/api/transactions` adds `splits` to split rows only (others are
+  byte-identical). Category math goes through `expandSplits` — the
+  dashboard's totals, ring and category list, and `summarizeCashFlow`.
+  Anything that moves money keeps the real rows.
+- Edited on `/categorize/[id]` (where a notification lands): saved with the
+  pick (`POST /api/categorize/[id]`, guarded like the pick itself), or by
+  `PATCH /api/transactions/[id] { splits }` once filed. A dashboard piece
+  links there ("split of $X"). A merchant rule never learns a split.
 
 Expense **categories** are still hardcoded in `lib/constants.ts` — budget
 storage, the migration helper and `CATEGORY_COLORS` are all keyed to those 16

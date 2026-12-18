@@ -7,11 +7,13 @@ import {
   stripDateIfDisabled,
   type TransactionRow,
 } from "@/lib/transactions";
+import { parseSplits, type CategorySplit } from "@/lib/splits";
+import { attachSplits, clearSplits, replaceSplitsStatements, splitsTableExists } from "@/lib/splitsDb";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type ExistingRow = { id: string; kind: string };
+type ExistingRow = { id: string; kind: string; amount: string; category: string | null };
 
 /** Anchors a bare YYYY-MM-DD at midday UTC — see resolveOccurredAt in lib/transactions. */
 function resolveDate(raw: unknown): string | null {
@@ -45,10 +47,31 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
 
   try {
     const existing = (await sql`
-      SELECT id, kind FROM transactions WHERE user_id = ${userId} AND id = ${id}
+      SELECT id, kind, amount, category FROM transactions WHERE user_id = ${userId} AND id = ${id}
     `) as ExistingRow[];
     if (existing.length === 0) {
       return NextResponse.json({ error: "Transaction not found" }, { status: 404 });
+    }
+
+    // Split lines (lib/splits.ts), checked before anything is written: against
+    // the category and amount this same request leaves the row with.
+    const newCategory =
+      typeof body.expenseType === "string" && body.expenseType.trim() ? body.expenseType.trim() : null;
+    let splits: CategorySplit[] | null = null;
+    if (body.splits !== undefined && existing[0].kind !== "transfer") {
+      const amountAfter = body.amount !== undefined ? Number(body.amount) : Number(existing[0].amount);
+      const parsed = parseSplits(body.splits, {
+        total: Number.isFinite(amountAfter) ? amountAfter : Number(existing[0].amount),
+        mainCategory: newCategory ?? existing[0].category ?? "",
+      });
+      if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
+      splits = parsed.splits;
+      if (splits && splits.length > 0 && !(await splitsTableExists(sql))) {
+        return NextResponse.json(
+          { error: "Splitting needs docs/migrations/020-transaction-splits.sql to be run first" },
+          { status: 503 },
+        );
+      }
     }
 
     if (body.date !== undefined) {
@@ -94,6 +117,8 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
                updated_at = now()
          WHERE user_id = ${userId} AND id = ${id} AND kind <> 'transfer'
       `;
+      // An income counts whole: drop any split it had as a purchase.
+      if (category.toLowerCase() === "income" && splits === null) await clearSplits(sql, userId, id);
     }
 
     if (body.amount !== undefined) {
@@ -169,6 +194,10 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       `;
     }
 
+    if (splits !== null && (await splitsTableExists(sql))) {
+      await sql.transaction(replaceSplitsStatements(sql, userId, id, splits));
+    }
+
     // `entered_by` is deliberately not touched by an edit: it records who first
     // logged the row, not who last changed it.
     const fields = existing[0].kind === "transfer" ? TRANSFER_SELECT_FIELDS : EXPENSE_SELECT_FIELDS;
@@ -179,8 +208,10 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
        WHERE t.user_id = $1 AND t.id = $2`,
       [userId, id],
     )) as TransactionRow[];
+    const withSplits =
+      existing[0].kind === "transfer" || !rows[0] ? rows : await attachSplits(sql, userId, rows, { only: true });
 
-    return NextResponse.json(stripDateIfDisabled(rows[0] ?? {}));
+    return NextResponse.json(stripDateIfDisabled(withSplits[0] ?? {}));
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update transaction" },
