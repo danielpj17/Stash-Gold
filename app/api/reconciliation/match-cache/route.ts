@@ -55,6 +55,25 @@ export async function GET(request: NextRequest) {
           ORDER BY updated_at ASC
         `) as MatchCacheRow[]);
 
+    // What `since` left out, per account: the newest left-out row's date.
+    // The page's "See more" reads it to know there is more to fetch, and
+    // fetches back at least that far, so a press always brings rows in.
+    const olderByAccount: Record<string, string> = {};
+    if (since) {
+      const older = (await sql`
+        SELECT account_name, to_char(max(updated_at), 'YYYY-MM-DD') AS latest
+        FROM reconciliation_match_cache
+        WHERE user_id = ${userId}
+          AND (match_data->>'matchType') IN ('exact_match', 'processed')
+          AND updated_at < ${since}::timestamp
+        GROUP BY account_name
+      `) as Array<{ account_name: string; latest: string | null }>;
+      for (const row of older) {
+        const account = String(row.account_name ?? "").trim();
+        if (account && row.latest) olderByAccount[account] = row.latest;
+      }
+    }
+
     const matchesByAccount: Record<string, unknown[]> = {};
     for (const row of rows) {
       const account = String(row.account_name ?? "").trim();
@@ -69,6 +88,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       matchesByAccount,
+      olderByAccount,
       since: since ?? null,
       completedMatchTypes: COMPLETED_MATCH_TYPES,
     });

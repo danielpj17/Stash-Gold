@@ -69,7 +69,7 @@ export default function ReconcileGuidePage() {
               <Link href="/reconcile" className="text-[#50C878] hover:brightness-110">
                 Reconcile
               </Link>{" "}
-              → pick the account → drag the file onto the upload zone.
+              → pick the account → <B>Upload CSV</B> (or drag the file onto that bar).
             </li>
             <li>Clear whatever lands in the review list.</li>
           </ol>
@@ -131,15 +131,22 @@ export default function ReconcileGuidePage() {
               dismissed.
             </li>
           </ul>
+          <p>
+            On the All view, what you logged is sorted the other way round: <B>Needs a match</B>{" "}
+            (something to decide), <B>Waiting for the bank</B> (too new for the account&apos;s latest
+            bank line, or still pending, so nothing to do yet), then <B>Matched</B>, newest first.
+            Older matches are one <B>See more</B> away.
+          </p>
         </Section>
 
         <Section id="clearing" title="Clearing the queue">
           <p>
-            Every row has a <B>Claim</B> button plus a <B>⋯</B> menu with the rest of its actions.
+            A row with a suggestion has a <B>Link</B> button; one without has <B>Claim</B>. The{" "}
+            <B>⋯</B> menu holds the rest of its actions.
           </p>
           <ul className="list-disc pl-5 space-y-1.5">
             <li>
-              <B>Approve match</B> (⋯ menu) — accept one suggestion.
+              <B>Link</B> — accept the suggestion shown beside it, in one tap.
             </li>
             <li>
               <B>Bulk Approve</B> — pick a filter chip (<em>High confidence</em> is the safe one),
@@ -156,8 +163,9 @@ export default function ReconcileGuidePage() {
               something you logged that will never hit a statement.
             </li>
             <li>
-              <B>Claim</B> — link one bank charge to several logged expenses (a $120 shop split into
-              Groceries $95 + Household $25). The amounts must add up exactly.
+              <B>Claim</B> (or <B>⋯ → Claim other entries</B> when a suggestion is shown) — link
+              one bank charge to several logged expenses (a $120 shop split into Groceries $95 +
+              Household $25). The amounts must add up exactly.
             </li>
           </ul>
         </Section>
@@ -253,15 +261,15 @@ export default function ReconcileGuidePage() {
         <Section id="maintenance" title="Maintenance">
           <ul className="list-disc pl-5 space-y-1.5">
             <li>
-              <B>Re-match from sheet</B> — for when you uploaded a statement, then logged the missing
+              <B>Re-match</B> — for when you uploaded a statement, then logged the missing
               expenses afterwards.
             </li>
             <li>
-              <B>Remove duplicate rows</B> — drops redundant copies left by two overlapping
-              statements. Genuine duplicate purchases are kept.
+              <B>⋮ → Remove duplicate rows</B> (beside Re-match) — drops redundant copies left by two
+              overlapping statements. Genuine duplicate purchases are kept.
             </li>
             <li>
-              <B>✕ next to a file</B> — removes everything that file brought in. For the wrong file
+              <B>✕ on a file</B> — removes everything that file brought in. For the wrong file
               or the wrong account.
             </li>
             <li>
@@ -280,7 +288,8 @@ export default function ReconcileGuidePage() {
           <ul className="list-disc pl-5 space-y-1.5">
             <li>
               <B>&quot;No candidate match&quot; on a charge you definitely logged</B> — the entry is
-              already claimed by another bank row. Check Matched, disconnect the wrong link,
+              already claimed by another bank row. Check Matched, disconnect the wrong link (⋯ →
+              Disconnect),
               re-match.
             </li>
             <li>

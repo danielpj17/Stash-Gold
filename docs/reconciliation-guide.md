@@ -47,7 +47,7 @@ an expense; money moved, it didn't leave.
 Once a month, per account:
 
 1. Download the statement CSV from your bank.
-2. **Reconcile** → pick the account → drag the file onto the upload zone.
+2. **Reconcile** → pick the account → **Upload CSV** (or drag the file onto that bar).
 3. Clear whatever lands in the review list.
 
 That's it. Ten minutes for a normal month.
@@ -127,14 +127,20 @@ logged. Nothing to do.
 **Closed without a match** — handled in a previous session, with no logged entry
 attached (usually because you dismissed it).
 
+On the All view, what you *logged* is listed in three parts: **Needs a match**
+(something to decide), **Waiting for the bank** (newer than the account's latest
+bank line, or still pending — nothing to do yet; folded away), then **Matched**,
+newest first. **See more** under a list shows older rows, fetching them when
+they aren't loaded yet.
+
 ---
 
 ## Clearing the queue
 
-Every row carries a **Claim** button plus a **⋯** menu holding the rest of its
-actions.
+A row with a suggestion carries a **Link** button; one without carries
+**Claim**. A **⋯** menu holds the rest of its actions.
 
-**Approve one at a time** with *Approve match* in the row's ⋯ menu, or use
+**Approve one at a time** with **Link**, or use
 **Bulk Approve**: select a filter chip (*High confidence* is the safe one), tick
 "select all visible", and approve the lot.
 
@@ -187,7 +193,8 @@ withdrawal), claim it as a one-leg transfer.
 ## Split charges
 
 One bank charge can cover several logged expenses — a $120 supermarket run split
-into Groceries $95 and Household $25. Use the **Claim** button on the bank row,
+into Groceries $95 and Household $25. Use **Claim** on the bank row (⋯ → *Claim
+other entries* when it shows a suggestion),
 tick the entries it covers, and Stash checks the amounts add up to the charge
 exactly before linking them.
 
@@ -252,15 +259,15 @@ logged transactions).
 
 ## Maintenance
 
-**Re-match from sheet** — you uploaded a statement, then logged the missing
+**Re-match** — you uploaded a statement, then logged the missing
 expenses afterwards. Re-match re-runs matching against your current entries;
 exact matches link automatically, the rest become suggestions.
 
-**Remove duplicate rows** — you uploaded two overlapping statements and the same
+**⋮ → Remove duplicate rows** (beside Re-match) — you uploaded two overlapping statements and the same
 transaction appears twice, once matched and once not. This drops the redundant
 copies. Genuine duplicate purchases (two identical coffees) are kept.
 
-**Clear a file** — the ✕ next to an uploaded file name. Removes everything that
+**Clear a file** — the ✕ on an uploaded file's name. Removes everything that
 file brought in: its matches, claims, dismissals. Use it if you uploaded the
 wrong file or the wrong account.
 
@@ -284,7 +291,7 @@ still treated as two — they're real, and both need matching.
 
 **"No candidate match" on a charge I definitely logged.** The entry is probably
 already claimed by another bank row. Check the Matched section, disconnect the
-wrong link, then re-match.
+wrong link (its ⋯ → *Disconnect*), then re-match.
 
 **Everything from one account shows as income.** The sign convention is
 inverted. Reconcile → ⋮ → Accounts → re-open that account's CSV format and toggle

@@ -44,6 +44,7 @@ import { pendingAmountSuggestions, type PendingSuggestion } from "@/lib/email/cs
 import { RECONCILIATION_RESET_CONFIRM } from "@/lib/reconciliationReset";
 import { backdropDismissProps, handleModalEnterKey, modalDragHandleProps } from "@/lib/modalBehavior";
 import { stashAlert, stashConfirm } from "@/components/StashDialog";
+import { POSTING_GRACE_DAYS } from "@/lib/syncStatus";
 
 /**
  * An account's UUID. Accounts are user-defined now, so this can't be a closed
@@ -133,6 +134,8 @@ type UserInputtedEntry = {
   id: string;
   source: "Expenses" | "Transfers";
   dateValue: string;
+  /** The entry's calendar day (YYYY-MM-DD, local), for "Waiting for the bank". */
+  day: string;
   title: string;
   /** Tile line 2: amount and date — the two fields you scan a list by. */
   amountDateLine: string;
@@ -522,6 +525,27 @@ function sheetTransferDateRaw(row: Pick<TransferRow, "timestamp" | "date">): str
   return String(row.timestamp ?? row.date ?? "").trim();
 }
 
+/**
+ * A logged row's calendar day: its `date` (the household's day) when sent,
+ * else its timestamp read in this browser's time zone, never UTC (an evening
+ * entry would land on the next day). "" when there is neither.
+ */
+function entryDay(row: { date?: string; timestamp?: string }): string {
+  const date = String(row.date ?? "").trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(date)) return date.slice(0, 10);
+  const t = Date.parse(String(row.timestamp ?? ""));
+  if (!Number.isFinite(t)) return "";
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** YYYY-MM-DD `days` before `day` (calendar arithmetic, no time zone). */
+function daysBefore(day: string, days: number): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - days);
+  return d.toISOString().slice(0, 10);
+}
+
 function toCents(value: number): number {
   return Math.round(value * 100);
 }
@@ -635,26 +659,94 @@ const MATCH_CACHE_LOAD_MORE_DAYS = 30;
  */
 const MATCHED_PAGE_SIZE = 15;
 
-/** Footer for a paged history list. Renders nothing once everything is shown. */
+/**
+ * Footer for a paged history list: the one way to see older rows. It first
+ * draws more of what is loaded; once that runs out and the server still holds
+ * older matches (`onLoadOlder`, from `olderMatchesByAccount`), the same button
+ * fetches them. Renders nothing once everything is shown.
+ */
 function SeeMoreButton({
   total,
   visible,
   onMore,
+  onLoadOlder,
+  loadingOlder = false,
 }: {
   total: number;
   visible: number;
   onMore: () => void;
+  /** Present only while older rows wait on the server. */
+  onLoadOlder?: () => void;
+  loadingOlder?: boolean;
 }) {
-  if (total <= visible) return null;
+  const hasLoaded = total > visible;
+  if (!hasLoaded && !onLoadOlder) return null;
   return (
     <div className="flex justify-center pt-1">
       <button
         type="button"
-        onClick={onMore}
-        className="px-3 py-1.5 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 text-xs hover:text-white hover:bg-[#2d2d2d] transition-colors"
+        onClick={hasLoaded ? onMore : onLoadOlder}
+        disabled={!hasLoaded && loadingOlder}
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 text-xs hover:text-white hover:bg-[#2d2d2d] disabled:opacity-60 transition-colors"
       >
-        See more ({total - visible} more)
+        {!hasLoaded && loadingOlder && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />}
+        {hasLoaded ? `See more (${total - visible} more)` : loadingOlder ? "Loading older…" : "See more"}
       </button>
+    </div>
+  );
+}
+
+/**
+ * One finished row in a history list (Matched, Closed without a match): what
+ * was recorded, the bank line, its account and date, one amount, and a ⋮ that
+ * holds Disconnect. The old tiles printed the amount, date and account twice
+ * and put an orange disconnect icon on every row.
+ *
+ * `first` is the column that leads: the recorded entry on All, the bank line
+ * in an account's view (each list keeps the order it had). From md up the
+ * parts are columns on one line; on a phone, two lines: the leading half,
+ * then the date and the other half.
+ */
+function HistoryRow({
+  recorded,
+  bank,
+  meta,
+  date,
+  amount,
+  first,
+  menu,
+  below,
+}: {
+  recorded: React.ReactNode;
+  bank: React.ReactNode;
+  /** The third column: the account on All, the category in an account's view. */
+  meta: string;
+  date: string;
+  amount: string;
+  first: "recorded" | "bank";
+  menu: React.ReactNode;
+  below?: React.ReactNode;
+}) {
+  const lead = first === "recorded" ? recorded : bank;
+  const second = first === "recorded" ? bank : recorded;
+  return (
+    <div className="rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-1.5">
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1 grid gap-x-3 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_8.5rem_4.75rem] md:items-center">
+          <div className="min-w-0 truncate text-sm">{lead}</div>
+          <div className="flex min-w-0 items-center gap-1 text-xs md:text-sm text-gray-400 md:text-gray-300">
+            {/* A phone has room for the date and the other half only; the
+                account or category column is left out there. */}
+            <span className="md:hidden shrink-0">{date} ·</span>
+            <div className="min-w-0 truncate">{second}</div>
+          </div>
+          <div className="hidden md:block min-w-0 truncate text-xs text-gray-400">{meta}</div>
+          <div className="hidden md:block text-xs text-gray-400 tabular-nums">{date}</div>
+        </div>
+        <span className="shrink-0 w-[5.5rem] text-right text-sm text-gray-200 tabular-nums">{amount}</span>
+        {menu}
+      </div>
+      {below}
     </div>
   );
 }
@@ -966,6 +1058,8 @@ export default function ReconcilePage() {
    * while any filter is on, rather than filtering invisibly.
    */
   const [homeFiltersOpen, setHomeFiltersOpen] = useState(false);
+  /** "Waiting for the bank" starts folded: nothing to do there until the bank posts. */
+  const [waitingOpen, setWaitingOpen] = useState(false);
   const homeFiltersActive =
     homeSearchQuery.trim() !== "" || homeAccountFilter !== ALL_ACCOUNTS_OPTION || homeFromAlertsOnly;
   const [userStatementClaimModal, setUserStatementClaimModal] = useState<UserStatementClaimModalState>({
@@ -1049,6 +1143,12 @@ export default function ReconcilePage() {
     formatSinceDate(MATCH_CACHE_DEFAULT_DAYS),
   );
   const [loadingOlderMatches, setLoadingOlderMatches] = useState(false);
+  /**
+   * Matched rows the watermark left on the server: per account, the newest
+   * one's date (`/match-cache`'s `olderByAccount`). Absent = nothing older.
+   * "See more" uses it to fetch older rows once the loaded ones run out.
+   */
+  const [olderMatchesByAccount, setOlderMatchesByAccount] = useState<Record<string, string>>({});
 
   // How many rows each history list is currently drawing. Only the matched /
   // closed-on-statement lists are paged; the review queues are working lists and
@@ -1136,34 +1236,56 @@ export default function ReconcilePage() {
     undoingId: null,
   });
 
-  const loadOlderMatches = useCallback(async () => {
-    if (loadingOlderMatches) return;
-    setLoadingOlderMatches(true);
-    try {
-      const current = matchCacheSinceDate;
-      const base = /^\d{4}-\d{2}-\d{2}$/.test(current)
-        ? new Date(`${current}T00:00:00Z`)
-        : new Date();
-      base.setUTCDate(base.getUTCDate() - MATCH_CACHE_LOAD_MORE_DAYS);
-      const nextSince = base.toISOString().slice(0, 10);
+  /**
+   * Widen the server window by a month, or further back if the next older
+   * row (for `account`, or any account) is older than that, so a press
+   * always brings something in. Returns whether it loaded.
+   */
+  const loadOlderMatches = useCallback(
+    async (account: string | null): Promise<boolean> => {
+      if (loadingOlderMatches) return false;
+      const latest = account
+        ? olderMatchesByAccount[account]
+        : Object.values(olderMatchesByAccount).reduce<string | undefined>(
+            (newest, d) => (newest === undefined || d > newest ? d : newest),
+            undefined,
+          );
+      if (!latest) return false;
+      setLoadingOlderMatches(true);
+      try {
+        const current = matchCacheSinceDate;
+        const base = /^\d{4}-\d{2}-\d{2}$/.test(current)
+          ? new Date(`${current}T00:00:00Z`)
+          : new Date();
+        base.setUTCDate(base.getUTCDate() - MATCH_CACHE_LOAD_MORE_DAYS);
+        const monthBack = base.toISOString().slice(0, 10);
+        const nextSince = latest < monthBack ? latest : monthBack;
 
-      const res = await fetch(`/api/reconciliation/match-cache?since=${nextSince}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as { matchesByAccount?: Record<string, MatchResult[]> };
-      const fetched =
-        data.matchesByAccount && typeof data.matchesByAccount === "object" && !Array.isArray(data.matchesByAccount)
-          ? data.matchesByAccount
-          : {};
-      setMatchesByAccount(fetched);
-      setMatchCacheSinceDate(nextSince);
-    } catch {
-      // Non-fatal; user can retry.
-    } finally {
-      setLoadingOlderMatches(false);
-    }
-  }, [loadingOlderMatches, matchCacheSinceDate]);
+        const res = await fetch(`/api/reconciliation/match-cache?since=${nextSince}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return false;
+        const data = (await res.json()) as {
+          matchesByAccount?: Record<string, MatchResult[]>;
+          olderByAccount?: Record<string, string>;
+        };
+        const fetched =
+          data.matchesByAccount && typeof data.matchesByAccount === "object" && !Array.isArray(data.matchesByAccount)
+            ? data.matchesByAccount
+            : {};
+        setMatchesByAccount(fetched);
+        setOlderMatchesByAccount(data.olderByAccount ?? {});
+        setMatchCacheSinceDate(nextSince);
+        return true;
+      } catch {
+        // Non-fatal; the button stays and can be pressed again.
+        return false;
+      } finally {
+        setLoadingOlderMatches(false);
+      }
+    },
+    [loadingOlderMatches, matchCacheSinceDate, olderMatchesByAccount],
+  );
 
   const loadMemoryEntries = useCallback(async (account: string | null) => {
     setMemoryModal((prev) => ({ ...prev, loading: true, error: "" }));
@@ -1505,10 +1627,14 @@ export default function ReconcilePage() {
         let neonCsvRows: Record<string, string[][]> = {};
 
         if (matchCacheRes.ok) {
-          const data = (await matchCacheRes.json()) as { matchesByAccount?: Record<string, MatchResult[]> };
+          const data = (await matchCacheRes.json()) as {
+            matchesByAccount?: Record<string, MatchResult[]>;
+            olderByAccount?: Record<string, string>;
+          };
           if (data.matchesByAccount && typeof data.matchesByAccount === "object" && !Array.isArray(data.matchesByAccount)) {
             neonMatches = data.matchesByAccount;
           }
+          setOlderMatchesByAccount(data.olderByAccount ?? {});
         }
         if (csvRowsRes.ok) {
           const data = (await csvRowsRes.json()) as { rowsByAccount?: Record<string, string[][]> };
@@ -2078,6 +2204,7 @@ export default function ReconcilePage() {
         id: key,
         source: "Expenses",
         dateValue,
+        day: entryDay(row),
         title: row.description || row.expenseType || "Expense row",
         amountDateLine,
         detailLine,
@@ -2134,6 +2261,7 @@ export default function ReconcilePage() {
         id: tid,
         source: "Transfers",
         dateValue,
+        day: entryDay(row),
         title,
         amountDateLine,
         detailLine,
@@ -2249,6 +2377,62 @@ export default function ReconcilePage() {
     if (homeFromAlertsOnly) rows = rows.filter(({ entry }) => entry.fromAlert === true);
     return rows;
   }, [homeAccountFilter, homeFromAlertsOnly, homeRowsWithSuggestedBank, homeSearchQuery, labelFor]);
+
+  /**
+   * Per account, the newest bank line Stash holds (uploaded or from the bank
+   * feed): how far that account's statement reaches.
+   */
+  const lastBankLineByAccount = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const account of tabAccounts) {
+      let last = statementInputs?.statements[account]?.lastDate ?? "";
+      for (const m of statementRowsByAccount[account] ?? []) {
+        if (m.bankTransaction.date > last) last = m.bankTransaction.date;
+      }
+      if (last) out[account] = last.slice(0, 10);
+    }
+    return out;
+  }, [statementInputs, statementRowsByAccount, tabAccounts]);
+
+  /**
+   * The home list in two: entries that need a decision, and entries that are
+   * only waiting for their bank line ("Waiting for the bank"). Display only:
+   * nothing is matched, claimed or hidden differently.
+   *
+   * Waiting = no statement line suggested for it, and either it is pending
+   * at the bank, or it is dated after (or within POSTING_GRACE_DAYS of) the
+   * newest bank line on an account it touches — that statement simply
+   * doesn't reach it yet. An entry on an account with no bank lines at all
+   * has nothing coming, so it stays under Needs a match.
+   */
+  const { homeNeedsMatchRows, homeWaitingRows } = useMemo(() => {
+    const needs: typeof homeFilteredIncompleteRows = [];
+    const waiting: typeof homeFilteredIncompleteRows = [];
+    for (const row of homeFilteredIncompleteRows) {
+      const { entry, suggestedBank } = row;
+      let isWaiting = false;
+      if (!suggestedBank) {
+        if (entry.pendingAtBank) isWaiting = true;
+        else if (entry.day) {
+          const accounts =
+            entry.source === "Expenses" ? [entry.expenseAccount] : [entry.transferFrom, entry.transferTo];
+          isWaiting = accounts.some((id) => {
+            const last = id ? lastBankLineByAccount[id.trim()] : undefined;
+            return Boolean(last) && entry.day > daysBefore(last as string, POSTING_GRACE_DAYS);
+          });
+        }
+      }
+      (isWaiting ? waiting : needs).push(row);
+    }
+    return { homeNeedsMatchRows: needs, homeWaitingRows: waiting };
+  }, [homeFilteredIncompleteRows, lastBankLineByAccount]);
+
+  // "See more" on the All lists fetches older matches for the filtered
+  // account, or for any account when none is picked.
+  const homeOlderScope = homeAccountFilter !== ALL_ACCOUNTS_OPTION ? homeAccountFilter : null;
+  const homeHasOlderMatches = homeOlderScope
+    ? Boolean(olderMatchesByAccount[homeOlderScope])
+    : Object.keys(olderMatchesByAccount).length > 0;
 
   const allHomeMatchedMatches = useMemo(() => {
     const list: MatchResult[] = [];
@@ -4150,6 +4334,7 @@ export default function ReconcilePage() {
                 id: claimKey("Expenses", suggestion.rowId),
                 source: "Expenses",
                 dateValue: match.bankTransaction.date,
+                day: match.bankTransaction.date,
                 title: suggestion.description,
                 amountDateLine: "",
                 detailLine: "",
@@ -5297,9 +5482,13 @@ export default function ReconcilePage() {
     [persistAutoClaim, selectedAccount, accountHasConfiguredParser],
   );
 
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+  const { getRootProps, getInputProps, isDragActive, open: openFilePicker } = useDropzone({
     onDrop,
     multiple: false,
+    // The statements bar takes drops; its Upload CSV button opens the picker
+    // (a click anywhere else on the bar, its file chips included, does not).
+    noClick: true,
+    noKeyboard: true,
     // Accept CSV regardless of MIME type — Windows often reports text/plain or
     // application/vnd.ms-excel for .csv files, which would silently reject them.
     accept: {
@@ -5334,6 +5523,8 @@ export default function ReconcilePage() {
     (m) => !hasLinkedOrClaimedEntry(m, bankHashesWithNeonClaim),
   );
   const selectedAccountUploadedFiles = uploadedFilesByAccount[selectedAccount] ?? [];
+  /** Older matches for this account wait on the server ("See more" fetches them). */
+  const accountHasOlderMatches = Boolean(olderMatchesByAccount[activeTab]);
 
   if (neonStateLoading || accountsLoading) {
     return (
@@ -5523,11 +5714,7 @@ export default function ReconcilePage() {
                   edge (which made the whole page pan sideways). */}
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
                 <h2 className="text-xl font-semibold text-white truncate min-w-0">{labelFor(activeTab)}</h2>
-                <span
-                  className={`text-xl font-semibold tabular-nums shrink-0 ${
-                    Number.isFinite(balance) && balance < 0 ? "text-red-400" : "text-gray-100"
-                  }`}
-                >
+                <span className="text-xl font-semibold tabular-nums shrink-0 text-gray-100">
                   {!Number.isFinite(balance)
                     ? "—"
                     : balance < 0
@@ -5570,13 +5757,16 @@ export default function ReconcilePage() {
                 const matched = alertRows.filter(isClaimed).length;
                 const corrected = alertRows.filter((r) => r.originalAmount !== null && r.originalAmount !== undefined).length;
                 const guesses = sheetExpenses.filter((r) => r.account === activeTab && r.categorizedBy === "guess").length;
-                return (
-                  <p className="basis-full text-xs text-gray-500">
-                    From card alerts: {matched} matched · {corrected} amount{corrected === 1 ? "" : "s"} corrected ·{" "}
-                    {alertRows.length - matched} not on a statement yet · {guesses} unchecked guess
-                    {guesses === 1 ? "" : "es"}
-                  </p>
-                );
+                // Only the parts that aren't zero.
+                const notYet = alertRows.length - matched;
+                const parts = [
+                  matched > 0 ? `${matched} matched` : "",
+                  corrected > 0 ? `${corrected} amount${corrected === 1 ? "" : "s"} corrected` : "",
+                  notYet > 0 ? `${notYet} not on a statement yet` : "",
+                  guesses > 0 ? `${guesses} unchecked guess${guesses === 1 ? "" : "es"}` : "",
+                ].filter(Boolean);
+                if (parts.length === 0) return null;
+                return <p className="basis-full text-xs text-gray-500">From card alerts: {parts.join(" · ")}</p>;
               })()}
               {/* A wrong outflow_is_positive inverts every statement row in
                   this balance. The claims are the evidence: lines matched to
@@ -5602,103 +5792,102 @@ export default function ReconcilePage() {
           );
         })()}
 
-        {viewMode === "accountDetail" && (
-          <div className="grid gap-4 lg:grid-cols-2">
+        {/* Statements: one thin bar instead of a drop zone and a Files card.
+            The whole bar still takes a dropped CSV; Upload CSV opens the
+            picker. Re-match stays visible, Remove duplicate rows is in ⋮. */}
+        {viewMode === "accountDetail" && (() => {
+          const feed = feedAccounts.find((a) => a.accountId === selectedAccount);
+          const feedNote = feed
+            ? `${feed.institution ?? "A bank connection"} feeds this account${
+                feed.since ? ` since ${fmtDate(`${feed.since}T00:00:00`)}` : ""
+              } — upload a CSV only for dates before that.`
+            : null;
+          return (
             <div
               {...getRootProps()}
-              className={`rounded-xl border border-dashed p-6 text-center cursor-pointer transition-colors ${
-                isDragActive
-                  ? "border-accent bg-accent/10"
-                  : "border-charcoal-dark bg-[#252525] hover:border-accent/70 hover:bg-[#2a2a2a]"
+              className={`rounded-xl border px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 transition-colors ${
+                isDragActive ? "border-dashed border-accent bg-accent/10" : "border-charcoal-dark bg-[#252525]"
               }`}
             >
               <input {...getInputProps()} />
-              <Upload className="mx-auto mb-2 text-gray-400" />
-              <p className="text-gray-200 text-sm">
-                {isDragActive ? "Drop the CSV here..." : "Drop a CSV here, or click to upload"}
-              </p>
-              <p className="text-xs text-gray-500 mt-1">
-                Account: <span className="text-gray-300">{labelFor(selectedAccount)}</span>
-              </p>
-              {(() => {
-                const feed = feedAccounts.find((a) => a.accountId === selectedAccount);
-                if (!feed) return null;
-                return (
-                  <p className="text-xs text-[#50C878] mt-2">
-                    {feed.institution ?? "A bank connection"} feeds this account through Plaid
-                    {feed.since ? ` since ${fmtDate(`${feed.since}T00:00:00`)}` : ""}: its transactions arrive here on
-                    their own. Upload a CSV only for dates before that.
-                    {feedMatching && " Matching new bank lines…"}
-                  </p>
-                );
-              })()}
-              {!accountHasConfiguredParser(selectedAccount) && !feedAccounts.some((a) => a.accountId === selectedAccount) && (
-                <p className="text-xs text-yellow-300/90 mt-1">
-                  No CSV format set up yet — drop a file and you&apos;ll be asked to map its
-                  columns once.
-                </p>
-              )}
-              {isUploading && (
-                <div className="mt-2 inline-flex items-center gap-2 text-sm text-gray-300">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Processing...
-                </div>
-              )}
-            </div>
-            <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
-              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3 flex-wrap">
-                <h2 className="text-white font-semibold">Files</h2>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    title="Re-match all uploaded statements against what's recorded. Links bank lines to entries recorded since uploading; exact matches move to Matched, the rest become suggested matches you can bulk-approve."
-                    onClick={() => void handleRematchFromSheet()}
-                    disabled={rematching}
-                    className="flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs text-accent hover:bg-accent/20 transition-colors disabled:opacity-50"
-                  >
-                    {rematching && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    Re-match
-                  </button>
-                  <button
-                    type="button"
-                    title="Remove redundant copies of transactions that are already matched or processed (left behind by re-importing overlapping statements). Your matches are not affected."
-                    onClick={() => void handleRemoveDuplicateRows(selectedAccount)}
-                    disabled={removingDuplicates}
-                    className="flex items-center gap-1.5 rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-2.5 py-1 text-xs text-gray-300 hover:text-white hover:border-gray-500 transition-colors disabled:opacity-50"
-                  >
-                    {removingDuplicates && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    Remove duplicate rows
-                  </button>
-                </div>
-              </div>
-              <div className="p-3 text-sm">
-                {selectedAccountUploadedFiles.length === 0 ? (
-                  <p className="text-gray-400">No files uploaded for this account yet.</p>
+              <button
+                type="button"
+                onClick={openFilePicker}
+                disabled={isUploading}
+                title="Upload a bank statement CSV for this account (or drop one on this bar)"
+                className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-charcoal-dark bg-[#2c2c2c] text-xs text-gray-200 hover:text-white hover:border-gray-500 transition-colors disabled:opacity-50"
+              >
+                {isUploading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
                 ) : (
-                  <div className="space-y-2">
+                  <Upload className="w-3.5 h-3.5" aria-hidden />
+                )}
+                {isUploading ? "Processing…" : "Upload CSV"}
+              </button>
+              <div className="min-w-0 flex-1 flex flex-wrap items-center gap-1.5 text-xs">
+                {isDragActive ? (
+                  <span className="text-accent">Drop the CSV to add it to {labelFor(selectedAccount)}</span>
+                ) : (
+                  <>
                     {selectedAccountUploadedFiles.map((fileName) => (
-                      <div
+                      <span
                         key={fileName}
-                        className="flex items-center gap-2 rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2"
                         title={fileName}
+                        className="inline-flex max-w-[16rem] items-center gap-1 rounded-full border border-charcoal-dark bg-[#2c2c2c] pl-2.5 pr-1 py-0.5 text-gray-300"
                       >
-                        <span className="flex-1 text-gray-200 truncate">{fileName}</span>
+                        <span className="truncate">{fileName}</span>
                         <button
                           type="button"
-                          title="Remove this file's transactions and reconciliation data"
                           onClick={() => void handleClearFile(selectedAccount, fileName)}
-                          className="flex-shrink-0 text-gray-500 hover:text-red-400 transition-colors"
+                          title="Remove this file's transactions and reconciliation data"
+                          aria-label={`Remove ${fileName}`}
+                          className="shrink-0 rounded-full p-0.5 text-gray-500 hover:text-red-400 transition-colors"
                         >
-                          ✕
+                          <X className="w-3 h-3" aria-hidden />
                         </button>
-                      </div>
+                      </span>
                     ))}
-                  </div>
+                    {feedNote ? (
+                      <span className="text-gray-500">{feedNote}</span>
+                    ) : selectedAccountUploadedFiles.length === 0 ? (
+                      <span className="text-gray-500">
+                        No statements yet — drop a CSV here
+                        {accountHasConfiguredParser(selectedAccount) ? "." : "; you'll map its columns once."}
+                      </span>
+                    ) : null}
+                    {feedMatching && <span className="text-gray-400">Matching new bank lines…</span>}
+                  </>
                 )}
               </div>
-            </section>
-          </div>
-        )}
+              <div className="shrink-0 ml-auto flex items-center gap-1">
+                <button
+                  type="button"
+                  title="Re-match all uploaded statements against what's recorded. Links bank lines to entries recorded since uploading; exact matches move to Matched, the rest become suggested matches you can bulk-approve."
+                  onClick={() => void handleRematchFromSheet()}
+                  disabled={rematching}
+                  className="flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs text-accent hover:bg-accent/20 transition-colors disabled:opacity-50"
+                >
+                  {rematching && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Re-match
+                </button>
+                <RowActionMenu
+                  aria-label="Statement options"
+                  busy={removingDuplicates}
+                  actions={[
+                    {
+                      key: "dedupe",
+                      label: "Remove duplicate rows",
+                      icon: <Trash2 className="w-4 h-4" />,
+                      title:
+                        "Remove redundant copies of transactions that are already matched or processed (left behind by re-importing overlapping statements). Your matches are not affected.",
+                      onSelect: () => void handleRemoveDuplicateRows(selectedAccount),
+                    },
+                  ]}
+                />
+              </div>
+            </div>
+          );
+        })()}
 
         {(uploadError || actionError) && (
           <div className="rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 px-4 py-2 text-sm">
@@ -5713,7 +5902,7 @@ export default function ReconcilePage() {
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 min-w-0">
-                    <h2 className="text-white font-semibold">Recorded: Unmatched / Questionable</h2>
+                    <h2 className="text-white font-semibold">Needs a match</h2>
                     <button
                       type="button"
                       onClick={() => setHomeFiltersOpen((v) => !v)}
@@ -5737,7 +5926,7 @@ export default function ReconcilePage() {
                       )}
                     </button>
                   </div>
-                  <span className="text-xs text-gray-300">{homeFilteredIncompleteRows.length}</span>
+                  <span className="text-xs text-gray-300">{homeNeedsMatchRows.length}</span>
                 </div>
                 {homeFiltersOpen && (
                 <div id="home-reconcile-filters" className="flex flex-col sm:flex-row flex-wrap gap-3 sm:items-end">
@@ -5788,19 +5977,22 @@ export default function ReconcilePage() {
                 )}
               </div>
               <div className="p-3 text-sm">
-                {userInputtedReviewRows.length === 0 ? (
-                  <p className="text-gray-400">No unmatched or questionable recorded transactions.</p>
-                ) : homeFilteredIncompleteRows.length === 0 ? (
-                  <p className="text-gray-400">No rows match your search or account filter.</p>
+                {homeNeedsMatchRows.length === 0 ? (
+                  <p className="text-gray-400">
+                    {userInputtedReviewRows.length === 0
+                      ? "Everything recorded has its bank line."
+                      : homeFilteredIncompleteRows.length === 0
+                        ? "No rows match your search or account filter."
+                        : "Nothing needs a match. The rest are waiting for the bank."}
+                  </p>
                 ) : (
                   <div className="space-y-2">
                     {/*
-                      A fixed 5.5rem action column (Claim + ⋮), shared with
-                      "Recorded: Matched" below (its Disconnect), so the two
-                      lists' Bank transaction columns line up.
+                      A fixed 5.5rem action column (Link or Claim, then ⋮), as
+                      wide as Matched's amount column below.
                     */}
                     <ColumnLabels left="Recorded" right="Bank transaction" trailing="w-[5.5rem]" />
-                    {homeFilteredIncompleteRows.map(({ entry, suggestedBank }, index) => {
+                    {homeNeedsMatchRows.map(({ entry, suggestedBank }, index) => {
                       const match = suggestedBank;
                       const tx = match?.bankTransaction;
                       const id = tx ? idForTx(tx) : `no-bank:${entry.id}`;
@@ -5811,16 +6003,14 @@ export default function ReconcilePage() {
                             match.matchType === "suggested_match") &&
                           Boolean(match.matchedSheetTransfer?.transferRowId),
                       );
+                      const busy = (Boolean(match) && processingId === id) || keepBusyEntryId === entry.id;
                       return (
                         <div
                           key={`${entry.id}-${index}`}
                           className="rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2"
                         >
-                          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5.5rem] items-start">
+                          <div className="grid gap-2 md:gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5.5rem] items-start">
                             <div className="min-w-0">
-                              <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                                Recorded
-                              </p>
                               <p
                                 className={`text-sm truncate ${
                                   entry.source === "Expenses" ? "text-green-300" : "text-blue-300"
@@ -5834,10 +6024,9 @@ export default function ReconcilePage() {
                                 {entry.unconfirmed && <UnconfirmedChip transactionId={entry.rowId} className="ml-1.5" />}
                               </p>
                             </div>
-                            <div className="min-w-0">
-                              <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                                Bank transaction
-                              </p>
+                            {/* On a phone the bank side sits under the entry,
+                                set in by a rule instead of a label. */}
+                            <div className="min-w-0 border-l-2 border-charcoal-dark pl-2 md:border-0 md:pl-0">
                               {tx ? (
                                 <>
                                   <BankLineDescription tx={tx} className="text-gray-200 font-medium truncate" />
@@ -5853,36 +6042,53 @@ export default function ReconcilePage() {
                                   </p>
                                 </>
                               ) : (
-                                <p className="text-xs text-gray-500">
-                                  No suggested statement line yet. Use Claim to pick a statement transaction.
-                                </p>
+                                <p className="text-xs text-gray-500">No bank line found. Use Claim to pick one.</p>
                               )}
                             </div>
                             <div className="shrink-0 flex items-center gap-1 md:justify-self-end">
-                              <button
-                                type="button"
-                                onClick={() => openUserStatementClaimModal(entry)}
-                                className="px-2.5 py-1 rounded-md border border-purple-400/30 text-[11px] text-purple-300 hover:text-purple-200 hover:bg-purple-500/10 hover:border-purple-400/50 transition-colors"
-                                aria-label="Claim statement line"
-                                title="Pick a statement line to link"
-                              >
-                                Claim
-                              </button>
+                              {/* A suggested line is one tap to link; Claim (any
+                                  other line) moves into the menu. */}
+                              {match ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleApprove(match, entry)}
+                                  disabled={busy}
+                                  className="px-2.5 py-1 rounded-md border border-[#50C878]/40 bg-[#50C878]/10 text-[11px] text-[#50C878] hover:bg-[#50C878]/20 disabled:opacity-50 transition-colors"
+                                  aria-label="Link this bank line"
+                                  title={
+                                    isTransferCandidate
+                                      ? "Link this bank line as a leg of the transfer"
+                                      : "Link this bank line to the entry"
+                                  }
+                                >
+                                  Link
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openUserStatementClaimModal(entry)}
+                                  className="px-2.5 py-1 rounded-md border border-purple-400/30 text-[11px] text-purple-300 hover:text-purple-200 hover:bg-purple-500/10 hover:border-purple-400/50 transition-colors"
+                                  aria-label="Claim statement line"
+                                  title="Pick a statement line to link"
+                                >
+                                  Claim
+                                </button>
+                              )}
                               <RowActionMenu
                                 aria-label="More actions for this entry"
-                                busy={(Boolean(match) && processingId === id) || keepBusyEntryId === entry.id}
+                                busy={busy}
                                 actions={[
-                                  {
-                                    key: "approve",
-                                    label: isTransferCandidate ? "Claim transfer leg" : "Approve match",
-                                    icon: <Check className="w-4 h-4" />,
-                                    tone: "positive",
-                                    disabled: !match,
-                                    title: match
-                                      ? "Approve and mark processed"
-                                      : "No suggested statement line yet",
-                                    onSelect: () => match && handleApprove(match, entry),
-                                  },
+                                  ...(match
+                                    ? [
+                                        {
+                                          key: "claim",
+                                          label: "Pick a different line",
+                                          icon: <Search className="w-4 h-4" />,
+                                          title: "Choose another statement line to link",
+                                          onSelect: () => openUserStatementClaimModal(entry),
+                                        },
+                                      ]
+                                    : []),
                                   {
                                     key: "quick-add",
                                     label: "Quick add to sheet",
@@ -5919,7 +6125,7 @@ export default function ReconcilePage() {
                                     key: "delete",
                                     label: "Delete entry",
                                     icon: <Trash2 className="w-4 h-4" />,
-                                    tone: "danger",
+                                    tone: "danger" as const,
                                     disabled: !rowIdFromEntryId(entry.id),
                                     title: "Permanently delete this transaction",
                                     onSelect: () => openDeleteEntryModal(entry),
@@ -5936,24 +6142,120 @@ export default function ReconcilePage() {
               </div>
             </section>
 
+            {/* Entries the bank hasn't reported yet: too new for their
+                account's latest bank line, or still pending. Folded away by
+                default — nothing to do until the bank posts them. */}
+            {homeWaitingRows.length > 0 && (
+              <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setWaitingOpen((v) => !v)}
+                  aria-expanded={waitingOpen}
+                  className="w-full px-4 py-3 bg-[#353535] flex items-center justify-between gap-3 text-left hover:bg-[#3a3a3a] transition-colors"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-white font-semibold">Waiting for the bank</span>
+                    <span className="block text-xs text-gray-400 mt-0.5">
+                      Newer than the latest bank line on their account, or still pending. They match once the
+                      bank posts them.
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-2 shrink-0 text-xs text-gray-300">
+                    {homeWaitingRows.length}
+                    <ChevronDown
+                      className={`w-4 h-4 text-gray-400 transition-transform ${waitingOpen ? "rotate-180" : ""}`}
+                      aria-hidden
+                    />
+                  </span>
+                </button>
+                {waitingOpen && (
+                  <div className="p-3 space-y-1.5 border-t border-charcoal-dark text-sm">
+                    {homeWaitingRows.map(({ entry }, index) => (
+                      <div
+                        key={`${entry.id}-${index}`}
+                        className="rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-1.5 flex items-center gap-2"
+                      >
+                        <div className="min-w-0 flex-1 md:grid md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.1fr)_4.75rem] md:gap-3 md:items-center">
+                          <div className="min-w-0 truncate">
+                            <span className={entry.source === "Expenses" ? "text-green-300" : "text-blue-300"}>
+                              {entry.title}
+                            </span>
+                            {entry.unconfirmed && <UnconfirmedChip transactionId={entry.rowId} className="ml-1.5" />}
+                          </div>
+                          <div className="min-w-0 truncate text-xs text-gray-400">
+                            <span className="md:hidden">{fmtDate(entry.day)} · </span>
+                            {entry.detailLine}
+                            {entry.pendingAtBank ? " • pending at the bank" : ""}
+                          </div>
+                          <div className="hidden md:block text-xs text-gray-400 tabular-nums">{fmtDate(entry.day)}</div>
+                        </div>
+                        <span className="shrink-0 w-[5.5rem] text-right text-gray-200 tabular-nums">
+                          {fmtMoney(entry.amount)}
+                        </span>
+                        <RowActionMenu
+                          aria-label="More actions for this entry"
+                          busy={keepBusyEntryId === entry.id}
+                          actions={[
+                            {
+                              key: "claim",
+                              label: "Claim a statement line",
+                              icon: <Search className="w-4 h-4" />,
+                              title: "Pick a statement line to link",
+                              onSelect: () => openUserStatementClaimModal(entry),
+                            },
+                            {
+                              key: "edit",
+                              label: "Edit entry",
+                              icon: <Pencil className="w-4 h-4" />,
+                              disabled: !rowIdFromEntryId(entry.id),
+                              title: "Edit date, amount and category",
+                              onSelect: () => openEditEntryModal(entry),
+                            },
+                            {
+                              key: "keep-entry",
+                              label: "Keep entry without a match",
+                              icon: <BookmarkCheck className="w-4 h-4" />,
+                              disabled: !parseSheetDismissKeyFromEntryId(entry.id),
+                              title:
+                                "Leave this list but stay in the budget — for an entry no single statement line lines up with",
+                              onSelect: () => void handleKeepWithoutMatch(entry),
+                            },
+                            {
+                              key: "delete",
+                              label: "Delete entry",
+                              icon: <Trash2 className="w-4 h-4" />,
+                              tone: "danger" as const,
+                              disabled: !rowIdFromEntryId(entry.id),
+                              title: "Permanently delete this transaction",
+                              onSelect: () => openDeleteEntryModal(entry),
+                            },
+                          ]}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
             <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden min-w-0">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
-                <h2 className="text-white font-semibold">Recorded: Matched</h2>
+                <h2 className="text-white font-semibold">Matched</h2>
                 <span className="text-xs text-gray-300">
                   {pagedCountLabel(homeFilteredMatchedGroups.length, homeMatchedVisible)}
                 </span>
               </div>
               <div className="p-3 text-sm">
-                {allHomeUserLinkedMatchedMatches.length === 0 ? (
+                {allHomeUserLinkedMatchedMatches.length === 0 && !homeHasOlderMatches ? (
                   <p className="text-gray-400">No matches yet.</p>
-                ) : homeFilteredMatchedGroups.length === 0 ? (
+                ) : homeFilteredMatchedGroups.length === 0 && !homeHasOlderMatches ? (
                   <p className="text-gray-400">No rows match your search or account filter.</p>
                 ) : (
-                  <div className="space-y-2">
-                    <ColumnLabels left="Recorded" right="Bank transaction" trailing="w-[5.5rem]" />
+                  <div className="space-y-1.5">
                     {homeFilteredMatchedGroups.slice(0, homeMatchedVisible).map((group) => {
                       const match = group.matches[0];
                       const transfer = match.matchedSheetTransfer;
+                      const expense = match.matchedSheetExpense;
                       // Money out first: the leg on the account the transfer left.
                       const legs = transfer
                         ? [...group.matches].sort(
@@ -5973,145 +6275,110 @@ export default function ReconcilePage() {
                       const awaitingOtherLeg =
                         legs.length === 1 && transferStatus?.expectedLegs === 2 && !transferStatus.isComplete;
                       const dismissalNote = dismissalNotesById[idForTx(match.bankTransaction)];
-                      const disconnectButton = (leg: MatchResult) => {
-                        const rowId = idForTx(leg.bankTransaction);
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => void handleDisconnectSheetLink(leg)}
-                            disabled={processingId === rowId}
-                            className="shrink-0 p-1.5 rounded-md text-orange-300/90 hover:text-orange-200 hover:bg-orange-500/10 disabled:opacity-60 transition-colors"
-                            title="Remove this link and reopen this bank line"
-                            aria-label="Disconnect this bank line"
-                          >
-                            {processingId === rowId ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <Link2Off className="w-4 h-4" />
-                            )}
-                          </button>
-                        );
-                      };
-                      // An expanded multi-line tile keeps each line's Disconnect
-                      // beside it. A single line's sits in the action column
-                      // from md up, and beside the line on a phone, where the
-                      // columns stack.
-                      const bankLine = (leg: MatchResult, inlineButton: boolean | "phone") => {
-                        const tx = leg.bankTransaction;
-                        return (
-                          <div key={idForTx(tx)} className="flex items-start gap-2">
-                            <div className="min-w-0 flex-1">
-                              <BankLineDescription tx={tx} className="text-gray-200 truncate" />
-                              <p className="text-xs text-gray-400 mt-0.5">
-                                {labelFor(tx.accountName)} • {fmtDate(tx.date)} • {fmtMoney(tx.amount)}
-                              </p>
-                            </div>
-                            {inlineButton === "phone" ? (
-                              <span className="md:hidden">{disconnectButton(leg)}</span>
-                            ) : (
-                              inlineButton && disconnectButton(leg)
-                            )}
-                          </div>
-                        );
-                      };
-                      return (
-                        <div
-                          key={group.key}
-                          className="rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2"
+                      const tx = legs[0].bankTransaction;
+                      // The logged row's account, when it isn't the statement's.
+                      const loggedElsewhere =
+                        expense?.account && expense.account !== tx.accountName ? labelFor(expense.account) : null;
+                      const recorded = dismissalNote ? (
+                        <span className="text-amber-200/90">Dismissed: {dismissalNote}</span>
+                      ) : expense ? (
+                        <>
+                          <span className="text-green-300">{expense.description || "—"}</span>
+                          <span className="text-xs text-gray-500">
+                            {" "}
+                            · {expense.expenseType ?? "—"}
+                            {loggedElsewhere ? ` · logged to ${loggedElsewhere}` : ""}
+                          </span>
+                        </>
+                      ) : transfer ? (
+                        <span className="text-blue-300">
+                          {labelFor(transfer.transferFrom) || "—"} → {labelFor(transfer.transferTo) || "—"}
+                        </span>
+                      ) : (
+                        <span className="text-gray-500">Processed</span>
+                      );
+                      const bank = multi ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleMatchedGroup(group.key)}
+                          aria-expanded={expanded}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-charcoal-dark bg-[#252525] text-[11px] text-gray-300 hover:text-white hover:border-gray-500 transition-colors"
                         >
-                          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5.5rem] items-start">
-                            <div className="min-w-0">
-                              <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                                Recorded
-                              </p>
-                              {dismissalNote ? (
-                                <p className="text-amber-200/90 text-sm whitespace-pre-wrap break-words">
-                                  Dismissed: {dismissalNote}
-                                </p>
-                              ) : match.matchedSheetExpense ? (
-                                <>
-                                  <p className="text-green-300 text-sm truncate">
-                                    {match.matchedSheetExpense.description || "—"}
-                                  </p>
-                                  <p className="text-xs text-gray-400 mt-0.5">
-                                    {(match.matchedSheetExpense.expenseType ?? "—")} •{" "}
-                                    {fmtDate(
-                                      match.matchedSheetExpense.timestamp ?? match.matchedSheetExpense.date,
-                                    )}{" "}
-                                    • {fmtMoney(match.matchedSheetExpense.amount)}
-                                    {match.matchedSheetExpense.account
-                                      ? ` • ${labelFor(match.matchedSheetExpense.account)}`
-                                      : ""}
-                                  </p>
-                                </>
-                              ) : match.matchedSheetTransfer ? (
-                                <>
-                                  <p className="text-blue-300 text-sm truncate">
-                                    {labelFor(match.matchedSheetTransfer.transferFrom) || "—"} →{" "}
-                                    {labelFor(match.matchedSheetTransfer.transferTo) || "—"}
-                                  </p>
-                                  <p className="text-xs text-gray-400 mt-0.5">
-                                    Transfer •{" "}
-                                    {fmtDate(
-                                      match.matchedSheetTransfer.timestamp ?? match.matchedSheetTransfer.date,
-                                    )}{" "}
-                                    • {fmtMoney(match.matchedSheetTransfer.amount)}
-                                  </p>
-                                </>
-                              ) : (
-                                <p className="text-xs text-gray-500">Processed</p>
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                                Bank transaction
-                              </p>
-                              {multi ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleMatchedGroup(group.key)}
-                                    aria-expanded={expanded}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-charcoal-dark bg-[#252525] text-[11px] text-gray-300 hover:text-white hover:border-gray-500 transition-colors"
-                                  >
-                                    {legs.length} bank lines
-                                    <ChevronDown
-                                      className={`w-3 h-3 transition-transform ${expanded ? "rotate-180" : ""}`}
-                                      aria-hidden
-                                    />
-                                  </button>
-                                  {expanded ? (
-                                    <div className="mt-2 space-y-2">{legs.map((leg) => bankLine(leg, true))}</div>
-                                  ) : (
-                                    <p className="text-xs text-gray-400 mt-1 truncate">
-                                      {legs
-                                        .map(
-                                          (leg) =>
-                                            `${labelFor(leg.bankTransaction.accountName)} ${fmtMoney(leg.bankTransaction.amount)}`,
-                                        )
-                                        .join(" · ")}
-                                    </p>
-                                  )}
-                                </>
-                              ) : (
-                                <>
-                                  {bankLine(match, "phone")}
-                                  {awaitingOtherLeg && (
-                                    <p className="text-xs text-gray-500 mt-1.5">Other side not matched yet</p>
-                                  )}
-                                </>
-                              )}
-                            </div>
-                            {/* The action column, the same 5.5rem as Unmatched's Claim + ⋮. */}
-                            <div className="hidden md:flex md:justify-end">{!multi && disconnectButton(match)}</div>
-                          </div>
-                        </div>
+                          {legs.length} bank lines
+                          <ChevronDown
+                            className={`w-3 h-3 transition-transform ${expanded ? "rotate-180" : ""}`}
+                            aria-hidden
+                          />
+                        </button>
+                      ) : (
+                        <BankLineDescription tx={tx} className="truncate" />
+                      );
+                      const amount = expense?.amount ?? transfer?.amount ?? Math.abs(tx.amount);
+                      const accounts = [...new Set(legs.map((leg) => labelFor(leg.bankTransaction.accountName)))];
+                      return (
+                        <HistoryRow
+                          key={group.key}
+                          first="recorded"
+                          recorded={recorded}
+                          bank={bank}
+                          meta={accounts.join(" · ")}
+                          date={fmtDate(tx.date)}
+                          amount={fmtMoney(Number(amount))}
+                          menu={
+                            <RowActionMenu
+                              aria-label="More actions for this match"
+                              busy={legs.some((leg) => processingId === idForTx(leg.bankTransaction))}
+                              actions={legs.map((leg) => ({
+                                key: idForTx(leg.bankTransaction),
+                                label: multi ? `Disconnect ${labelFor(leg.bankTransaction.accountName)} line` : "Disconnect",
+                                icon: <Link2Off className="w-4 h-4" />,
+                                title: "Remove this link and reopen this bank line",
+                                onSelect: () => void handleDisconnectSheetLink(leg),
+                              }))}
+                            />
+                          }
+                          below={
+                            expanded || awaitingOtherLeg ? (
+                              <div className="mt-1.5 mb-0.5 space-y-1">
+                                {expanded &&
+                                  legs.map((leg) => (
+                                    <div
+                                      key={idForTx(leg.bankTransaction)}
+                                      className="flex items-center gap-3 border-l-2 border-charcoal-dark pl-2 text-xs text-gray-400"
+                                    >
+                                      <div className="min-w-0 flex-1 truncate">
+                                        <BankLineDescription tx={leg.bankTransaction} className="truncate text-gray-300" />
+                                      </div>
+                                      <span className="shrink-0">{labelFor(leg.bankTransaction.accountName)}</span>
+                                      <span className="shrink-0 tabular-nums">{fmtDate(leg.bankTransaction.date)}</span>
+                                      <span className="shrink-0 w-[5.5rem] text-right tabular-nums">
+                                        {fmtMoney(leg.bankTransaction.amount)}
+                                      </span>
+                                      <span className="shrink-0 w-7" aria-hidden />
+                                    </div>
+                                  ))}
+                                {awaitingOtherLeg && (
+                                  <p className="text-xs text-gray-500">Other side not matched yet</p>
+                                )}
+                              </div>
+                            ) : undefined
+                          }
+                        />
                       );
                     })}
                     <SeeMoreButton
                       total={homeFilteredMatchedGroups.length}
                       visible={homeMatchedVisible}
                       onMore={() => setHomeMatchedVisible((v) => v + MATCHED_PAGE_SIZE)}
+                      onLoadOlder={
+                        homeHasOlderMatches
+                          ? () =>
+                              void loadOlderMatches(homeOlderScope).then(
+                                (ok) => ok && setHomeMatchedVisible((v) => Math.min(v, homeFilteredMatchedGroups.length) + MATCHED_PAGE_SIZE),
+                              )
+                          : undefined
+                      }
+                      loadingOlder={loadingOlderMatches}
                     />
                   </div>
                 )}
@@ -6121,7 +6388,7 @@ export default function ReconcilePage() {
             {allHomeStatementClosedOnlyMatches.length > 0 && (
               <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden min-w-0">
                 <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
-                  <h2 className="text-white font-semibold">Statement: Closed without a match</h2>
+                  <h2 className="text-white font-semibold">Closed without a match</h2>
                   <span className="text-xs text-gray-300">
                     {pagedCountLabel(homeFilteredStatementClosedRows.length, homeClosedVisible)}
                   </span>
@@ -6130,65 +6397,57 @@ export default function ReconcilePage() {
                   {homeFilteredStatementClosedRows.length === 0 ? (
                     <p className="text-gray-400">No rows match your search or account filter.</p>
                   ) : (
-                    <div className="space-y-2">
-                      <ColumnLabels left="Statement status" right="Bank transaction" trailing="w-7" />
+                    <div className="space-y-1.5">
                       {homeFilteredStatementClosedRows.slice(0, homeClosedVisible).map((match, index) => {
                         const tx = match.bankTransaction;
                         const rowId = idForTx(tx);
                         const dismissalNote = dismissalNotesById[rowId];
                         return (
-                          <div
+                          <HistoryRow
                             key={`closed-${rowId}-${index}`}
-                            className="rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2"
-                          >
-                            <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start">
-                              <div className="min-w-0">
-                                <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                                  Statement status
-                                </p>
-                                {dismissalNote ? (
-                                  <p className="text-amber-200/90 text-sm whitespace-pre-wrap break-words">
-                                    Dismissed: {dismissalNote}
-                                  </p>
-                                ) : (
-                                  <p className="text-xs text-gray-500">
-                                    Marked done on the statement — nothing recorded is linked.
-                                  </p>
-                                )}
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                                  Bank transaction
-                                </p>
-                                <BankLineDescription tx={tx} className="text-gray-200 truncate" />
-                                <p className="text-xs text-gray-400 mt-0.5">
-                                  {labelFor(tx.accountName)} • {fmtDate(tx.date)} • {fmtMoney(tx.amount)}
-                                </p>
-                              </div>
-                              <div className="shrink-0 flex items-start pt-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDisconnectSheetLink(match)}
-                                  disabled={processingId === rowId}
-                                  className="p-1.5 rounded-md text-orange-300/90 hover:text-orange-200 hover:bg-orange-500/10 disabled:opacity-60 transition-colors"
-                                  title="Unmark processed, remove any claim link, reopen for matching"
-                                  aria-label="Unmark processed and reopen"
-                                >
-                                  {processingId === rowId ? (
-                                    <Loader2 className="w-4 h-4 animate-spin" />
-                                  ) : (
-                                    <Link2Off className="w-4 h-4" />
-                                  )}
-                                </button>
-                              </div>
-                            </div>
-                          </div>
+                            first="recorded"
+                            recorded={
+                              dismissalNote ? (
+                                <span className="text-amber-200/90">Dismissed: {dismissalNote}</span>
+                              ) : (
+                                <span className="text-gray-500">Closed on the statement</span>
+                              )
+                            }
+                            bank={<BankLineDescription tx={tx} className="truncate" />}
+                            meta={labelFor(tx.accountName)}
+                            date={fmtDate(tx.date)}
+                            amount={fmtMoney(tx.amount)}
+                            menu={
+                              <RowActionMenu
+                                aria-label="More actions for this bank line"
+                                busy={processingId === rowId}
+                                actions={[
+                                  {
+                                    key: "reopen",
+                                    label: "Reopen",
+                                    icon: <Link2Off className="w-4 h-4" />,
+                                    title: "Unmark processed, remove any claim link, reopen for matching",
+                                    onSelect: () => void handleDisconnectSheetLink(match),
+                                  },
+                                ]}
+                              />
+                            }
+                          />
                         );
                       })}
                       <SeeMoreButton
                         total={homeFilteredStatementClosedRows.length}
                         visible={homeClosedVisible}
                         onMore={() => setHomeClosedVisible((v) => v + MATCHED_PAGE_SIZE)}
+                        onLoadOlder={
+                          homeHasOlderMatches
+                            ? () =>
+                                void loadOlderMatches(homeOlderScope).then(
+                                  (ok) => ok && setHomeClosedVisible((v) => Math.min(v, homeFilteredStatementClosedRows.length) + MATCHED_PAGE_SIZE),
+                                )
+                            : undefined
+                        }
+                        loadingOlder={loadingOlderMatches}
                       />
                     </div>
                   )}
@@ -6198,7 +6457,7 @@ export default function ReconcilePage() {
 
             <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden min-w-0">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
-                <h2 className="text-white font-semibold">Recorded: Kept without a match</h2>
+                <h2 className="text-white font-semibold">Kept without a match</h2>
                 <span className="text-xs text-gray-300">{homeFilteredUserDismissedRows.length}</span>
               </div>
               <div className="p-3 text-sm">
@@ -6244,7 +6503,7 @@ export default function ReconcilePage() {
                             type="button"
                             onClick={() => void handleUndoKeep(entry)}
                             disabled={keepBusyEntryId === entry.id}
-                            title="Put this entry back in Unmatched / Questionable"
+                            title="Put this entry back in Needs a match"
                             className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-charcoal-dark text-[11px] text-gray-300 hover:text-white hover:bg-charcoal transition-colors disabled:opacity-50"
                           >
                             {keepBusyEntryId === entry.id && <Loader2 className="w-3 h-3 animate-spin" />}
@@ -6259,7 +6518,8 @@ export default function ReconcilePage() {
             </section>
             </div>
 
-            <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden min-w-0">
+            {/* First on a phone, where it used to sit under every list. */}
+            <section className="order-first lg:order-none rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden min-w-0">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
                 <span className="flex items-center gap-2 min-w-0">
                   <h2 className="text-white font-semibold">Statement Accounts</h2>
@@ -6355,13 +6615,9 @@ export default function ReconcilePage() {
                       {/* Sized to stand as tall as the two lines beside it — the
                           balance is what the eye is looking for in this list, so
                           it reads as the row's subject rather than a footnote to
-                          the name. Parenthesised negatives and the red match the
-                          balances table on the dashboard. */}
-                      <span
-                        className={`shrink-0 text-2xl font-semibold tabular-nums tracking-tight leading-tight ${
-                          Number.isFinite(balance) && balance < 0 ? "text-red-400" : "text-gray-100"
-                        }`}
-                      >
+                          the name. Parenthesised negatives, not red: a card's
+                          balance is what's owed, not a warning (as on Budget). */}
+                      <span className="shrink-0 text-2xl font-semibold tabular-nums tracking-tight leading-tight text-gray-100">
                         {!Number.isFinite(balance)
                           ? "—"
                           : balance < 0
@@ -6378,16 +6634,19 @@ export default function ReconcilePage() {
           <>
             <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
-                <h2 className="text-white font-semibold">{labelFor(activeTab)}: Unmatched / Suggested</h2>
+                <h2 className="text-white font-semibold">To review</h2>
                 <span className="text-xs text-gray-300">{activeReviewRows.length}</span>
               </div>
               <div className="p-3 text-sm">
                 {activeReviewRows.length > 0 && (
                   <div className="flex flex-wrap items-center gap-2 pb-2 mb-2 border-b border-charcoal-dark">
                     {(() => {
-                      const incomeCount = activeReviewRows.filter(isIncomeOrTransferRow).length;
+                      // Each chip says how many rows it holds; an empty one is
+                      // hidden (All, and whichever is selected, always show).
+                      const countFor = (f: BulkFilter) =>
+                        activeReviewRows.filter((m) => filterMatchForBulk(m, f)).length;
                       return (["all", "needs_expense", "high_confidence", "suggested", "transfers", "income"] as BulkFilter[])
-                        .filter((f) => f !== "income" || incomeCount > 0)
+                        .filter((f) => f === "all" || f === bulkFilter || countFor(f) > 0)
                         .map((f) => (
                       <button
                         key={f}
@@ -6409,7 +6668,8 @@ export default function ReconcilePage() {
                                 ? "Suggested"
                                 : f === "transfers"
                                   ? "Transfers"
-                                  : `Income / transfers (${incomeCount})`}
+                                  : "Income / transfers"}{" "}
+                        <span className="opacity-70">{countFor(f)}</span>
                       </button>
                         ));
                     })()}
@@ -6515,6 +6775,15 @@ export default function ReconcilePage() {
                         Boolean(match.matchedSheetTransfer?.transferRowId);
                       const canBulk = isBulkApprovableMatch(match);
                       const isChecked = bulkSelected.has(id);
+                      // A recorded entry is shown beside it: Link takes it.
+                      // (The same tests that pick what the right column shows.)
+                      const hasSuggestion =
+                        ((match.matchType === "questionable_match_fuzzy" || match.matchType === "suggested_match") &&
+                          Boolean(match.matchedSheetExpense)) ||
+                        ((match.matchType === "questionable_match_fuzzy" ||
+                          match.matchType === "suggested_match" ||
+                          match.matchType === "transfer") &&
+                          Boolean(match.matchedSheetTransfer));
                       return (
                         <div
                           key={`${id}-${index}`}
@@ -6542,18 +6811,12 @@ export default function ReconcilePage() {
                             <div className="flex-1 min-w-0">
                           <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start">
                             <div className="min-w-0">
-                              <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                                Bank transaction
-                              </p>
                               <BankLineDescription tx={tx} className="text-gray-200 font-medium truncate" />
                               <p className="text-xs text-gray-400 mt-0.5">
                                 {labelFor(tx.accountName)} • {fmtDate(tx.date)} • {fmtMoney(tx.amount)}
                               </p>
                             </div>
-                            <div className="min-w-0">
-                              <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                                Possible match
-                              </p>
+                            <div className="min-w-0 border-l-2 border-charcoal-dark pl-2 md:border-0 md:pl-0">
                               {(match.matchType === "questionable_match_fuzzy" || match.matchType === "suggested_match") && match.matchedSheetExpense ? (
                                 <>
                                   <p className={`text-sm truncate ${match.matchType === "suggested_match" ? "text-blue-300" : "text-yellow-300"}`}>
@@ -6596,9 +6859,6 @@ export default function ReconcilePage() {
                                     )}{" "}
                                     • {fmtMoney(match.matchedSheetTransfer.amount)}
                                   </p>
-                                  <p className="text-[11px] text-gray-500 mt-0.5">
-                                    Transfer Row ID: {match.matchedSheetTransfer.transferRowId ?? "missing"}
-                                  </p>
                                   {match.matchType === "suggested_match" && (
                                     <p className="text-[11px] text-blue-400/70 mt-0.5">
                                       Suggested — approve to confirm
@@ -6614,28 +6874,56 @@ export default function ReconcilePage() {
                               )}
                             </div>
                             <div className="shrink-0 flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => openSplitModal(match)}
-                                disabled={Boolean(match.matchedSheetTransfer)}
-                                className="px-2.5 py-1 rounded-md border border-purple-400/30 text-[11px] text-purple-300 hover:text-purple-200 hover:bg-purple-500/10 hover:border-purple-400/50 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-                                aria-label="Claim existing rows"
-                                title="Claim existing unmatched sheet rows"
-                              >
-                                Claim
-                              </button>
+                              {/* A suggested entry is one tap to link; Claim (pick
+                                  entries yourself) moves into the menu. */}
+                              {hasSuggestion ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleApprove(match)}
+                                  disabled={processingId === id}
+                                  className="px-2.5 py-1 rounded-md border border-[#50C878]/40 bg-[#50C878]/10 text-[11px] text-[#50C878] hover:bg-[#50C878]/20 disabled:opacity-50 transition-colors"
+                                  aria-label="Link the suggested entry"
+                                  title={
+                                    isTransferCandidate
+                                      ? "Link this bank line as a leg of the transfer"
+                                      : "Link this bank line to the suggested entry"
+                                  }
+                                >
+                                  Link
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openSplitModal(match)}
+                                  disabled={Boolean(match.matchedSheetTransfer)}
+                                  className="px-2.5 py-1 rounded-md border border-purple-400/30 text-[11px] text-purple-300 hover:text-purple-200 hover:bg-purple-500/10 hover:border-purple-400/50 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                                  aria-label="Claim existing rows"
+                                  title="Claim existing unmatched sheet rows"
+                                >
+                                  Claim
+                                </button>
+                              )}
                               <RowActionMenu
                                 aria-label="More actions for this statement line"
                                 busy={processingId === id}
                                 actions={[
-                                  {
-                                    key: "approve",
-                                    label: isTransferCandidate ? "Claim transfer leg" : "Approve match",
-                                    icon: <Check className="w-4 h-4" />,
-                                    tone: "positive",
-                                    title: "Approve and mark processed",
-                                    onSelect: () => handleApprove(match),
-                                  },
+                                  hasSuggestion
+                                    ? {
+                                        key: "claim",
+                                        label: "Claim other entries",
+                                        icon: <Search className="w-4 h-4" />,
+                                        disabled: Boolean(match.matchedSheetTransfer),
+                                        title: "Pick the recorded entries yourself (one or several)",
+                                        onSelect: () => openSplitModal(match),
+                                      }
+                                    : {
+                                        key: "approve",
+                                        label: "Approve match",
+                                        icon: <Check className="w-4 h-4" />,
+                                        tone: "positive" as const,
+                                        title: "Approve and mark processed",
+                                        onSelect: () => handleApprove(match),
+                                      },
                                   {
                                     key: "quick-add",
                                     label: "Quick add to sheet",
@@ -6666,105 +6954,82 @@ export default function ReconcilePage() {
 
             <section ref={matchedSectionRef} className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
-                <h2 className="text-white font-semibold">{labelFor(activeTab)}: Matched</h2>
+                <h2 className="text-white font-semibold">Matched</h2>
                 <span className="text-xs text-gray-300">
                   {pagedCountLabel(activeUserLinkedMatchedRows.length, accountMatchedVisible)}
                 </span>
               </div>
               <div className="p-3 text-sm">
-                {activeUserLinkedMatchedRows.length === 0 ? (
+                {activeUserLinkedMatchedRows.length === 0 && !accountHasOlderMatches ? (
                   <p className="text-gray-400">No rows linked to an expense or transfer for this account yet.</p>
                 ) : (
-                  <div className="space-y-2">
-                    <ColumnLabels left="Bank transaction" right="Recorded" trailing="w-7" />
+                  <div className="space-y-1.5">
                     {activeUserLinkedMatchedRows.slice(0, accountMatchedVisible).map((match, index) => {
                       const tx = match.bankTransaction;
                       const rowId = idForTx(tx);
                       const dismissalNote = dismissalNotesById[rowId];
+                      const expense = match.matchedSheetExpense;
+                      const transfer = match.matchedSheetTransfer;
+                      // Worth saying even inside an account: the logged row's
+                      // account can disagree with the statement it matched.
+                      const loggedElsewhere =
+                        expense?.account && expense.account !== tx.accountName ? labelFor(expense.account) : null;
+                      const recorded = dismissalNote ? (
+                        <span className="text-amber-200/90">Dismissed: {dismissalNote}</span>
+                      ) : expense ? (
+                        <span className="text-green-300">{expense.description || "—"}</span>
+                      ) : transfer ? (
+                        <span className="text-blue-300">
+                          {labelFor(transfer.transferFrom) || "—"} → {labelFor(transfer.transferTo) || "—"}
+                        </span>
+                      ) : (
+                        <span className="text-gray-500">Processed</span>
+                      );
+                      const meta = expense
+                        ? `${expense.expenseType ?? "—"}${loggedElsewhere ? ` · logged to ${loggedElsewhere}` : ""}`
+                        : transfer
+                          ? "Transfer"
+                          : "";
                       return (
-                        <div
+                        <HistoryRow
                           key={`${rowId}-${index}`}
-                          className="rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2"
-                        >
-                          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start">
-                            <div className="min-w-0">
-                              <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                                Bank transaction
-                              </p>
-                              <BankLineDescription tx={tx} className="text-gray-200 truncate" />
-                              <p className="text-xs text-gray-400 mt-0.5">
-                                {labelFor(tx.accountName)} • {fmtDate(tx.date)} • {fmtMoney(tx.amount)}
-                              </p>
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                                Recorded
-                              </p>
-                              {dismissalNote ? (
-                                <p className="text-amber-200/90 text-sm whitespace-pre-wrap break-words">
-                                  Dismissed: {dismissalNote}
-                                </p>
-                              ) : match.matchedSheetExpense ? (
-                                <>
-                                  <p className="text-green-300 text-sm truncate">
-                                    {match.matchedSheetExpense.description || "—"}
-                                  </p>
-                                  <p className="text-xs text-gray-400 mt-0.5">
-                                    {(match.matchedSheetExpense.expenseType ?? "—")} •{" "}
-                                    {fmtDate(
-                                      match.matchedSheetExpense.timestamp ?? match.matchedSheetExpense.date,
-                                    )}{" "}
-                                    • {fmtMoney(match.matchedSheetExpense.amount)}
-                                    {/* Worth showing even inside an account tab: this is the
-                                        logged row's account, which can disagree with the
-                                        statement it matched. */}
-                                    {match.matchedSheetExpense.account
-                                      ? ` • ${labelFor(match.matchedSheetExpense.account)}`
-                                      : ""}
-                                  </p>
-                                </>
-                              ) : match.matchedSheetTransfer ? (
-                                <>
-                                  <p className="text-blue-300 text-sm truncate">
-                                    {labelFor(match.matchedSheetTransfer.transferFrom) || "—"} →{" "}
-                                    {labelFor(match.matchedSheetTransfer.transferTo) || "—"}
-                                  </p>
-                                  <p className="text-xs text-gray-400 mt-0.5">
-                                    Transfer •{" "}
-                                    {fmtDate(
-                                      match.matchedSheetTransfer.timestamp ?? match.matchedSheetTransfer.date,
-                                    )}{" "}
-                                    • {fmtMoney(match.matchedSheetTransfer.amount)}
-                                  </p>
-                                </>
-                              ) : (
-                                <p className="text-xs text-gray-500">Processed</p>
-                              )}
-                            </div>
-                            <div className="shrink-0 flex items-start pt-0.5">
-                              <button
-                                type="button"
-                                onClick={() => void handleDisconnectSheetLink(match)}
-                                disabled={processingId === rowId}
-                                className="p-1.5 rounded-md text-orange-300/90 hover:text-orange-200 hover:bg-orange-500/10 disabled:opacity-60 transition-colors"
-                                title="Remove sheet link and reopen this bank line"
-                                aria-label="Disconnect sheet link"
-                              >
-                                {processingId === rowId ? (
-                                  <Loader2 className="w-4 h-4 animate-spin" />
-                                ) : (
-                                  <Link2Off className="w-4 h-4" />
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
+                          first="bank"
+                          bank={<BankLineDescription tx={tx} className="truncate text-gray-200" />}
+                          recorded={recorded}
+                          meta={meta}
+                          date={fmtDate(tx.date)}
+                          amount={fmtMoney(tx.amount)}
+                          menu={
+                            <RowActionMenu
+                              aria-label="More actions for this match"
+                              busy={processingId === rowId}
+                              actions={[
+                                {
+                                  key: "disconnect",
+                                  label: "Disconnect",
+                                  icon: <Link2Off className="w-4 h-4" />,
+                                  title: "Remove the link and reopen this bank line",
+                                  onSelect: () => void handleDisconnectSheetLink(match),
+                                },
+                              ]}
+                            />
+                          }
+                        />
                       );
                     })}
                     <SeeMoreButton
                       total={activeUserLinkedMatchedRows.length}
                       visible={accountMatchedVisible}
                       onMore={() => setAccountMatchedVisible((v) => v + MATCHED_PAGE_SIZE)}
+                      onLoadOlder={
+                        accountHasOlderMatches
+                          ? () =>
+                              void loadOlderMatches(activeTab).then(
+                                (ok) => ok && setAccountMatchedVisible((v) => Math.min(v, activeUserLinkedMatchedRows.length) + MATCHED_PAGE_SIZE),
+                              )
+                          : undefined
+                      }
+                      loadingOlder={loadingOlderMatches}
                     />
                   </div>
                 )}
@@ -6774,111 +7039,68 @@ export default function ReconcilePage() {
             {activeStatementClosedOnlyRows.length > 0 && (
               <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
                 <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
-                  <h2 className="text-white font-semibold">{labelFor(activeTab)}: Closed without a match</h2>
+                  <h2 className="text-white font-semibold">Closed without a match</h2>
                   <span className="text-xs text-gray-300">
                     {pagedCountLabel(activeStatementClosedOnlyRows.length, accountClosedVisible)}
                   </span>
                 </div>
                 <div className="p-3 text-sm">
-                  <div className="space-y-2">
-                    <ColumnLabels left="Bank transaction" right="Statement status" trailing="w-7" />
+                  <div className="space-y-1.5">
                     {activeStatementClosedOnlyRows.slice(0, accountClosedVisible).map((match, index) => {
                       const tx = match.bankTransaction;
                       const rowId = idForTx(tx);
                       const dismissalNote = dismissalNotesById[rowId];
                       return (
-                        <div
+                        <HistoryRow
                           key={`acct-closed-${rowId}-${index}`}
-                          className="rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2"
-                        >
-                          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start">
-                            <div className="min-w-0">
-                              <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                                Bank transaction
-                              </p>
-                              <BankLineDescription tx={tx} className="text-gray-200 truncate" />
-                              <p className="text-xs text-gray-400 mt-0.5">
-                                {labelFor(tx.accountName)} • {fmtDate(tx.date)} • {fmtMoney(tx.amount)}
-                              </p>
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1 md:hidden">
-                                Statement status
-                              </p>
-                              {dismissalNote ? (
-                                <p className="text-amber-200/90 text-sm whitespace-pre-wrap break-words">
-                                  Dismissed: {dismissalNote}
-                                </p>
-                              ) : (
-                                <p className="text-xs text-gray-500">
-                                  Marked done on the statement — nothing recorded is linked.
-                                </p>
-                              )}
-                            </div>
-                            <div className="shrink-0 flex items-start pt-0.5">
-                              <button
-                                type="button"
-                                onClick={() => void handleDisconnectSheetLink(match)}
-                                disabled={processingId === rowId}
-                                className="p-1.5 rounded-md text-orange-300/90 hover:text-orange-200 hover:bg-orange-500/10 disabled:opacity-60 transition-colors"
-                                title="Unmark processed, remove any claim link, reopen for matching"
-                                aria-label="Unmark processed and reopen"
-                              >
-                                {processingId === rowId ? (
-                                  <Loader2 className="w-4 h-4 animate-spin" />
-                                ) : (
-                                  <Link2Off className="w-4 h-4" />
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
+                          first="bank"
+                          bank={<BankLineDescription tx={tx} className="truncate text-gray-200" />}
+                          recorded={
+                            dismissalNote ? (
+                              <span className="text-amber-200/90">Dismissed: {dismissalNote}</span>
+                            ) : (
+                              <span className="text-gray-500">Closed on the statement</span>
+                            )
+                          }
+                          meta=""
+                          date={fmtDate(tx.date)}
+                          amount={fmtMoney(tx.amount)}
+                          menu={
+                            <RowActionMenu
+                              aria-label="More actions for this bank line"
+                              busy={processingId === rowId}
+                              actions={[
+                                {
+                                  key: "reopen",
+                                  label: "Reopen",
+                                  icon: <Link2Off className="w-4 h-4" />,
+                                  title: "Unmark processed, remove any claim link, reopen for matching",
+                                  onSelect: () => void handleDisconnectSheetLink(match),
+                                },
+                              ]}
+                            />
+                          }
+                        />
                       );
                     })}
                     <SeeMoreButton
                       total={activeStatementClosedOnlyRows.length}
                       visible={accountClosedVisible}
                       onMore={() => setAccountClosedVisible((v) => v + MATCHED_PAGE_SIZE)}
+                      onLoadOlder={
+                        accountHasOlderMatches
+                          ? () =>
+                              void loadOlderMatches(activeTab).then(
+                                (ok) => ok && setAccountClosedVisible((v) => Math.min(v, activeStatementClosedOnlyRows.length) + MATCHED_PAGE_SIZE),
+                              )
+                          : undefined
+                      }
+                      loadingOlder={loadingOlderMatches}
                     />
                   </div>
                 </div>
               </section>
             )}
-
-            <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
-              <p className="text-xs text-gray-500">
-                Matched rows shown since {matchCacheSinceDate}. Pending/unmatched rows are always shown.
-              </p>
-              <button
-                type="button"
-                onClick={loadOlderMatches}
-                disabled={loadingOlderMatches}
-                className="px-3 py-1.5 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 text-xs hover:text-white hover:bg-[#2d2d2d] transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
-              >
-                {loadingOlderMatches ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Loading older…
-                  </>
-                ) : (
-                  <>Load older matched rows</>
-                )}
-              </button>
-            </div>
-
-            {activeReviewRows.length > 0 && (() => {
-              const incomeCount = activeReviewRows.filter(isIncomeOrTransferRow).length;
-              const needsExpense = activeReviewRows.length - incomeCount;
-              return (
-                <p className="text-xs text-gray-500">
-                  Showing {activeReviewRows.length} unmatched/suggested row
-                  {activeReviewRows.length === 1 ? "" : "s"} for {labelFor(activeTab)}
-                  {incomeCount > 0
-                    ? ` — ${needsExpense} need an expense, ${incomeCount} income/transfer (no expense expected).`
-                    : "."}
-                </p>
-              );
-            })()}
           </>
         )}
       </div>

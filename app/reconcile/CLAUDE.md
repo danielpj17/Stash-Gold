@@ -384,7 +384,7 @@ No amount match found anywhere. `matchType: "unmatched"`. Sub-classified via `un
 
 The account-detail review section exposes this via filter chips: **Needs expense** (excludes income/transfers) and **Income / transfers (N)** (only those). The footer summary splits the count into "N need an expense, M income/transfer".
 
-**Note:** `unmatchedCategory` is only present on freshly-matched rows. Rows cached before this field existed need a **Re-match from sheet** to populate it.
+**Note:** `unmatchedCategory` is only present on freshly-matched rows. Rows cached before this field existed need a **Re-match** to populate it.
 
 ### Bank feed as a statement
 
@@ -791,7 +791,7 @@ bank line would have matched had that entry not existed.
 ```
 <page header>                                                 // shared by both view modes
 {viewMode === "accountDetail" && <account header>}            // name + balance + Set balance
-{viewMode === "accountDetail" && <upload zone + file list>}
+{viewMode === "accountDetail" && <statements bar>}            // Upload CSV, file chips, Re-match, ⋮
 {viewMode === "home" ? <home view> : <account detail sections>}
 ```
 
@@ -830,31 +830,57 @@ dropdown's `ALL_ACCOUNTS_OPTION` branch call it. Dropping the query param is not
 optional: the mount effect that reads `?account=` would otherwise send a reload
 straight back into account detail.
 
-The **Files** panel (top of account detail) lists uploaded files (✕ to clear each) plus two maintenance buttons in its header:
-- **Re-match from sheet** (`handleRematchFromSheet`) — runs `rematchAllStoredAccounts()` to re-link bank lines against the *current* sheet. Use after adding sheet expenses post-upload, or after a hash-change re-key. Exact matches move to Matched; the rest become suggested matches to bulk-approve.
-- **Remove duplicate rows** (`handleRemoveDuplicateRows`) — calls `POST /dedupe` for the selected account.
+The **statements bar** (top of account detail) replaced the drop zone and the
+Files card: one row with **Upload CSV**, the uploaded files as chips (✕ clears
+one), a feed note for a Plaid-fed account, then:
+- **Re-match** (`handleRematchFromSheet`) — runs `rematchAllStoredAccounts()` to re-link bank lines against the *current* sheet. Use after adding sheet expenses post-upload, or after a hash-change re-key. Exact matches move to Matched; the rest become suggested matches to bulk-approve.
+- **⋮ → Remove duplicate rows** (`handleRemoveDuplicateRows`) — calls `POST /dedupe` for the selected account.
+
+The whole bar is the dropzone (`getRootProps`), with `noClick`: a click on a
+file chip or Re-match must not open the picker, so **Upload CSV** calls
+`openFilePicker` (react-dropzone's `open`).
 
 Account detail sections (rendered in the ternary else branch):
-1. **Unmatched / Suggested** — rows needing manual review; includes filter chips + bulk approve UI
-2. **Matched** — `exact_match` rows with linked recorded entries; disconnect button per row
-3. **Closed without a match** — `processed` rows with no active claim; unmark button per row
+1. **To review** — rows needing manual review; filter chips (each with its count; an empty chip is hidden unless selected) + bulk approve UI
+2. **Matched** — `exact_match` rows with linked recorded entries; ⋮ → Disconnect per row
+3. **Closed without a match** — `processed` rows with no active claim; ⋮ → Reopen per row
 
 After a CSV upload, `matchedSectionRef` is scrolled into view automatically so matched rows are immediately visible even when the review section is empty.
 
+### The All view's order
+
+What was recorded is split three ways, top to bottom (`homeNeedsMatchRows`,
+`homeWaitingRows`, then Matched):
+
+1. **Needs a match** — something to decide.
+2. **Waiting for the bank** — no statement line is suggested for it, and it is
+   either `pendingAtBank` or dated after (or within `POSTING_GRACE_DAYS` of)
+   the newest bank line on an account it touches (`lastBankLineByAccount`:
+   uploaded rows and feed lines, plus the statement summary's `lastDate`). The
+   statement simply doesn't reach it yet. Folded by default (`waitingOpen`).
+   An entry on an account with no bank lines at all stays in Needs a match:
+   nothing is coming for it. **Display only** — the split changes no match,
+   claim or count, and both halves are filtered by the same search.
+3. **Matched**, newest first, then Closed without a match and Kept without a
+   match.
+
+Statement Accounts is the right column; on a phone it comes first
+(`order-first`), where it used to sit under every list.
+
 ### Paged history lists
 
-Sections 2 and 3, and their home-view counterparts (`Recorded: Matched`,
-`Statement: Closed without a match`), render only the newest
+Sections 2 and 3, and their home-view counterparts (`Matched`,
+`Closed without a match`), render only the newest
 `MATCHED_PAGE_SIZE` (15) rows, with a `SeeMoreButton` footer adding 15 more per
 press. All four lists were already newest-first via `sortByNewestDate` on
 `bankTransaction.date`, so this is a render cap only — no sorting changed.
 
-**`Recorded: Matched` is grouped, the others are not.** `homeMatchedGroups`
+**All's `Matched` is grouped, the others are not.** `homeMatchedGroups`
 puts every bank line claimed for one transfer (keyed on
 `matchedSheetTransfer.transferRowId`) in one tile, so a two-legged transfer
 isn't listed twice. A tile with several lines shows an "N bank lines" chip
-with each line's account and amount; expanding it lists the lines, each with
-its own Disconnect (a leg's claim is its own). A two-leg transfer with one
+and its accounts; expanding it lists the lines, and its ⋮ has one Disconnect
+per line (a leg's claim is its own). A two-leg transfer with one
 side linked shows "Other side not matched yet" (from
 `transferClaimStatusByRowId`, so a complete one whose other leg is outside the
 loaded window doesn't). Paging and the count badge count tiles; search and
@@ -863,9 +889,11 @@ no claim, hash or match changes. An account's own Matched list shows one
 account's lines, so it never doubles and isn't grouped.
 
 "Recorded" is the page's name for a logged entry, whatever made it (a person,
-an alert email or the bank feed); it replaced "User-inputted". Column labels
-sit once above each two-column list (`ColumnLabels`), with per-tile labels
-only below `md`, where tiles stack.
+an alert email or the bank feed); it replaced "User-inputted". It is no
+longer in the section titles ("Needs a match", "Matched", "Kept without a
+match"). Column labels sit once above each two-column review list
+(`ColumnLabels`); below `md`, where tiles stack, the second half is set in by
+a left rule instead of a label on every tile. History rows need no labels.
 
 - Four independent counters: `homeMatchedVisible`, `homeClosedVisible`,
   `accountMatchedVisible`, `accountClosedVisible`. They reset to 15 when the set
@@ -878,9 +906,19 @@ only below `md`, where tiles stack.
 - **The review queues are deliberately not paged.** Bulk approve's "select all
   visible" reads the full `activeReviewRows`; capping it would silently narrow
   what a bulk approve acts on.
-- This is separate from **Load older matched rows**, which widens the *server*
-  window (`matchCacheSinceDate`, `MATCH_CACHE_LOAD_MORE_DAYS`). See more reveals
-  rows already fetched; Load older fetches rows that were never sent.
+- **See more is the only way to older rows.** It first draws more of what is
+  loaded; once that runs out and the server holds older matches, the same
+  button fetches them (`loadOlderMatches`). `/match-cache` reports what the
+  `since` watermark left out as `olderByAccount` (per account, the newest
+  left-out row's date), so the page knows there is more, and a fetch goes back
+  at least that far (`min(since − MATCH_CACHE_LOAD_MORE_DAYS, that date)`), so
+  a press always brings rows in. The old separate "Load older matched rows"
+  button and its "shown since <date>" line are gone. On All, older rows are
+  looked for on the account filter's account, or on any.
+- Rows are `HistoryRow`: one line from md up (what was recorded, the bank
+  line, account or category, date, one amount, ⋮), two on a phone. Disconnect
+  and Reopen live in the ⋮ instead of an orange icon on every row. A grouped
+  transfer's ⋮ has one Disconnect per leg.
 
 ### State Groups
 
@@ -929,7 +967,7 @@ shouldScrollToMatched: boolean              // triggers scroll after upload
 
 **History paging** (see "Paged history lists")
 ```typescript
-homeMatchedVisible: number        // "Recorded: Matched" (counts tiles)
+homeMatchedVisible: number        // All's "Matched" (counts tiles)
 homeClosedVisible: number         // "Statement: Closed without a match"
 accountMatchedVisible: number     // "{Account}: Matched"
 accountClosedVisible: number      // "{Account}: Closed without a match"
@@ -937,7 +975,7 @@ accountClosedVisible: number      // "{Account}: Closed without a match"
 
 **Maintenance buttons**
 ```typescript
-rematching: boolean          // spinner on "Re-match from sheet"
+rematching: boolean          // spinner on "Re-match"
 removingDuplicates: boolean  // spinner on "Remove duplicate rows"
 ```
 
@@ -1056,7 +1094,7 @@ through silently — a silent no-op here is precisely the bug this fixed.
 - Surgically removes cleared hashes from `processedHashes`, `matchesByAccount`, and `bankHashesWithNeonClaim` state (no full rematch needed)
 - Replaces `statementCsvRowsByAccountRef.current[accountName]` with the returned rows — a stale ref would feed the cleared rows back into the next re-match
 - Removes the file from `uploadedFilesByAccount`
-- UI: ✕ button next to each file name in the Files panel
+- UI: ✕ on each file chip in the statements bar
 
 ### `handleEditEntrySubmit()` / `handleDeleteEntrySubmit()`
 
@@ -1075,10 +1113,21 @@ user-inputted review row.
 
 ### Row actions (⋯ menu)
 
-Both review lists — home "Recorded: Unmatched / Questionable" and the account-detail
-"Unmatched / Suggested" — expose **Claim** as a visible button and fold the rest
-(approve, quick add, edit, dismiss, delete) into `RowActionMenu`. The menu's
-`busy` prop drives the row spinner that used to live on the check button.
+Both review lists — home "Needs a match" and the account-detail "To review" —
+show one visible button and fold the rest (quick add, edit, dismiss, delete)
+into `RowActionMenu`:
+
+- **Link** when a suggestion is shown beside the row: it is `handleApprove`
+  on that suggestion, exactly what ⋯ → Approve match / Claim transfer leg used
+  to do, so it saves at once (a transfer from an entry claims its leg with 2
+  expected legs). Claim then moves into the menu (*Pick a different line* /
+  *Claim other entries*). In the account view, `hasSuggestion` uses the same
+  tests that choose what the right column shows.
+- **Claim** when there is none.
+
+The menu's `busy` prop drives the row spinner. On a phone the second half of a
+tile is set in by a left rule instead of a "Recorded" / "Bank transaction"
+label on every tile.
 
 The page header uses the same component for its page-level actions, so the two
 read as one control family. It passes no `busy` — every header action just opens
@@ -1121,7 +1170,7 @@ by definition the account the money moved in.
 1. Select account from dropdown (switches to account detail view)
 2. Upload bank CSV (drag-and-drop)
 3. High-confidence transactions auto-match (`exact_match`); page auto-scrolls to "Matched"
-4. Review remaining rows in "Unmatched / Suggested" section
+4. Review remaining rows in the "To review" section
 5. Approve suggested matches individually or use Bulk Approve
 6. Dismiss bank transactions that need no sheet entry (fees, refunds)
 7. All rows become processed and appear in "Matched" or "Closed without a match"
@@ -1158,7 +1207,7 @@ From the **bank side** (account detail), one leg at a time:
 
 From the **all page** (entry side), both legs in one pass:
 
-1. Click the transfer in "Recorded: Unmatched / Questionable"
+1. Click the transfer in "Needs a match" (⋯ → Pick a different line, or Claim)
 2. Pick the outgoing bank line → **Link statement** → choose **2 legs**
 3. Leg 1 saves and the modal stays open at `legStage: 2`, headed "Leg 1 linked —
    now pick the other side". The candidate list drops leg 1 (now processed and
@@ -1188,17 +1237,17 @@ straight to `legStage: 2`.
 
 ### Clear a Specific File
 
-1. Click the ✕ next to a file name in the Files panel
+1. Click the ✕ on a file chip in the statements bar
 2. Browser confirm dialog
 3. DELETE `/api/reconciliation/uploaded-files` deletes that file's stored CSV rows plus all claim links, transfer claims, processed markers, dismissals, and cache entries for its bank transactions. Transactions another uploaded file also covers are kept
-4. File disappears from the Files list; its transactions leave the account entirely
+4. The file's chip disappears; its transactions leave the account entirely
 5. Re-upload a corrected file to reconcile it from scratch
 
 ### Re-match an Account Against the Current Sheet
 
 Use when you added/edited sheet expenses *after* uploading a statement, so the cached matches are stale and bank lines sit in "Unmatched" despite having a matching expense.
 
-1. Open the account; click **Re-match from sheet** (Files panel header)
+1. Open the account; click **Re-match** (statements bar)
 2. `rematchAllStoredAccounts()` re-runs `/match` for every stored account against the current sheet and `replace`-saves the cache
 3. Exact same-day matches auto-link; the rest become suggested matches → clear them with Bulk Approve (Suggested filter)
 
@@ -1216,7 +1265,7 @@ When a `cleanBankDescription`/hash change orphans claim/processed records (recon
 
 1. Confirm scope with a read-only check: for each account, parse stored `csv_rows` with the **current** `mapBankRowsToTransactions` (current hashes) and with the **old** module version (`git show <pre-change-commit>:services/reconciliationService.ts`) to get old hashes; align old→new by the shared `tx.raw` row reference. Count how many `claim_links.bank_hash` / `processed_transactions.hash` are orphaned vs recoverable. (Top-level await isn't supported under tsx's cjs transform — wrap the script in an `async main()`.)
 2. Re-key (one-off `tsx` script against `DATABASE_URL`): for each unambiguous old→new pair, `UPDATE` the hash in `reconciliation_claim_links`, `processed_transactions`, `reconciliation_transfer_claim_links`, `reconciliation_statement_dismissals`. **Conflict-safe:** if the new hash already exists in a table, `DELETE` the redundant old row instead of updating (avoids PK/unique violations). Wrap each account's writes in `sql.transaction([...])` so it's atomic and idempotent (re-runnable).
-3. Have the user click **Re-match from sheet** so the cache rebuilds and the re-keyed claims restore as `exact_match`.
+3. Have the user click **Re-match** so the cache rebuilds and the re-keyed claims restore as `exact_match`.
 
 This was used to recover WF Checking (92 claims + 101 processed, 0 ambiguous mappings) without re-doing any reconciliation. Hash inputs are unchanged by the re-key, so going forward records stay valid.
 
