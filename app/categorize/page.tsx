@@ -4,7 +4,7 @@ import Link from "next/link";
 import { SlidersHorizontal } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import CategorizeQueue from "@/components/CategorizeQueue";
-import { ReviewTabs } from "@/components/SectionTabs";
+import { ReviewTabs, SectionHeader } from "@/components/SectionTabs";
 
 /**
  * Categorize (To categorize, plan §5.10): the Review section's first page, beside
@@ -15,29 +15,29 @@ import { ReviewTabs } from "@/components/SectionTabs";
 export default function CategorizePage() {
   return (
     <DashboardLayout>
-      {/* The switch spans the full width, as on Reconcile, so it stays put
-          when you change pages; the list below keeps its narrow column. */}
-      <div className="space-y-4">
-        <ReviewTabs />
-        <div className="space-y-4 max-w-2xl mx-auto">
-          <div className="flex items-start gap-3">
-            <h1 className="sr-only">Categorize</h1>
-            <p className="flex-1 min-w-0 text-xs text-gray-400">
-              Purchases from card alerts that need a category. A guessed category already counts in its
-              budget bar, marked <span className="text-yellow-200/90">unconfirmed</span>, until someone
-              picks.
-            </p>
+      {/* The title row lives in the list's centred column, which shares the
+          content area's centre, so the switch lands where Reconcile's does. */}
+      <div className="space-y-4 max-w-2xl mx-auto">
+        <SectionHeader
+          tabs={<ReviewTabs />}
+          left={<h1 className="text-2xl font-semibold text-white">Categorize</h1>}
+          right={
             <Link
               href="/rules"
               title="Merchant rules"
-              className="shrink-0 inline-flex items-center gap-1.5 text-sm text-gray-400 hover:text-[#50C878] transition-colors"
+              className="inline-flex items-center gap-1.5 text-sm text-gray-400 hover:text-[#50C878] transition-colors"
             >
               <SlidersHorizontal className="w-4 h-4" />
               Rules
             </Link>
-          </div>
-          <CategorizeQueue />
-        </div>
+          }
+        />
+        <p className="text-xs text-gray-400">
+          Purchases from card alerts that need a category. A guessed category already counts in its
+          budget bar, marked <span className="text-yellow-200/90">unconfirmed</span>, until someone
+          picks.
+        </p>
+        <CategorizeQueue />
       </div>
     </DashboardLayout>
   );

@@ -29,24 +29,6 @@ import { BUCKET_COLORS, fmtWhole, shortDate } from "@/components/netWorth/format
 
 const ACCENT = "#50C878";
 
-type DrawPoint = ChartPoint & { rec?: number; est?: number };
-
-/**
- * One series split in two so recorded days draw bold and rebuilt ones
- * lighter: a stretch between two recorded days is recorded, any other is an
- * estimate. A point belongs to each kind of stretch it ends.
- */
-function splitRecorded(points: ChartPoint[]): DrawPoint[] {
-  const n = points.length;
-  const recSeg = (i: number) => i >= 0 && i < n - 1 && points[i].recorded && points[i + 1].recorded;
-  const estSeg = (i: number) => i >= 0 && i < n - 1 && !(points[i].recorded && points[i + 1].recorded);
-  return points.map((p, i) => ({
-    ...p,
-    rec: n === 1 || recSeg(i - 1) || recSeg(i) ? p.value : undefined,
-    est: estSeg(i - 1) || estSeg(i) ? p.value : undefined,
-  }));
-}
-
 function axisLabel(date: string, spanDays: number): string {
   const d = new Date(`${date}T00:00:00`);
   if (Number.isNaN(d.getTime())) return date;
@@ -63,7 +45,7 @@ function ChartTooltip({
   mode,
 }: {
   active?: boolean;
-  payload?: Array<{ payload: DrawPoint }>;
+  payload?: Array<{ payload: ChartPoint }>;
   mode: ChartMode;
 }) {
   if (!active || !payload?.length) return null;
@@ -80,7 +62,6 @@ function ChartTooltip({
       ) : (
         <p className="text-sm font-semibold text-white tabular-nums">{fmtWhole(p.value ?? 0)}</p>
       )}
-      {!p.recorded && <p className="mt-0.5 text-gray-500">Estimated</p>}
     </div>
   );
 }
@@ -126,19 +107,18 @@ export default function NetWorthChart({
   const physicalApplies = effectiveMode === "netWorth" || effectiveMode === "all";
 
   const points = useMemo(() => {
-    if (!history) return [] as DrawPoint[];
+    if (!history) return [] as ChartPoint[];
     const raw = chartPoints(history, effectiveMode, {
       start: rangeStart(range, history.today),
       excludePhysical: physicalApplies && excludePhysical,
     });
-    return splitRecorded(thinPoints(raw, 220));
+    return thinPoints(raw, 220);
   }, [history, effectiveMode, range, excludePhysical, physicalApplies]);
 
   const spanDays =
     points.length > 1
       ? Math.round((Date.parse(points[points.length - 1].date) - Date.parse(points[0].date)) / 86_400_000)
       : 0;
-  const anyEstimated = points.some((p) => !p.recorded);
   const ticks = monthTicks(points.map((p) => p.date));
   const color = effectiveMode.startsWith("item:")
     ? BUCKET_COLORS[pickable.find((i) => `item:${i.key}` === effectiveMode)?.bucket ?? "cash"]
@@ -259,10 +239,6 @@ export default function NetWorthChart({
                   <stop offset="0%" stopColor={color} stopOpacity={0.35} />
                   <stop offset="100%" stopColor={color} stopOpacity={0.02} />
                 </linearGradient>
-                <linearGradient id="nw-fill-est" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={color} stopOpacity={0.16} />
-                  <stop offset="100%" stopColor={color} stopOpacity={0.01} />
-                </linearGradient>
               </defs>
               {grid}
               {xAxis}
@@ -270,20 +246,7 @@ export default function NetWorthChart({
               {tooltip}
               <Area
                 type="monotone"
-                dataKey="est"
-                stroke={color}
-                strokeOpacity={0.55}
-                strokeWidth={1.75}
-                fill="url(#nw-fill-est)"
-                baseValue="dataMin"
-                connectNulls={false}
-                dot={false}
-                activeDot={false}
-                isAnimationActive={false}
-              />
-              <Area
-                type="monotone"
-                dataKey="rec"
+                dataKey="value"
                 stroke={color}
                 strokeWidth={2.5}
                 fill="url(#nw-fill)"
@@ -297,17 +260,8 @@ export default function NetWorthChart({
         )}
       </div>
 
-      {history && points.length >= 2 && (
-        <p className="mt-2 text-[11px] text-gray-500">
-          {effectiveMode === "all"
-            ? anyEstimated
-              ? "Days before Stash started recording are estimated."
-              : "Recorded daily."
-            : anyEstimated
-              ? "Lighter: estimated from your statements, bank lines and entries. Bold: recorded daily."
-              : "Recorded daily."}
-          {shortHistory && firstDate ? ` History starts ${shortDate(firstDate, true)}.` : ""}
-        </p>
+      {history && points.length >= 2 && shortHistory && firstDate && (
+        <p className="mt-2 text-[11px] text-gray-500">History starts {shortDate(firstDate, true)}.</p>
       )}
     </section>
   );

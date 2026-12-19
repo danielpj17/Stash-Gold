@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import GlassDropdown from "@/components/GlassDropdown";
 import Link from "next/link";
 import { ArrowLeft, Loader2, RefreshCw } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
@@ -286,18 +287,14 @@ export default function EmailSyncActivityPage() {
                         </span>
                         {g.last4 || g.forwardedFrom || g.unnumbered ? (
                           <>
-                            <select
+                            <GlassDropdown
+                              aria-label="Which account?"
                               value={assignTo[key] ?? ""}
-                              onChange={(e) => setAssignTo((prev) => ({ ...prev, [key]: e.target.value }))}
-                              className="rounded-md bg-[#1f1f1f] border border-charcoal-dark px-2 py-1.5 text-sm text-white"
-                            >
-                              <option value="">Which account?</option>
-                              {activeAccounts.map((a) => (
-                                <option key={a.id} value={a.id}>
-                                  {a.name}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(value) => setAssignTo((prev) => ({ ...prev, [key]: value }))}
+                              placeholder="Which account?"
+                              options={activeAccounts.map((a) => ({ value: a.id, label: a.name }))}
+                              className="w-48"
+                            />
                             <button
                               type="button"
                               disabled={busy || !assignTo[key]}
@@ -395,18 +392,19 @@ export default function EmailSyncActivityPage() {
           <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
             <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center gap-2">
               <h2 className="text-white font-medium flex-1">Recent emails</h2>
-              <select
+              <GlassDropdown
+                aria-label="Filter by status"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="rounded-md bg-[#1f1f1f] border border-charcoal-dark px-2 py-1 text-sm text-white"
-              >
-                <option value="">All statuses</option>
-                {["created", "linked", "followup", "duplicate", "ignored", "shadow", "unparsed", "unknown_account", "unauthenticated", "ambiguous", "followup_ignored_reconciled", "received"].map((s) => (
-                  <option key={s} value={s}>
-                    {statusLabel(s)}
-                  </option>
-                ))}
-              </select>
+                onChange={setStatusFilter}
+                options={[
+                  { value: "", label: "All statuses" },
+                  ...["created", "linked", "followup", "duplicate", "ignored", "shadow", "unparsed", "unknown_account", "unauthenticated", "ambiguous", "followup_ignored_reconciled", "received"].map(
+                    (s) => ({ value: s, label: statusLabel(s) }),
+                  ),
+                ]}
+                className="w-48"
+                panelMinWidth={240}
+              />
             </div>
             {events === null ? (
               <p className="p-4 text-sm text-gray-400">Loading…</p>

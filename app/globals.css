@@ -15,6 +15,14 @@ body {
   @apply bg-charcoal text-gray-100 antialiased;
 }
 
+/* Every page keeps room for a scrollbar, scrolled or not. Without it a
+   long page (Reconcile) is narrower than a short one (Categorize), and
+   anything centred, like a section's switch (SectionHeader), shifts by
+   half a scrollbar between them. No effect where scrollbars overlay. */
+html {
+  scrollbar-gutter: stable;
+}
+
 /* Budget Usage ring (components/BudgetPie.tsx). `.is-active` is the slice (or
    its table row) under the mouse, or the one tapped. Not :hover: it would light
    a slice the middle of the ring isn't describing, e.g. when the month changes

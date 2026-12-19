@@ -5,7 +5,7 @@ import { useDropzone } from "react-dropzone";
 import Papa from "papaparse";
 import { ArrowLeft, Ban, BookmarkCheck, Brain, Check, ChevronDown, DollarSign, Filter, History, Link2Off, ListFilter, Loader2, Pencil, PlusCircle, RefreshCw, Search, Trash2, Upload, Wallet, X } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
-import { ReviewTabs } from "@/components/SectionTabs";
+import { ReviewTabs, SectionHeader } from "@/components/SectionTabs";
 import GlassDropdown, { type GlassDropdownOption } from "@/components/GlassDropdown";
 import DateField from "@/components/DateField";
 import NumberField from "@/components/NumberField";
@@ -5531,7 +5531,7 @@ export default function ReconcilePage() {
   if (neonStateLoading || accountsLoading) {
     return (
       <DashboardLayout>
-        <ReviewTabs />
+        <SectionHeader tabs={<ReviewTabs />} />
         <div className="flex items-center justify-center py-32">
           <Loader2 className="h-8 w-8 animate-spin text-accent" />
           <span className="ml-3 text-gray-400 text-lg">Loading reconciliation data…</span>
@@ -5546,7 +5546,7 @@ export default function ReconcilePage() {
   if (activeAccounts.length === 0) {
     return (
       <DashboardLayout>
-        <ReviewTabs />
+        <SectionHeader tabs={<ReviewTabs />} />
         <div className="max-w-md mx-auto mt-16 rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
           <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
             <h1 className="text-white font-semibold">Add an account first</h1>
@@ -5589,9 +5589,12 @@ export default function ReconcilePage() {
   return (
     <DashboardLayout>
       <div className="space-y-4">
-        {/* Review is To categorize and Reconcile; this switches between them. */}
-        <ReviewTabs />
-        <div className="flex items-center justify-between gap-3 flex-wrap">
+        {/* Review is Categorize and Reconcile; the switch between them is
+            centred in this title row (SectionHeader). */}
+        <SectionHeader
+          tabs={<ReviewTabs />}
+          wrap
+          left={
           <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-2xl font-semibold text-white">Reconcile</h1>
             <Link
@@ -5615,6 +5618,8 @@ export default function ReconcilePage() {
               </button>
             )}
           </div>
+          }
+          right={
           <div className="flex items-center gap-2 flex-wrap justify-end">
             {viewMode === "accountDetail" && (
               <button
@@ -5697,7 +5702,8 @@ export default function ReconcilePage() {
               ]}
             />
           </div>
-        </div>
+          }
+        />
 
         {/* The account's own header. Balance, its confirmation date and the Set
             balance control live here rather than on every Statement Accounts
@@ -7379,17 +7385,12 @@ export default function ReconcilePage() {
             <div className="p-4 space-y-3">
               <div>
                 <label className="block text-xs text-gray-400 mb-1">Expense Type</label>
-                <select
+                <GlassDropdown
+                  aria-label="Expense type"
                   value={quickAdd.expenseType}
-                  onChange={(e) => setQuickAdd((prev) => ({ ...prev, expenseType: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg bg-charcoal border border-charcoal-dark text-gray-200 text-sm focus:border-accent focus:ring-1 focus:ring-accent outline-none"
-                >
-                  {EXPENSE_TYPE_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(expenseType) => setQuickAdd((prev) => ({ ...prev, expenseType }))}
+                  options={EXPENSE_TYPE_OPTIONS.map((opt) => ({ value: opt, label: opt }))}
+                />
               </div>
               <div>
                 <label className="block text-xs text-gray-400 mb-1">Amount</label>

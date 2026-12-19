@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { RefreshCw } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
-import { NetWorthTabs } from "@/components/SectionTabs";
+import { NetWorthTabs, SectionHeader } from "@/components/SectionTabs";
 import MonthDropdown, { useMonthSteps } from "@/components/MonthDropdown";
 import DateField from "@/components/DateField";
 import InvestmentsSection, { type InvestmentsData } from "@/components/InvestmentsSection";
@@ -32,6 +32,12 @@ import type { NetWorthHistory } from "@/lib/netWorth/history";
 import { CACHE_KEYS, readScopedCache, writeScopedCache } from "@/lib/clientCache";
 import { ASSET_CATEGORIES, LIABILITY_CATEGORIES } from "@/lib/constants";
 import { stashConfirm } from "@/components/StashDialog";
+import GlassDropdown, { type GlassDropdownOption } from "@/components/GlassDropdown";
+
+const YES_NO_OPTIONS: GlassDropdownOption[] = [
+  { value: "Yes", label: "Yes" },
+  { value: "No", label: "No" },
+];
 
 type ManualItem = {
   id: string;
@@ -464,10 +470,12 @@ export default function NetWorthPage() {
   return (
     <DashboardLayout>
       <div className="space-y-4">
-        <NetWorthTabs />
-        {/* One line on every phone: the controls shrink, never wrap below the title. */}
-        <div className="flex items-center justify-between gap-2 sm:gap-3">
-          <h1 className="text-2xl font-semibold text-white shrink-0">Net Worth</h1>
+        {/* The switch is centred in the title row; on a phone it has its own
+            row and the title and controls stay on one line below it. */}
+        <SectionHeader
+          tabs={<NetWorthTabs />}
+          left={<h1 className="text-2xl font-semibold text-white shrink-0">Net Worth</h1>}
+          right={
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             {/* An icon on a phone, where the title and month picker need the room. */}
             <button
@@ -483,7 +491,8 @@ export default function NetWorthPage() {
             </button>
             <MonthDropdown />
           </div>
-        </div>
+          }
+        />
 
         {(tableError || expensesError) && (
           <div className="rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 px-4 py-2 text-sm">
@@ -562,20 +571,16 @@ export default function NetWorthPage() {
                     placeholder={manualFormTab === "assets" ? "Primary Residence, Toyota Camry..." : "Chase Freedom, Mortgage..."}
                   />
                 </label>
-                <label className="text-sm text-gray-300">
+                <div className="text-sm text-gray-300">
                   Category
-                  <select
+                  <GlassDropdown
+                    aria-label="Category"
                     value={manualForm.category}
-                    onChange={(e) => setManualForm((prev) => ({ ...prev, category: e.target.value }))}
-                    className="mt-1 w-full rounded-md bg-[#1f1f1f] border border-charcoal-dark px-2 py-1 text-white"
-                  >
-                    {(manualFormTab === "assets" ? ASSET_CATEGORIES : LIABILITY_CATEGORIES).map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    onChange={(category) => setManualForm((prev) => ({ ...prev, category }))}
+                    options={(manualFormTab === "assets" ? ASSET_CATEGORIES : LIABILITY_CATEGORIES).map((cat) => ({ value: cat, label: cat }))}
+                    className="mt-1"
+                  />
+                </div>
                 <label className="text-sm text-gray-300">
                   Current Value
                   <input
@@ -625,18 +630,17 @@ export default function NetWorthPage() {
                         className="mt-1 w-full rounded-md bg-[#1f1f1f] border border-charcoal-dark px-2 py-1 text-white"
                       />
                     </label>
-                    <label className="text-sm text-gray-300">
+                    <div className="text-sm text-gray-300">
                       Debt Financed?
-                      <select
+                      <GlassDropdown
+                        aria-label="Debt financed?"
                         value={manualForm.details.debtFinanced ?? ""}
-                        onChange={(e) => setDetailField("debtFinanced", e.target.value)}
-                        className="mt-1 w-full rounded-md bg-[#1f1f1f] border border-charcoal-dark px-2 py-1 text-white"
-                      >
-                        <option value="">Select</option>
-                        <option value="Yes">Yes</option>
-                        <option value="No">No</option>
-                      </select>
-                    </label>
+                        onChange={(value) => setDetailField("debtFinanced", value)}
+                        placeholder="Select"
+                        options={YES_NO_OPTIONS}
+                        className="mt-1"
+                      />
+                    </div>
                     <label className="text-sm text-gray-300 md:col-span-2">
                       Remaining Auto Loan Balance
                       <input
@@ -674,18 +678,17 @@ export default function NetWorthPage() {
                         className="mt-1 w-full rounded-md bg-[#1f1f1f] border border-charcoal-dark px-2 py-1 text-white"
                       />
                     </label>
-                    <label className="text-sm text-gray-300">
+                    <div className="text-sm text-gray-300">
                       Mortgage Financed?
-                      <select
+                      <GlassDropdown
+                        aria-label="Mortgage financed?"
                         value={manualForm.details.mortgageFinanced ?? ""}
-                        onChange={(e) => setDetailField("mortgageFinanced", e.target.value)}
-                        className="mt-1 w-full rounded-md bg-[#1f1f1f] border border-charcoal-dark px-2 py-1 text-white"
-                      >
-                        <option value="">Select</option>
-                        <option value="Yes">Yes</option>
-                        <option value="No">No</option>
-                      </select>
-                    </label>
+                        onChange={(value) => setDetailField("mortgageFinanced", value)}
+                        placeholder="Select"
+                        options={YES_NO_OPTIONS}
+                        className="mt-1"
+                      />
+                    </div>
                     <label className="text-sm text-gray-300 md:col-span-2">
                       Remaining Mortgage Balance
                       <input

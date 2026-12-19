@@ -9,6 +9,7 @@ import { useRefresh } from "@/contexts/RefreshContext";
 import { EXPENSE_CATEGORIES } from "@/lib/constants";
 import { fmtWhen } from "@/lib/emailSyncLabels";
 import { stashAlert, stashConfirm } from "@/components/StashDialog";
+import GlassDropdown, { type GlassDropdownOption } from "@/components/GlassDropdown";
 
 type Alias = { key: string; exampleRaw: string; lastSeenAt: string | null };
 type Merchant = {
@@ -62,6 +63,13 @@ const MODE_LABELS: Record<Merchant["mode"], string> = {
   ask_all: "Ask, any category",
   skip: "Don't record — I log these myself",
 };
+const MODE_OPTIONS: GlassDropdownOption[] = (Object.keys(MODE_LABELS) as Merchant["mode"][]).map((k) => ({
+  value: k,
+  label: MODE_LABELS[k],
+}));
+const CATEGORY_OPTIONS: GlassDropdownOption[] = EXPENSE_CATEGORIES.map((c) => ({ value: c, label: c }));
+const GUESS_OPTIONS: GlassDropdownOption[] = [{ value: "", label: "No guess" }, ...CATEGORY_OPTIONS];
+const REFILE_OPTIONS: GlassDropdownOption[] = EXPENSE_CATEGORIES.map((c) => ({ value: c, label: `Re-file all as ${c}` }));
 
 /**
  * Merchant rules (plan §5.5, §5.10). Editing a rule never touches past rows;
@@ -288,7 +296,8 @@ export default function RulesPage() {
                 </li>
   );
 
-  const select = "rounded-md bg-[#1f1f1f] border border-charcoal-dark px-2 py-1.5 text-sm text-white";
+  /** Width of a dropdown in the merchant editor; full width on a phone. */
+  const select = "w-full sm:w-48";
 
   return (
     <DashboardLayout>
@@ -373,13 +382,15 @@ export default function RulesPage() {
                       </label>
 
                       <div className="flex gap-2 flex-wrap items-end">
-                        <label>
+                        <div>
                           <span className="block text-xs text-gray-400 mb-1">Rule</span>
-                          <select
+                          <GlassDropdown
+                            aria-label="Rule"
                             value={m.mode}
-                            className={select}
-                            onChange={(e) => {
-                              const mode = e.target.value as Merchant["mode"];
+                            options={MODE_OPTIONS}
+                            className="w-full sm:w-64"
+                            onChange={(value) => {
+                              const mode = value as Merchant["mode"];
                               if (mode === "auto") {
                                 void save(m, { mode, category: m.category ?? m.defaultCategory ?? EXPENSE_CATEGORIES[0] });
                               } else if (mode === "ask_shortlist") {
@@ -389,42 +400,31 @@ export default function RulesPage() {
                                 void save(m, { mode });
                               }
                             }}
-                          >
-                            {(Object.keys(MODE_LABELS) as Merchant["mode"][]).map((k) => (
-                              <option key={k} value={k}>
-                                {MODE_LABELS[k]}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                          />
+                        </div>
                         {m.mode === "auto" && (
-                          <label>
+                          <div>
                             <span className="block text-xs text-gray-400 mb-1">Category</span>
-                            <select value={m.category ?? ""} className={select} onChange={(e) => void save(m, { category: e.target.value })}>
-                              {EXPENSE_CATEGORIES.map((c) => (
-                                <option key={c} value={c}>
-                                  {c}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
+                            <GlassDropdown
+                              aria-label="Category"
+                              value={m.category ?? ""}
+                              options={CATEGORY_OPTIONS}
+                              className={select}
+                              onChange={(category) => void save(m, { category })}
+                            />
+                          </div>
                         )}
                         {m.mode !== "skip" && (
-                        <label>
+                        <div>
                           <span className="block text-xs text-gray-400 mb-1">Guess (pre-selected, counts unconfirmed)</span>
-                          <select
+                          <GlassDropdown
+                            aria-label="Guess"
                             value={m.defaultCategory ?? ""}
+                            options={GUESS_OPTIONS}
                             className={select}
-                            onChange={(e) => void save(m, { defaultCategory: e.target.value || null })}
-                          >
-                            <option value="">No guess</option>
-                            {EXPENSE_CATEGORIES.map((c) => (
-                              <option key={c} value={c}>
-                                {c}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                            onChange={(value) => void save(m, { defaultCategory: value || null })}
+                          />
+                        </div>
                         )}
                       </div>
                       {m.paysYou && (
@@ -470,20 +470,18 @@ export default function RulesPage() {
                             <li key={a.key} className="flex items-center gap-2 flex-wrap">
                               <code className="text-xs text-gray-300 flex-1 min-w-0 break-all">{a.exampleRaw}</code>
                               {peersOf(m).length > 0 || m.aliases.length > 1 ? (
-                                <select
+                                <GlassDropdown
+                                  aria-label={`Move ${a.exampleRaw} to another merchant`}
                                   value=""
-                                  className={`${select} text-xs`}
-                                  onChange={(e) => e.target.value && void moveAlias(a, e.target.value)}
-                                >
-                                  <option value="">Move to…</option>
-                                  {m.aliases.length > 1 && <option value="__split">Its own merchant</option>}
-                                  {peersOf(m)
-                                    .map((x) => (
-                                      <option key={x.id} value={x.id}>
-                                        {x.displayName}
-                                      </option>
-                                    ))}
-                                </select>
+                                  placeholder="Move to…"
+                                  className="w-40"
+                                  panelMinWidth={220}
+                                  options={[
+                                    ...(m.aliases.length > 1 ? [{ value: "__split", label: "Its own merchant" }] : []),
+                                    ...peersOf(m).map((x) => ({ value: x.id, label: x.displayName })),
+                                  ]}
+                                  onChange={(value) => value && void moveAlias(a, value)}
+                                />
                               ) : null}
                             </li>
                           ))}
@@ -491,28 +489,24 @@ export default function RulesPage() {
                       </div>
 
                       <div className="flex gap-2 flex-wrap items-center pt-1 border-t border-charcoal-dark">
-                        <select
+                        <GlassDropdown
+                          aria-label="Apply to past transactions"
                           value=""
-                          className={`${select} mt-3`}
-                          onChange={(e) => e.target.value && void applyToPast(m, e.target.value)}
-                        >
-                          <option value="">Apply to past transactions…</option>
-                          {EXPENSE_CATEGORIES.map((c) => (
-                            <option key={c} value={c}>
-                              Re-file all as {c}
-                            </option>
-                          ))}
-                        </select>
+                          placeholder="Apply to past transactions…"
+                          className={`${select} mt-3 sm:w-60`}
+                          options={REFILE_OPTIONS}
+                          onChange={(value) => value && void applyToPast(m, value)}
+                        />
                         {peersOf(m).length > 0 && (
-                          <select value="" className={`${select} mt-3`} onChange={(e) => e.target.value && void merge(m, e.target.value)}>
-                            <option value="">Merge into…</option>
-                            {peersOf(m)
-                              .map((x) => (
-                                <option key={x.id} value={x.id}>
-                                  {x.displayName}
-                                </option>
-                              ))}
-                          </select>
+                          <GlassDropdown
+                            aria-label="Merge into another merchant"
+                            value=""
+                            placeholder="Merge into…"
+                            className={`${select} mt-3`}
+                            panelMinWidth={220}
+                            options={peersOf(m).map((x) => ({ value: x.id, label: x.displayName }))}
+                            onChange={(value) => value && void merge(m, value)}
+                          />
                         )}
                       </div>
                     </div>

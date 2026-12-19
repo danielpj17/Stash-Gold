@@ -28,7 +28,7 @@ import GlassDropdown, {
   type GlassDropdownOption,
 } from "@/components/GlassDropdown";
 import DashboardLayout from "@/components/DashboardLayout";
-import { NetWorthTabs } from "@/components/SectionTabs";
+import { NetWorthTabs, SectionHeader } from "@/components/SectionTabs";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -1016,12 +1016,15 @@ export default function InvestmentCalculatorPage() {
   // ── Render ────────────────────────────────────────────────────────────────
   return (
     <DashboardLayout>
-      {/* The switch spans the full width, as on Net Worth, so it doesn't
-          move when you change pages. */}
-      <NetWorthTabs />
-      <div className="space-y-6 max-w-6xl mx-auto mt-4">
+      <div className="space-y-6 max-w-6xl mx-auto">
+        {/* The switch is centred in the title row, as on Net Worth. The
+            description sits below the row, not in it, so the row keeps one
+            height on every page. */}
         <div>
-          <h1 className="text-2xl font-semibold text-white">Life-Stage Investment Calculator</h1>
+          <SectionHeader
+            tabs={<NetWorthTabs />}
+            left={<h1 className="text-2xl font-semibold text-white truncate">Life-Stage Planner</h1>}
+          />
           <p className="text-sm text-gray-400 mt-1">
             Model your financial journey across different life stages to see how your wealth grows over time.
           </p>

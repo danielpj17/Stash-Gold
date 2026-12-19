@@ -13,6 +13,9 @@ import { EMAIL_SYNC_CONFIG } from "@/lib/email/config";
 import { amountChangeLabel, fmtCents, fmtDollars } from "@/lib/emailSyncLabels";
 import { stashConfirm } from "@/components/StashDialog";
 import { MAX_SPLIT_LINES, type CategorySplit } from "@/lib/splits";
+import GlassDropdown, { type GlassDropdownOption } from "@/components/GlassDropdown";
+
+const SPLIT_CATEGORY_OPTIONS: GlassDropdownOption[] = EXPENSE_CATEGORIES.map((c) => ({ value: c, label: c }));
 
 type Item = {
   id: string;
@@ -748,26 +751,18 @@ export default function CategorizeItemPage() {
                     <p className="text-xs text-gray-400">Split across categories</p>
                     {splitLines.map((line, i) => (
                       <div key={line.key} className="flex items-center gap-2">
-                        {/* text-base (16px) so iOS doesn't zoom the page when a field is focused. */}
-                        <select
+                        <GlassDropdown
                           aria-label={`Split line ${i + 1} category`}
+                          size="md"
+                          className="min-w-0 flex-1"
+                          placeholder="Category…"
                           value={line.category}
-                          onChange={(e) => {
-                            const category = e.target.value;
+                          options={SPLIT_CATEGORY_OPTIONS}
+                          onChange={(category) => {
                             setSplitLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, category } : l)));
                             setSplitSaved(false);
                           }}
-                          className="min-w-0 flex-1 px-2 py-2 rounded-lg bg-charcoal border border-charcoal-dark text-base text-gray-200 focus:border-accent focus:ring-1 focus:ring-accent outline-none"
-                        >
-                          <option value="" disabled>
-                            Category…
-                          </option>
-                          {EXPENSE_CATEGORIES.map((c) => (
-                            <option key={c} value={c}>
-                              {c}
-                            </option>
-                          ))}
-                        </select>
+                        />
                         <div className="relative w-28 shrink-0">
                           <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-base text-gray-500">
                             $

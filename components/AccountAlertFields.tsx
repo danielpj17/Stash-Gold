@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { FinancialAccount } from "@/lib/accounts";
+import GlassDropdown from "@/components/GlassDropdown";
 import { parserOptions } from "@/lib/email/registry";
 
 /**
@@ -35,31 +36,30 @@ export default function AccountAlertFields({
   const knownSource = !source || parser !== null;
 
   const field = "rounded-md bg-[#1f1f1f] border border-charcoal-dark px-2 py-1.5 text-sm text-white focus:outline-none focus:border-[#50C878]";
+  const dropdown = "w-44";
 
   return (
     <div className="w-full flex flex-wrap items-end gap-2 pl-7 pt-1 text-xs">
-      <label>
+      <div>
         <span className="block text-gray-500 mb-1">Email alerts from</span>
-        <select
+        <GlassDropdown
+          aria-label="Email alerts from"
           value={source}
           disabled={disabled}
-          onChange={(e) => {
-            setSource(e.target.value);
+          onChange={(next) => {
+            setSource(next);
             // A new source never inherits the old bank's Bill Pay role.
             setUnnumbered(false);
-            onPatch({ alertSource: e.target.value || null, ...(e.target.value ? {} : { alertLast4: null, alertForwardedFrom: null }) });
+            onPatch({ alertSource: next || null, ...(next ? {} : { alertLast4: null, alertForwardedFrom: null }) });
           }}
-          className={field}
-        >
-          <option value="">None</option>
-          {options.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label}
-            </option>
-          ))}
-          {!knownSource && <option value={source}>{source}</option>}
-        </select>
-      </label>
+          className={dropdown}
+          options={[
+            { value: "", label: "None" },
+            ...options.map((o) => ({ value: o.id, label: o.label })),
+            ...(knownSource ? [] : [{ value: source, label: source }]),
+          ]}
+        />
+      </div>
 
       {parser?.accountKey === "last4" && (
         <label>
@@ -113,39 +113,39 @@ export default function AccountAlertFields({
       )}
 
       {account.kind === "credit_card" && (
-        <label title="The card's &quot;payment received&quot; email never says which account paid. With this set, it becomes a complete transfer by itself.">
+        <div title="The card's &quot;payment received&quot; email never says which account paid. With this set, it becomes a complete transfer by itself.">
           <span className="block text-gray-500 mb-1">Payments come from</span>
-          <select
+          <GlassDropdown
+            aria-label="Payments come from"
             value={account.paymentsFromAccountId ?? ""}
             disabled={disabled}
-            onChange={(e) => onPatch({ paymentsFromAccountId: e.target.value || null })}
-            className={field}
-          >
-            <option value="">Ask each time</option>
-            {accounts
-              .filter((a) => a.id !== account.id && !a.isDeleted)
-              .map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-          </select>
-        </label>
+            onChange={(next) => onPatch({ paymentsFromAccountId: next || null })}
+            className={dropdown}
+            options={[
+              { value: "", label: "Ask each time" },
+              ...accounts
+                .filter((a) => a.id !== account.id && !a.isDeleted)
+                .map((a) => ({ value: a.id, label: a.name })),
+            ]}
+          />
+        </div>
       )}
 
       {source && (
-        <label>
+        <div>
           <span className="block text-gray-500 mb-1">If nobody answers</span>
-          <select
+          <GlassDropdown
+            aria-label="If nobody answers"
             value={account.unattendedAction}
             disabled={disabled}
-            onChange={(e) => onPatch({ unattendedAction: e.target.value })}
-            className={field}
-          >
-            <option value="keep_in_review">Keep waiting</option>
-            <option value="auto_guess">File as the guess</option>
-          </select>
-        </label>
+            onChange={(next) => onPatch({ unattendedAction: next })}
+            className={dropdown}
+            options={[
+              { value: "keep_in_review", label: "Keep waiting" },
+              { value: "auto_guess", label: "File as the guess" },
+            ]}
+          />
+        </div>
       )}
     </div>
   );

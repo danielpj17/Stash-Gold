@@ -12,10 +12,8 @@ type Tab = { href: string; label: string; badge?: number | null };
  * so each page keeps its own URL, and the tab bar's section stays lit on
  * both.
  *
- * Always the first thing on the page, at the left of the full content
- * width, never inside a page's narrower centred column: the pages of one
- * section are different widths, and the switch must not jump sideways
- * when you change between them.
+ * Placed by `SectionHeader`, centred in the page's title row, so it sits in
+ * the same spot on every page of a section however wide the page is.
  */
 function SectionTabs({ tabs, label }: { tabs: Tab[]; label: string }) {
   const pathname = usePathname();
@@ -71,5 +69,39 @@ export function NetWorthTabs() {
         { href: "/investment-calculator", label: "Planner" },
       ]}
     />
+  );
+}
+
+/**
+ * A section page's title row with its switch in the middle: `left` (the
+ * title) and `right` (the page's controls) either side.
+ *
+ * From xl it is one row, a grid of 1fr | auto | 1fr, so the switch is at the
+ * exact centre of the row whatever the sides hold. Every row it is used in
+ * is centred in the content area (full width, or a page's `mx-auto`
+ * column), so the switch lands in the same place on each page, and the
+ * row's fixed minimum height keeps it at the same height too. (The page
+ * always reserves room for a scrollbar, `scrollbar-gutter` in globals.css,
+ * or a long page would sit half a scrollbar left of a short one.) Narrower,
+ * there is no room beside a title: the switch gets its own centred row
+ * above the title and controls. `wrap` lets a busy page (Reconcile) put its
+ * title and controls on two lines there instead of squeezing both.
+ */
+export function SectionHeader({ tabs, left, right, wrap = false }: {
+  tabs: React.ReactNode;
+  left?: React.ReactNode;
+  right?: React.ReactNode;
+  wrap?: boolean;
+}) {
+  return (
+    <div className="space-y-3 xl:space-y-0 xl:grid xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] xl:items-center xl:gap-4 xl:min-h-11">
+      <div className="flex justify-center xl:col-start-2 xl:row-start-1">{tabs}</div>
+      {(left || right) && (
+        <div className={`flex items-center justify-between gap-2 sm:gap-3 xl:contents ${wrap ? "flex-wrap" : ""}`}>
+          <div className="min-w-0 xl:col-start-1 xl:row-start-1">{left}</div>
+          <div className="min-w-0 xl:col-start-3 xl:row-start-1 xl:justify-self-end">{right}</div>
+        </div>
+      )}
+    </div>
   );
 }

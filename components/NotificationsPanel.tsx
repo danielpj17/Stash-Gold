@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import GlassDropdown from "@/components/GlassDropdown";
 import { Bell, BellOff, Loader2, Send } from "lucide-react";
 
 type Prefs = { accounts: Array<{ id: string; name: string; enabled: boolean }> };
@@ -304,18 +305,16 @@ export default function NotificationsPanel() {
           <label htmlFor="answer-timeout" className="block text-xs text-gray-400 mt-3 mb-1.5">
             If nobody answers within (shared by both of you)
           </label>
-          <select
+          <GlassDropdown
             id="answer-timeout"
-            value={timeout}
-            onChange={(e) => void saveTimeout(Number(e.target.value))}
-            className="rounded-md bg-[#1f1f1f] border border-charcoal-dark px-3 py-2 text-sm text-white focus:outline-none focus:border-[#50C878]"
-          >
-            {[2, 6, 12, 24, 48, 72, 168].map((h) => (
-              <option key={h} value={h}>
-                {h < 48 ? `${h} hours` : `${h / 24} days`}
-              </option>
-            ))}
-          </select>
+            value={timeout === null ? "" : String(timeout)}
+            onChange={(value) => void saveTimeout(Number(value))}
+            options={[2, 6, 12, 24, 48, 72, 168].map((h) => ({
+              value: String(h),
+              label: h < 48 ? `${h} hours` : `${h / 24} days`,
+            }))}
+            className="w-40"
+          />
           <p className="text-xs text-gray-500 mt-1.5">
             …each account follows its own setting in Reconcile → Accounts: keep waiting, or file it as the guess.
           </p>

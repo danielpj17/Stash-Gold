@@ -11,6 +11,7 @@ import { isDemo } from "@/lib/demo";
 import { clearPendingLink, openPlaidLink, savePendingLink } from "@/lib/plaidLink";
 import { PLAID_USE_CASE } from "@/lib/plaidSignup";
 import { stashAlert, stashConfirm } from "@/components/StashDialog";
+import GlassDropdown from "@/components/GlassDropdown";
 
 type FeedAccount = {
   accountId: string;
@@ -572,22 +573,20 @@ export default function BankConnectionsPanel() {
                       </span>
                     )}
                   </span>
-                  <select
+                  <GlassDropdown
                     value={value}
-                    onChange={(e) => pick(a, e.target.value, item)}
+                    onChange={(next) => pick(a, next, item)}
                     disabled={busy !== null}
                     aria-label={`Stash account for ${a.name}`}
-                    className="bg-[#1A1A1A] border border-charcoal-dark rounded-md px-2 py-1 text-sm text-gray-200 max-w-[14rem]"
-                  >
-                    <option value="">{isInvestment(a) ? "Net Worth only" : "Choose a Stash account…"}</option>
-                    {activeAccounts.map((fa) => (
-                      <option key={fa.id} value={fa.id}>
-                        {fa.name}
-                      </option>
-                    ))}
-                    <option value={NEW}>+ Add to Stash as a new account</option>
-                    <option value={SKIP}>Don&apos;t import</option>
-                  </select>
+                    className="w-56 max-w-full"
+                    panelMinWidth={260}
+                    options={[
+                      { value: "", label: isInvestment(a) ? "Net Worth only" : "Choose a Stash account…" },
+                      ...activeAccounts.map((fa) => ({ value: fa.id, label: fa.name })),
+                      { value: NEW, label: "+ Add to Stash as a new account" },
+                      { value: SKIP, label: "Don't import" },
+                    ]}
+                  />
                   {linkedLive && (
                     <button
                       type="button"
@@ -880,15 +879,16 @@ function OwnKeys({
           className="w-full bg-[#1A1A1A] border border-charcoal-dark rounded-md px-2 py-1.5 text-gray-200"
         />
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <GlassDropdown
             value={env}
-            onChange={(e) => setEnv(e.target.value === "sandbox" ? "sandbox" : "production")}
+            onChange={(next) => setEnv(next === "sandbox" ? "sandbox" : "production")}
             aria-label="Plaid environment"
-            className="bg-[#1A1A1A] border border-charcoal-dark rounded-md px-2 py-1.5 text-gray-200"
-          >
-            <option value="production">Production (real banks)</option>
-            <option value="sandbox">Sandbox (Plaid&apos;s test bank)</option>
-          </select>
+            className="w-60"
+            options={[
+              { value: "production", label: "Production (real banks)" },
+              { value: "sandbox", label: "Sandbox (Plaid's test bank)" },
+            ]}
+          />
           <button
             type="submit"
             disabled={disabled || !clientId.trim() || !secret.trim()}

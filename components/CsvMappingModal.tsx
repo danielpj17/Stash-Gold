@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import GlassDropdown from "@/components/GlassDropdown";
 import { Loader2 } from "lucide-react";
 import { modalDragHandleProps } from "@/lib/modalBehavior";
 import type { FinancialAccount, StoredCsvProfile } from "@/lib/accounts";
@@ -305,22 +306,17 @@ export default function CsvMappingModal({
                   <tr>
                     {Array.from({ length: columnCount }).map((_, index) => (
                       <th key={index} className="p-1 align-top text-left">
-                        <select
+                        <GlassDropdown
                           value={roleForColumn(profile, index)}
-                          onChange={(e) =>
+                          onChange={(value) =>
                             setProfile((prev) =>
-                              prev ? assignRole(prev, index, e.target.value as ColumnRole) : prev,
+                              prev ? assignRole(prev, index, value as ColumnRole) : prev,
                             )
                           }
                           aria-label={`Role for column ${index + 1}`}
-                          className="w-full rounded bg-[#1f1f1f] border border-charcoal-dark px-1.5 py-1 text-white focus:outline-none focus:border-[#50C878]"
-                        >
-                          {ROLE_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                          options={ROLE_OPTIONS}
+                          panelMinWidth={160}
+                        />
                         {profile.sampleHeaders[index] && (
                           <div className="mt-1 text-gray-500 truncate max-w-[10rem]">
                             {profile.sampleHeaders[index]}

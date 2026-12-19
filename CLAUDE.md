@@ -31,7 +31,8 @@ the bank feed's mapping, decisions, balances and investment holdings
 status's tallies (`lib/syncStatus.test.ts`), the dashboard's budget-load
 retry rule (`lib/budgetLoad.test.ts`), months, years and budgets across them
 (`lib/period.test.ts`, `lib/budgets.test.ts`), category splits
-(`lib/splits.test.ts`), what the demo refuses
+(`lib/splits.test.ts`), that no page uses a native dropdown or date picker
+(`lib/styleGuide.test.ts`), what the demo refuses
 (`lib/demo.test.ts`) and Net Worth's buckets, history rebuild and chart
 (`lib/netWorth/*.test.ts`);
 everything else is verified manually in the browser. There is **no ESLint**
@@ -709,9 +710,12 @@ navs, so they can't disagree about where a page belongs:
   Worth + the Planner (`/investment-calculator`). Each page shows a two-way
   switch at the top (`ReviewTabs`, `NetWorthTabs` in
   `components/SectionTabs.tsx`); the section stays lit on both. The switch
-  sits at the left of the full content width, never inside a page's narrow
-  centred column, so it doesn't jump sideways between pages of different
-  widths. **Settings** also lights on `/rules` and
+  is centred in the page's title row (`SectionHeader`: a 1fr | auto | 1fr
+  grid from xl, its own centred row above the title on narrower screens),
+  so it lands in exactly the same place on every page. That holds because
+  each title row is centred in the content area (full width or a page's
+  `mx-auto` column), the row has a fixed minimum height, and `html` keeps a
+  `scrollbar-gutter` so a long page isn't narrower than a short one. **Settings** also lights on `/rules` and
   `/sync-status`, which its cards open.
 - The **Review badge** is the To categorize count (`/api/categorize?summary=1`,
   `components/useReviewCount.ts`). Every read of that route also runs the
@@ -911,7 +915,8 @@ cash flow), Account Balances by bucket, then the Investments table. On a phone t
   `computeAccountBalances`' choice of source); a brokerage-fed account by
   `plaid_investment_values`; a manual item counts from its acquisition date.
   Flat before an account's first known movement, at most 3 years back.
-  Rebuilt days are drawn lighter and say "Estimated". A snapshot day shows the
+  The chart draws rebuilt and recorded days alike, one line with no "Estimated"
+  mark (the user's choice; `recorded` is still on each point). A snapshot day shows the
   snapshot whole; today is always today's (live) figures.
 - Cash flow and savings rate come from `summarizeCashFlow`
   (`services/netWorthService.ts`) over the month's cached rows. The tile's
@@ -1088,3 +1093,10 @@ transaction time (a whole chunk shares one value). Both read sites order by
 Tailwind CSS, custom dark theme — charcoal (`#1A1A1A`) background, green
 (`#50C878`) accent. Alternating tile rows use `#2C2C2C`. Tokens in
 `tailwind.config.ts`.
+
+**Never a native `<select>` or `<input type="date">`.** Their popups are
+browser chrome and can't be themed, so they look pasted-in. Every dropdown is
+`GlassDropdown` (`size="md"` beside a `px-3 py-2` input; `placeholder` for a
+"Choose…" prompt; `value=""` + `placeholder` for an action menu like "Merge
+into…"), every date `DateField`. `lib/styleGuide.test.ts` fails `npm test` on
+either, so a new one can't slip in.
