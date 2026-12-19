@@ -14,7 +14,8 @@
     "email:post": "node scripts/post-test-email.mjs",
     "email:export": "vite-node -c vitest.config.mts scripts/export-email-fixture.ts",
     "email:reparse": "vite-node -c vitest.config.mts scripts/reparse-email-events.ts",
-    "email:link-venmo-payers": "vite-node -c vitest.config.mts scripts/link-venmo-payers.ts"
+    "email:link-venmo-payers": "vite-node -c vitest.config.mts scripts/link-venmo-payers.ts",
+    "email:fix-venmo-feed-payers": "vite-node -c vitest.config.mts scripts/fix-venmo-feed-payers.ts"
   },
   "dependencies": {
     "@auth/neon-adapter": "^1.11.3",

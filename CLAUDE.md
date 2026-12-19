@@ -561,8 +561,12 @@ rationale: `docs/plaid-setup.md`.
   account is never "a bank paying Venmo" (that would be Venmo → Venmo). A
   Venmo↔bank move seen from both ends, each knowing only its own side, fills
   the one waiting half (`waitingVenmoHalf`: within `postedSummaryMatchDays`,
-  exactly one, emails too). The wording is unverified against real Plaid
-  Venmo lines.
+  exactly one, emails too). A real Plaid Venmo line reads `Jane Doe "note"`
+  in `name` and `original_description`: the quoted note is the memo, never
+  part of the person (mapper v4, `splitVenmoNote`), or every note would be a
+  new merchant and no rule or Income switch would reach it
+  (`scripts/fix-venmo-feed-payers.ts` repaired v3's). The cash-out / add
+  money wording is still unverified.
 - **Bank balances are the balance** for every account a connection feeds
   (`lib/plaid/balances.ts`, migration 012). Stored on `plaid_accounts` after
   every sync (`refreshBalances`, `/accounts/get`, free) and on each Settings

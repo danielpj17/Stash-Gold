@@ -915,8 +915,10 @@ a left rule instead of a label on every tile. History rows need no labels.
   a press always brings rows in. The old separate "Load older matched rows"
   button and its "shown since <date>" line are gone. On All, older rows are
   looked for on the account filter's account, or on any.
-- Rows are `HistoryRow`: one line from md up (what was recorded, the bank
-  line, account or category, date, one amount, ⋮), two on a phone. Disconnect
+- Rows are `HistoryRow`: one line from md up (one amount first, right-aligned
+  so the cents line up down the list, then what was recorded, the bank line,
+  account or category, date, ⋮), two on a phone beside the amount. Waiting for
+  the bank rows lead with the amount the same way. Disconnect
   and Reopen live in the ⋮ instead of an orange icon on every row. A grouped
   transfer's ⋮ has one Disconnect per leg.
 

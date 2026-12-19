@@ -32,7 +32,7 @@ import type { ParsedAlert } from "@/lib/email/types";
  * Bump PLAID_MAPPER_VERSION on ANY behaviour change: it is stored per event
  * (email_events.parser_version), so a re-read is traceable.
  */
-export const PLAID_MAPPER_VERSION = 3;
+export const PLAID_MAPPER_VERSION = 4;
 
 export type MapOptions = {
   /** The Stash account this line feeds is a Venmo account (decide.ts `isVenmoAccount`). */
@@ -121,11 +121,34 @@ const VENMO_BANK_MOVE =
 /** "Payment to Jane Doe", "VENMO * FROM JANE DOE" → "Jane Doe". */
 const PAYMENT_PREFIX = /^(?:venmo\b[\s*:-]*)?(?:(?:payment|paid|pmt|money)\s+)?(?:to|from)\s+/i;
 
-/** The person a Venmo line is to or from: the first field that names someone other than Venmo. */
-function venmoPerson(tx: PlaidTransaction): string | null {
+/**
+ * Real Plaid Venmo lines put the note the sender typed after the name, in
+ * double quotes, in both `name` and `original_description`:
+ *   Jane Doe "Pay period ending 11/27"
+ * The quoted part is the note, never part of the person (version 4). Before
+ * that, every note made a new "person", so "Always file <name> this way" and
+ * Record as Income never applied to a feed line. The closing quote may be
+ * missing when Plaid cuts a long note short.
+ */
+const QUOTED_NOTE = /^(.*?)\s*["“]([\s\S]*?)["”]?\s*$/;
+
+export function splitVenmoNote(text: string): { name: string; note: string | null } {
+  const m = QUOTED_NOTE.exec(text);
+  if (!m || !m[1].trim()) return { name: text, note: null };
+  const note = m[2].replace(/\s+/g, " ").trim().slice(0, 200);
+  return { name: m[1], note: note || null };
+}
+
+/**
+ * The person a Venmo line is to or from — the first field that names someone
+ * other than Venmo — and the note that came with it.
+ */
+function venmoPerson(tx: PlaidTransaction): { person: string; note: string | null } | null {
   for (const raw of [tx.merchant_name, tx.name, tx.original_description]) {
-    const name = cleanName(String(raw ?? "").replace(/\s+/g, " ").trim().replace(PAYMENT_PREFIX, ""));
-    if (name && !isVenmoKey(merchantKey(name))) return name.slice(0, 120);
+    const text = String(raw ?? "").replace(/\s+/g, " ").trim().replace(PAYMENT_PREFIX, "");
+    const { name: rawName, note } = splitVenmoNote(text);
+    const name = cleanName(rawName);
+    if (name && !isVenmoKey(merchantKey(name))) return { person: name.slice(0, 120), note };
   }
   return null;
 }
@@ -158,7 +181,8 @@ function venmoLine(
       merchantRaws: ["Venmo transfer"],
     };
   }
-  const person = venmoPerson(tx);
+  const found = venmoPerson(tx);
+  const person = found?.person ?? null;
   const merchantRaw = person ?? (out ? "Venmo payment" : "Venmo payment received");
   return {
     alert: {
@@ -167,6 +191,8 @@ function venmoLine(
       kind: out ? "payment_sent" : "payment_received",
       merchantRaw,
       ...(person ? { counterparty: person } : {}),
+      // The note is the description, as on Venmo's receipt (decide.ts `describe`).
+      ...(found?.note ? { memo: found.note } : {}),
     },
     merchantRaws: [merchantRaw],
   };

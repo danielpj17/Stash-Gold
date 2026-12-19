@@ -141,6 +141,27 @@ describe("reading a Venmo account's line", () => {
     expect(anonymous.counterparty).toBeUndefined();
   });
 
+  it("keeps the note out of the person: Plaid's real shape is Name \"note\"", () => {
+    const real = 'Jane Doe "Pay period ending 11/27"';
+    const alert = venmoAlert(tx({ amount: -250, name: real, original_description: real }));
+    expect(alert).toMatchObject({
+      kind: "payment_received",
+      merchantRaw: "Jane Doe",
+      counterparty: "Jane Doe",
+      memo: "Pay period ending 11/27",
+    });
+    // Every note from one person is that one person's merchant key.
+    const other = venmoAlert(tx({ amount: -40, name: 'Jane Doe "Thank you!"' }));
+    expect(merchantKey(other.merchantRaw)).toBe(merchantKey(alert.merchantRaw));
+  });
+
+  it("reads a note Plaid cut short, with no closing quote", () => {
+    expect(venmoAlert(tx({ name: 'Jane Doe "Thank you for your help!!! You can' }))).toMatchObject({
+      counterparty: "Jane Doe",
+      memo: "Thank you for your help!!! You can",
+    });
+  });
+
   it("is a transfer when Venmo moves money to or from a bank", () => {
     expect(venmoAlert(tx({ name: "Standard transfer", amount: 100 }))).toMatchObject({ kind: "transfer", transferDirection: "out", merchantRaw: "Venmo transfer" });
     expect(venmoAlert(tx({ name: "Add money from bank", amount: -50 }))).toMatchObject({ kind: "transfer", transferDirection: "in" });
@@ -238,6 +259,21 @@ describe("money a person sends you, from the bank feed", () => {
       reviewStatus: "confirmed",
       description: "Paycheck",
     });
+  });
+
+  it("a payment with a note still reaches the person switched to Income", () => {
+    const real = 'Jane Doe "Payroll and Christmas!"';
+    const alert = venmoAlert(tx({ amount: -300, name: real, original_description: real }));
+    // The pipeline looks the merchant up by this key; it must be the person's.
+    expect(merchantKey(alert.merchantRaw)).toBe(merchantKey("Jane Doe"));
+    const plan = decide(ctxFor(alert, VENMO_B, [], { merchant: rule({ displayName: "Paycheck", moneyInAsIncome: true }) }));
+    expect(plan).toMatchObject({ action: "create", reason: "money_in_as_income" });
+    expect(plan.action === "create" && plan.transactions[0]).toMatchObject({ kind: "income", description: "Paycheck" });
+  });
+
+  it("a payback's description is the note typed in Venmo", () => {
+    const plan = decide(ctxFor(venmoAlert(tx({ amount: -20, name: 'Jane Doe "Oil change"' })), VENMO_B, []));
+    expect(plan.action === "create" && plan.transactions[0]).toMatchObject({ kind: "transfer", description: "Oil change" });
   });
 
   it("an Income payment the email already recorded isn't doubled by the feed line", () => {

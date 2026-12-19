@@ -697,8 +697,9 @@ function SeeMoreButton({
 }
 
 /**
- * One finished row in a history list (Matched, Closed without a match): what
- * was recorded, the bank line, its account and date, one amount, and a ⋮ that
+ * One finished row in a history list (Matched, Closed without a match): one
+ * amount (leftmost, right-aligned so the cents line up down the list), what
+ * was recorded, the bank line, its account and date, and a ⋮ that
  * holds Disconnect. The old tiles printed the amount, date and account twice
  * and put an orange disconnect icon on every row.
  *
@@ -732,6 +733,7 @@ function HistoryRow({
   return (
     <div className="rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-1.5">
       <div className="flex items-center gap-2">
+        <span className="shrink-0 w-[5.5rem] pr-1 text-right text-sm text-gray-200 tabular-nums">{amount}</span>
         <div className="min-w-0 flex-1 grid gap-x-3 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_8.5rem_4.75rem] md:items-center">
           <div className="min-w-0 truncate text-sm">{lead}</div>
           <div className="flex min-w-0 items-center gap-1 text-xs md:text-sm text-gray-400 md:text-gray-300">
@@ -743,7 +745,6 @@ function HistoryRow({
           <div className="hidden md:block min-w-0 truncate text-xs text-gray-400">{meta}</div>
           <div className="hidden md:block text-xs text-gray-400 tabular-nums">{date}</div>
         </div>
-        <span className="shrink-0 w-[5.5rem] text-right text-sm text-gray-200 tabular-nums">{amount}</span>
         {menu}
       </div>
       {below}
@@ -6175,6 +6176,9 @@ export default function ReconcilePage() {
                         key={`${entry.id}-${index}`}
                         className="rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-1.5 flex items-center gap-2"
                       >
+                        <span className="shrink-0 w-[5.5rem] pr-1 text-right text-gray-200 tabular-nums">
+                          {fmtMoney(entry.amount)}
+                        </span>
                         <div className="min-w-0 flex-1 md:grid md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.1fr)_4.75rem] md:gap-3 md:items-center">
                           <div className="min-w-0 truncate">
                             <span className={entry.source === "Expenses" ? "text-green-300" : "text-blue-300"}>
@@ -6189,9 +6193,6 @@ export default function ReconcilePage() {
                           </div>
                           <div className="hidden md:block text-xs text-gray-400 tabular-nums">{fmtDate(entry.day)}</div>
                         </div>
-                        <span className="shrink-0 w-[5.5rem] text-right text-gray-200 tabular-nums">
-                          {fmtMoney(entry.amount)}
-                        </span>
                         <RowActionMenu
                           aria-label="More actions for this entry"
                           busy={keepBusyEntryId === entry.id}
@@ -6346,14 +6347,14 @@ export default function ReconcilePage() {
                                       key={idForTx(leg.bankTransaction)}
                                       className="flex items-center gap-3 border-l-2 border-charcoal-dark pl-2 text-xs text-gray-400"
                                     >
+                                      <span className="shrink-0 w-[4.625rem] text-right tabular-nums">
+                                        {fmtMoney(leg.bankTransaction.amount)}
+                                      </span>
                                       <div className="min-w-0 flex-1 truncate">
                                         <BankLineDescription tx={leg.bankTransaction} className="truncate text-gray-300" />
                                       </div>
                                       <span className="shrink-0">{labelFor(leg.bankTransaction.accountName)}</span>
                                       <span className="shrink-0 tabular-nums">{fmtDate(leg.bankTransaction.date)}</span>
-                                      <span className="shrink-0 w-[5.5rem] text-right tabular-nums">
-                                        {fmtMoney(leg.bankTransaction.amount)}
-                                      </span>
                                       <span className="shrink-0 w-7" aria-hidden />
                                     </div>
                                   ))}
