@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Plus } from "lucide-react";
+import { PlusCircle } from "lucide-react";
 import { isSectionActive, sectionByKey } from "@/components/navSections";
 import { badgeText, useReviewCount } from "@/components/useReviewCount";
 
 /**
  * The installed app's bottom bar: ＋, Review, Budget, Net Worth, Settings,
- * left to right. ＋ sits under the left thumb and opens the Add sheet
+ * left to right. ＋ (a white plus in a circle, the same icon as the
+ * sidebar's Add) sits under the left thumb and opens the Add sheet
  * (Expense or Transfer); the rest are the sections, in the phone's order
  * (the sidebar keeps the computer's). Settings is a tab because the sidebar
  * doesn't exist in the installed app: this bar is the only way there.
@@ -28,11 +29,9 @@ export default function BottomNav({ onAdd }: { onAdd: () => void }) {
         type="button"
         onClick={onAdd}
         aria-label="Add an expense or transfer"
-        className="flex items-center justify-center p-3"
+        className="flex items-center justify-center p-4 text-white hover:text-gray-200 transition-colors"
       >
-        <span className="flex items-center justify-center w-10 h-10 rounded-full bg-[#50C878] text-white shadow">
-          <Plus className="w-6 h-6" strokeWidth={2.5} />
-        </span>
+        <PlusCircle className="w-7 h-7" />
       </button>
       {PHONE_ORDER.map((section) => {
         const { href, icon: Icon, label, key } = section;

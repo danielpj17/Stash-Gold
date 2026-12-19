@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { Menu, Plus } from "lucide-react";
+import { Menu, PlusCircle } from "lucide-react";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { NAV_SECTIONS, isSectionActive } from "@/components/navSections";
 import { badgeText, useReviewCount } from "@/components/useReviewCount";
@@ -98,7 +98,7 @@ export default function Sidebar({ onAdd }: { onAdd: () => void }) {
             collapsed ? "justify-center px-2" : ""
           }`}
         >
-          <Plus className="w-5 h-5 shrink-0" />
+          <PlusCircle className="w-5 h-5 shrink-0" />
           {!collapsed && <span>Add</span>}
         </button>
         {NAV_SECTIONS.map((section) => {

@@ -83,9 +83,10 @@ export default function TransferModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="transfer-modal-title"
-      className="fixed inset-0 z-50 bg-black/60 p-4 flex items-start sm:items-center justify-center overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/60 p-4 flex justify-center overflow-y-auto"
+      style={{ paddingTop: "max(1rem, env(safe-area-inset-top))", paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
     >
-      <div className="w-full max-w-md my-8 rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
+      <div className="w-full max-w-md my-auto rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
         <div
           {...modalDragHandleProps()}
           className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-2"

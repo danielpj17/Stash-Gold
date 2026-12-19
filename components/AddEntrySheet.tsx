@@ -15,7 +15,9 @@ export type AddStage = "choose" | "expense" | "transfer";
  * phone the choice rises from the bottom, beside the thumb that tapped ＋.
  *
  * The expense form is the same `ExpenseForm` as /new-expense; the transfer is
- * the same `TransferModal` New Expense used to open.
+ * the same `TransferModal` New Expense used to open. Both forms sit in the
+ * middle of the screen (`my-auto`, clear of the iPhone's status bar), and a
+ * form taller than the screen scrolls rather than losing its top.
  */
 export default function AddEntrySheet({ stage, onClose, onStage, onTransferSaved }: {
   stage: AddStage;
@@ -55,9 +57,10 @@ export default function AddEntrySheet({ stage, onClose, onStage, onTransferSaved
         role="dialog"
         aria-modal="true"
         aria-labelledby="expense-modal-title"
-        className="fixed inset-0 z-50 bg-black/60 p-4 flex items-start sm:items-center justify-center overflow-y-auto"
+        className="fixed inset-0 z-50 bg-black/60 p-4 flex justify-center overflow-y-auto"
+        style={{ paddingTop: "max(1rem, env(safe-area-inset-top))", paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
       >
-        <div className="w-full max-w-md my-8 rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
+        <div className="w-full max-w-md my-auto rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
           <div
             {...modalDragHandleProps()}
             className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-2"
