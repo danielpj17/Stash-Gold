@@ -70,10 +70,10 @@ export function pendingAmountSuggestions(
     const loggedCents = Math.round(Math.abs(row.amount) * 100);
     if (loggedCents === bankCents) continue; // findMatches' exact branch covers equal amounts
     const tip =
-      (cfg.tipCategories as readonly string[]).includes(row.expenseType) &&
+      cfg.tipCategories.includes(row.expenseType) &&
       bankCents > loggedCents &&
       bankCents <= tipCeilingCents(loggedCents, cfg.csvSuggestMaxIncreasePct, cfg);
-    const hold = row.expenseType === cfg.gasCategory && isGasHold(loggedCents, cfg);
+    const hold = cfg.gasCategories.includes(row.expenseType) && isGasHold(loggedCents, cfg);
     if (!tip && !hold) continue;
 
     out.push({

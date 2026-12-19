@@ -14,7 +14,7 @@
  * count whole, whatever lines are stored.
  */
 
-import { EXPENSE_CATEGORIES } from "./constants";
+import { INCOME, LEGACY_CATEGORY_NAMES } from "./categories";
 
 export type CategorySplit = { category: string; amount: number };
 
@@ -25,9 +25,22 @@ const toCents = (n: number) => Math.round(n * 100);
 const fmt = (cents: number) =>
   "$" + (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/** The categories a split line may use: every expense category, never Income. */
-export function isSplitCategory(category: string): boolean {
-  return (EXPENSE_CATEGORIES as readonly string[]).includes(category);
+/**
+ * The categories a split line may use: the household's active expense
+ * categories (passed by the routes), never Income. Given no list, the 16
+ * Stash always had (tests).
+ */
+export function isSplitCategory(category: string, categories: readonly string[] = LEGACY_CATEGORY_NAMES): boolean {
+  return category !== INCOME && categories.includes(category);
+}
+
+/**
+ * Can a row's lines count, as the budget reads it? Its main category must be
+ * an expense one. Read-side only: what a row may be split INTO was checked
+ * when it was saved, against the household's list at the time.
+ */
+function splittableMain(category: string): boolean {
+  return category.trim() !== "" && category !== INCOME;
 }
 
 /**
@@ -40,8 +53,9 @@ export function isSplitCategory(category: string): boolean {
  */
 export function parseSplits(
   raw: unknown,
-  opts: { total: number; mainCategory: string },
+  opts: { total: number; mainCategory: string; categories?: readonly string[] },
 ): { splits: CategorySplit[] | null } | { error: string } {
+  const allowed = (c: string) => isSplitCategory(c, opts.categories);
   if (raw === undefined || raw === null) return { splits: null };
   if (!Array.isArray(raw)) return { error: "splits must be a list" };
   if (raw.length > MAX_SPLIT_LINES) return { error: `A purchase can be split ${MAX_SPLIT_LINES} ways at most` };
@@ -50,7 +64,7 @@ export function parseSplits(
   for (const line of raw) {
     const rec = line !== null && typeof line === "object" ? (line as Record<string, unknown>) : {};
     const category = typeof rec.category === "string" ? rec.category.trim() : "";
-    if (!isSplitCategory(category)) return { error: "Pick a category for each split line" };
+    if (!allowed(category)) return { error: "Pick a category for each split line" };
     const n = Number(rec.amount);
     if (!Number.isFinite(n) || n <= 0 || n >= 1e9) {
       return { error: `Enter an amount for ${category}` };
@@ -59,7 +73,7 @@ export function parseSplits(
     byCategory.set(category, (byCategory.get(category) ?? 0) + toCents(n));
   }
 
-  if (byCategory.size > 0 && !isSplitCategory(opts.mainCategory)) {
+  if (byCategory.size > 0 && !allowed(opts.mainCategory)) {
     return { error: "Only a purchase can be split, and it needs a main category" };
   }
   const linesCents = [...byCategory.values()].reduce((s, c) => s + c, 0);
@@ -87,7 +101,7 @@ type SplittableRow = { expenseType: string; amount: number; splits?: CategorySpl
 export function categoryShares(row: SplittableRow): CategorySplit[] {
   const main = row.expenseType;
   const lines = (row.splits ?? []).filter((s) => s.category !== main && s.amount > 0);
-  if (lines.length === 0 || !isSplitCategory(main)) return [{ category: main, amount: row.amount }];
+  if (lines.length === 0 || !splittableMain(main)) return [{ category: main, amount: row.amount }];
 
   const totalCents = toCents(row.amount);
   const lineCents = lines.map((s) => toCents(s.amount));

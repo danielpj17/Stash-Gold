@@ -2,6 +2,8 @@ import { randomUUID } from "crypto";
 import { getDefaultAccountId } from "@/lib/accounts";
 import type { Sql } from "@/lib/db";
 import { EMAIL_SYNC_CONFIG } from "@/lib/email/config";
+import { emailCategoryConfig } from "@/lib/categories";
+import { loadActiveCategoryNames, loadCategories } from "@/lib/categoriesDb";
 import { loadScopeTimezone } from "@/lib/email/context";
 import { amountsCompatible } from "@/lib/email/decide";
 import { localDate } from "@/lib/email/occurredAt";
@@ -254,9 +256,12 @@ export async function insertTransaction(
   userId: string,
   input: TransactionInput,
   actorId: string,
-  opts: { source?: TransactionSource; duplicateOf?: string | null } = {},
+  opts: { source?: TransactionSource; duplicateOf?: string | null; needsCategory?: boolean } = {},
 ): Promise<TransactionRow> {
   const id = randomUUID();
+  // An expense whose category the household doesn't have (a Shortcut still
+  // offering one since deleted) waits in To categorize instead.
+  const needsCategory = opts.needsCategory === true && input.kind === "expense";
 
   // An expense with no account contributes to budgets and totals but moves no
   // balance, which is a silent surprise. The iOS Shortcut can't reasonably send
@@ -268,14 +273,15 @@ export async function insertTransaction(
     INSERT INTO transactions (
       id, user_id, entered_by, kind, occurred_at, amount,
       category, description, account, transfer_from, transfer_to,
-      source, duplicate_of
+      source, duplicate_of, review_status
     )
     VALUES (
       ${id}, ${userId}::uuid, ${actorId}::uuid,
       ${input.kind}, ${input.occurredAt}::timestamptz, ${input.amount},
-      ${input.category}, ${input.description}, ${account},
+      ${needsCategory ? null : input.category}, ${input.description}, ${account},
       ${input.transferFrom}, ${input.transferTo},
-      ${opts.source ?? "manual"}, ${opts.duplicateOf ?? null}
+      ${opts.source ?? "manual"}, ${opts.duplicateOf ?? null},
+      ${needsCategory ? "needs_review" : "confirmed"}
     )
   `;
 
@@ -422,6 +428,8 @@ export async function insertOrLinkTransaction(
     input.kind === "transfer" ? Promise.resolve(null) : getDefaultAccountId(sql, userId),
     loadScopeTimezone(sql, userId),
   ]);
+  // Which categories allow a tip or a pump hold is the household's own setting.
+  const linkCfg = { ...EMAIL_SYNC_CONFIG, ...emailCategoryConfig(await loadCategories(sql, userId)) };
 
   const manualCents = Math.round(input.amount * 100);
   const manualAccount = input.kind === "transfer" ? null : input.account ?? defaultAccountId;
@@ -442,7 +450,7 @@ export async function insertOrLinkTransaction(
     }
     const accountOk =
       manualAccount === null || r.account === manualAccount || manualAccount === defaultAccountId;
-    return accountOk && amountsCompatible(manualCents, cents, input.category, r.is_pending);
+    return accountOk && amountsCompatible(manualCents, cents, input.category, r.is_pending, linkCfg);
   });
   if (matches.length !== 1) return plain();
   const match = matches[0];
@@ -536,4 +544,14 @@ export async function insertOrLinkTransaction(
     },
     possibleDuplicateOf: null,
   };
+}
+
+/**
+ * Is an entry's category one this household can file into now? "Income" is
+ * always fine; an expense must name one of its active categories
+ * (lib/categoriesDb.ts). Transfers have none.
+ */
+export async function entryCategoryKnown(sql: Sql, userId: string, input: TransactionInput): Promise<boolean> {
+  if (input.kind !== "expense") return true;
+  return (await loadActiveCategoryNames(sql, userId)).includes(input.category ?? "");
 }

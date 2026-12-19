@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { listAccounts } from "@/lib/accounts";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
-import { insertOrLinkTransaction, parseTransactionInput } from "@/lib/transactions";
+import { entryCategoryKnown, insertOrLinkTransaction, insertTransaction, parseTransactionInput } from "@/lib/transactions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -87,7 +87,17 @@ export async function POST(request: NextRequest) {
     //
     // When email sync is live and a card alert already recorded this purchase,
     // the Shortcut entry answers it instead of adding a second row (plan §5.7).
-    const result = await insertOrLinkTransaction(sql, userId, parsed, actorId, { source: "shortcut" });
+    // A category this household doesn't have — the Shortcut's list is typed
+    // into it, so it can still offer one since renamed or deleted — is not
+    // refused (the person logged real money) and not saved under a dead
+    // name: the expense waits in To categorize for a category.
+    const result = (await entryCategoryKnown(sql, userId, parsed))
+      ? await insertOrLinkTransaction(sql, userId, parsed, actorId, { source: "shortcut" })
+      : {
+          row: await insertTransaction(sql, userId, parsed, actorId, { source: "shortcut", needsCategory: true }),
+          absorbed: null,
+          possibleDuplicateOf: null,
+        };
     const row = result.row;
     return NextResponse.json(
       {

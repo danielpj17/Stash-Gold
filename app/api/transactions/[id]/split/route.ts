@@ -4,6 +4,7 @@ import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { loadMerchantByKey } from "@/lib/email/context";
 import { merchantKey } from "@/lib/email/merchantKey";
 import { decideCategory } from "@/lib/email/rules";
+import { loadActiveCategoryNames } from "@/lib/categoriesDb";
 import type { ParsedAlert } from "@/lib/email/types";
 import { selectTransactionRow } from "@/lib/transactions";
 
@@ -54,7 +55,9 @@ export async function POST(_request: NextRequest, context: { params: Promise<{ i
     }
 
     const key = merchantKey(row.parsed.merchantRaw);
-    const guess = decideCategory(await loadMerchantByKey(sql, userId, key), key);
+    const guess = decideCategory(await loadMerchantByKey(sql, userId, key), key, {
+      categories: await loadActiveCategoryNames(sql, userId),
+    });
     const newId = randomUUID();
     const secondAmount = (row.parsed.amountCents / 100).toFixed(2);
     const occurredAt = row.decision?.summary?.occurredAt ?? new Date().toISOString();

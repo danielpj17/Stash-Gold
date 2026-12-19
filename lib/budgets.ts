@@ -1,5 +1,5 @@
 import type { MonthlyBudgets } from "@/lib/budgetCategoryMigration";
-import { EXPENSE_CATEGORIES } from "@/lib/constants";
+import { LEGACY_CATEGORY_NAMES, categoryInMonth } from "@/lib/categories";
 import { isFullYear, isMonth, monthNumber, monthOf, yearOf } from "@/lib/period";
 
 /**
@@ -14,6 +14,20 @@ const UNKEYED_YEAR = 2026;
 
 type MonthBudget = Record<string, number>;
 
+/**
+ * A household category, as far as budgets care: its name, and the month it
+ * was archived in (lib/categories.ts `categoryInMonth`). Every function below
+ * takes the household's list; given none, it uses the 16 Stash always had.
+ */
+export type BudgetCategoryRef = { name: string; archived?: boolean; archivedMonth?: string | null };
+
+const LEGACY_REFS: BudgetCategoryRef[] = LEGACY_CATEGORY_NAMES.map((name) => ({ name }));
+
+/** The names a month counts: active categories, and archived ones before their archive month. */
+function namesIn(month: string, categories: readonly BudgetCategoryRef[]): string[] {
+  return categories.filter((c) => categoryInMonth(c, month)).map((c) => c.name);
+}
+
 /** Where a month ("2026-03") is stored ("3"). */
 export function budgetKey(month: string): string {
   return yearOf(month) === UNKEYED_YEAR ? String(monthNumber(month)) : month;
@@ -25,12 +39,17 @@ export function monthOfBudgetKey(key: string): string | null {
   return isMonth(key) && yearOf(key) !== UNKEYED_YEAR ? key : null;
 }
 
-/** Every category, 0 where `saved` has none. */
-function filled(saved?: MonthBudget): MonthBudget {
-  return Object.fromEntries(EXPENSE_CATEGORIES.map((cat) => [cat, saved?.[cat] ?? 0]));
+/** Every category in `names`, 0 where `saved` has none. */
+function filled(names: readonly string[], saved?: MonthBudget): MonthBudget {
+  return Object.fromEntries(names.map((cat) => [cat, saved?.[cat] ?? 0]));
 }
 
-function budgetForMonth(month: string, store: MonthlyBudgets): MonthBudget {
+function budgetForMonth(month: string, store: MonthlyBudgets, categories: readonly BudgetCategoryRef[]): MonthBudget {
+  return filled(namesIn(month, categories), savedFor(month, store));
+}
+
+/** The stored budget a month shows: its own, else the one it carries forward. */
+function savedFor(month: string, store: MonthlyBudgets): MonthBudget | undefined {
   const saved = Object.entries(store)
     .filter(([, budget]) => budget !== null && typeof budget === "object")
     .map(([key, budget]) => ({ month: monthOfBudgetKey(key), budget }))
@@ -39,14 +58,14 @@ function budgetForMonth(month: string, store: MonthlyBudgets): MonthBudget {
 
   // Its own, else the last one before it, whatever the year.
   const carried = saved.filter((s) => s.month <= month).at(-1);
-  if (carried) return filled(carried.budget);
+  if (carried) return carried.budget;
 
   // 2026 only: before there were years, a month with nothing earlier wrapped
   // round to December and walked back. Kept so 2026 reads as it always has.
   if (yearOf(month) === UNKEYED_YEAR) {
-    return filled(saved.filter((s) => yearOf(s.month) === UNKEYED_YEAR).at(-1)?.budget);
+    return saved.filter((s) => yearOf(s.month) === UNKEYED_YEAR).at(-1)?.budget;
   }
-  return filled();
+  return undefined;
 }
 
 /**
@@ -55,23 +74,33 @@ function budgetForMonth(month: string, store: MonthlyBudgets): MonthBudget {
  * A Full Year is the sum of what its twelve months show, carried-forward and
  * future ones included, less the months before `firstMonth` (the first
  * transaction): nothing could be spent against those.
+ *
+ * Only the categories the period counts are keys: an archived category
+ * appears in a month before its archive month, never after.
  */
 export function resolveBudget(
   period: string,
   store: MonthlyBudgets | null,
   firstMonth: string | null = null,
+  categories: readonly BudgetCategoryRef[] = LEGACY_REFS,
 ): MonthBudget {
-  if (!store || typeof store !== "object") return filled();
-  if (!isFullYear(period)) return budgetForMonth(period, store);
-
-  const total = filled();
-  for (let m = 1; m <= 12; m += 1) {
-    const month = monthOf(yearOf(period), m);
-    if (firstMonth && month < firstMonth) continue;
-    const budget = budgetForMonth(month, store);
-    for (const cat of EXPENSE_CATEGORIES) total[cat] += budget[cat];
+  const months = isFullYear(period)
+    ? Array.from({ length: 12 }, (_, i) => monthOf(yearOf(period), i + 1))
+    : [period];
+  if (!store || typeof store !== "object") {
+    return filled(categories.filter((c) => months.some((m) => categoryInMonth(c, m))).map((c) => c.name));
   }
-  return total;
+  if (!isFullYear(period)) return budgetForMonth(period, store, categories);
+
+  const total: MonthBudget = {};
+  for (const month of months) {
+    for (const name of namesIn(month, categories)) total[name] ??= 0;
+    if (firstMonth && month < firstMonth) continue;
+    const budget = budgetForMonth(month, store, categories);
+    for (const [cat, amount] of Object.entries(budget)) total[cat] = (total[cat] ?? 0) + amount;
+  }
+  // In the household's order, whatever order the months added them in.
+  return Object.fromEntries(categories.filter((c) => c.name in total).map((c) => [c.name, total[c.name]]));
 }
 
 /** The body of PATCH /api/budget. */
@@ -84,7 +113,9 @@ export type BudgetSave = {
 
 /**
  * One category changed in one month. The month starts from what it shows, so
- * carried-forward categories aren't saved as zeros.
+ * carried-forward categories aren't saved as zeros. Stored amounts for names
+ * not in `categories` are kept too: an archived one gets its budget back when
+ * it's restored, and one your partner added since this page loaded isn't lost.
  *
  * Editing a past year would also move the next January while that still
  * carries forward. So the save pins that January at what it shows now. Until
@@ -96,11 +127,12 @@ export function buildBudgetSave(
   category: string,
   amount: number,
   thisMonth: string,
+  categories: readonly BudgetCategoryRef[] = LEGACY_REFS,
 ): BudgetSave {
-  const save: BudgetSave = { month, budget: { ...budgetForMonth(month, store), [category]: amount } };
+  const save: BudgetSave = { month, budget: { ...savedFor(month, store), ...budgetForMonth(month, store, categories), [category]: amount } };
   const january = monthOf(yearOf(month) + 1, 1);
   if (yearOf(month) < yearOf(thisMonth) && !store[budgetKey(january)]) {
-    save.pin = { month: january, budget: budgetForMonth(january, store) };
+    save.pin = { month: january, budget: { ...savedFor(january, store), ...budgetForMonth(january, store, categories) } };
   }
   return save;
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useState, useMemo, useCallback } from "react";
 import Link from "next/link";
-import { X, Save, Loader2, Plus } from "lucide-react";
+import { X, Save, Loader2, Pencil, Plus } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import CategorizeBanner from "@/components/CategorizeBanner";
 import UnconfirmedChip from "@/components/UnconfirmedChip";
@@ -29,11 +29,9 @@ import { buildBudgetSave, resolveBudget } from "@/lib/budgets";
 import { daysToShow, isFullYear, rowDay, rowInPeriod } from "@/lib/period";
 import { expandSplits } from "@/lib/splits";
 import { backdropDismissProps, modalDragHandleProps } from "@/lib/modalBehavior";
-import {
-  EXPENSE_CATEGORIES,
-  CATEGORY_COLORS,
-  normalizeExpenseCategoryType,
-} from "@/lib/constants";
+import { normalizeExpenseCategoryType } from "@/lib/constants";
+import { INCOME, spendingCategories } from "@/lib/categories";
+import { useCategories } from "@/contexts/CategoriesContext";
 import {
   computeAccountBalances,
   getAccountAnchors,
@@ -81,26 +79,22 @@ function writeBudgetCache(userId: string | null, data: MonthlyBudgets) {
  * Per-category totals. `unconfirmed` is the part of `total` whose category no
  * person chose (email sync, plan D2): it COUNTS in the bar — the budget moves
  * now — and is drawn as a lighter hatched share so the guess is never silent.
+ *
+ * `names` is every category to list (`spendingCategories`), archived ones with
+ * spending in the period included, so no purchase is left out of the total.
  */
-function buildExpenseTotals(rows: SheetRow[]): { category: string; total: number; unconfirmed: number }[] {
-  const byCategory: Record<string, number> = {};
-  const unconfirmed: Record<string, number> = {};
-  EXPENSE_CATEGORIES.forEach((cat) => {
-    byCategory[cat] = 0;
-    unconfirmed[cat] = 0;
-  });
+function buildExpenseTotals(
+  rows: SheetRow[],
+  names: string[],
+): { category: string; total: number; unconfirmed: number }[] {
+  const totals = new Map(names.map((category) => [category, { category, total: 0, unconfirmed: 0 }]));
   rows.forEach((r) => {
-    const cat = normalizeExpenseCategoryType(r.expenseType);
-    if (cat !== "Income" && byCategory[cat] !== undefined) {
-      byCategory[cat] += r.amount;
-      if (isUnconfirmed(r)) unconfirmed[cat] += r.amount;
-    }
+    const entry = totals.get(r.expenseType);
+    if (!entry) return;
+    entry.total += r.amount;
+    if (isUnconfirmed(r)) entry.unconfirmed += r.amount;
   });
-  return EXPENSE_CATEGORIES.map((cat) => ({
-    category: cat,
-    total: byCategory[cat] ?? 0,
-    unconfirmed: unconfirmed[cat] ?? 0,
-  }));
+  return [...totals.values()];
 }
 
 /**
@@ -232,11 +226,13 @@ function ColorSquare({ color }: { color: string }) {
 
 function BudgetRow({
   row,
+  color,
   budget,
   striped,
   onOpen,
 }: {
   row: { category: string; total: number; unconfirmed: number };
+  color: string;
   budget: number;
   striped: boolean;
   onOpen: (category: string) => void;
@@ -261,7 +257,7 @@ function BudgetRow({
       }`}
     >
       <span className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-        <ColorSquare color={CATEGORY_COLORS[row.category] ?? "#888"} />
+        <ColorSquare color={color} />
         <span className="min-w-0 truncate text-gray-300">{row.category}</span>
       </span>
       <span className="text-right text-gray-400 tabular-nums text-xs">{fmtDollars(budget)}</span>
@@ -327,6 +323,7 @@ export default function BudgetPage() {
   const { data: session } = useSession();
   const userId = session?.user?.id ?? null;
   const { activeAccounts, labelFor } = useAccounts();
+  const { categories, colorFor, editable: ownCategories, error: categoriesError } = useCategories();
 
   // Filled from the cache by the layout effect below, before the first paint —
   // not here, where it would differ from the server's render (which can't see
@@ -362,8 +359,8 @@ export default function BudgetPage() {
   );
 
   const budgetGoals = useMemo(
-    () => resolveBudget(selectedMonth, allBudgets, firstMonth),
-    [selectedMonth, allBudgets, firstMonth]
+    () => resolveBudget(selectedMonth, allBudgets, firstMonth, categories),
+    [selectedMonth, allBudgets, firstMonth, categories]
   );
 
   useEffect(() => {
@@ -399,7 +396,8 @@ export default function BudgetPage() {
   }, [refreshKey, userId]);
 
   // The banner shows one error at a time; a budget error takes precedence.
-  const loadError = budgetError ?? error;
+  // Categories matter only with none to show: a cached list still works.
+  const loadError = budgetError ?? error ?? (categories.length === 0 ? categoriesError : null);
   const hasLoadError = loadError !== null;
   // What the page is showing instead: a budget error leaves the cached budgets
   // up, an expenses error the rows ExpensesDataContext already had.
@@ -470,13 +468,24 @@ export default function BudgetPage() {
 
   // A purchase split across categories counts each piece in its own
   // (lib/splits.ts). Category math only: totals, the ring, a category's list.
-  const budgetRows = useMemo(() => expandSplits(rows), [rows]);
-  const expenseData = useMemo(() => buildExpenseTotals(budgetRows), [budgetRows]);
+  // An old name (Beauty) reads as its new one only until the household has its
+  // own categories; after that the name may be one it made (lib/categoriesDb.ts).
+  const budgetRows = useMemo(() => {
+    const pieces = expandSplits(rows);
+    if (ownCategories) return pieces;
+    return pieces.map((r) => ({ ...r, expenseType: normalizeExpenseCategoryType(r.expenseType) }));
+  }, [rows, ownCategories]);
+  const expenseData = useMemo(() => {
+    const spentIn = budgetRows
+      .map((r) => r.expenseType)
+      .filter((c) => c.trim() !== "" && c !== INCOME);
+    return buildExpenseTotals(budgetRows, spendingCategories(categories, Object.keys(budgetGoals), spentIn));
+  }, [budgetRows, categories, budgetGoals]);
   const awaiting = useMemo(() => buildAwaitingTotal(rows), [rows]);
   // Total = every category bar (unconfirmed shares included) + the Awaiting
   // line, so the header always equals what's drawn below it.
   const expenseTotal = expenseData.reduce((s, r) => s + r.total, 0) + awaiting.total;
-  const totalBudget = EXPENSE_CATEGORIES.reduce((s, cat) => s + (budgetGoals[cat] ?? 0), 0);
+  const totalBudget = Object.values(budgetGoals).reduce((s, n) => s + n, 0);
   const incomeTransactions = useMemo(() => {
     return rows
       .filter((r) => r.expenseType === "Income")
@@ -500,7 +509,7 @@ export default function BudgetPage() {
   const categoryTransactions = useMemo(() => {
     if (!selectedCategory) return [];
     return budgetRows
-      .filter((r) => normalizeExpenseCategoryType(r.expenseType) === selectedCategory)
+      .filter((r) => r.expenseType === selectedCategory)
       .sort((a, b) => {
         const tA = a.timestamp ? new Date(a.timestamp).getTime() : 0;
         const tB = b.timestamp ? new Date(b.timestamp).getTime() : 0;
@@ -519,11 +528,11 @@ export default function BudgetPage() {
       ...expenseData.map((d) => ({
         category: d.category,
         value: d.total,
-        color: CATEGORY_COLORS[d.category] ?? "#888",
+        color: colorFor(d.category),
       })),
       ...(awaiting.total > 0 ? [{ category: AWAITING_CATEGORY, value: awaiting.total, color: AWAITING_COLOR }] : []),
     ],
-    [expenseData, awaiting.total],
+    [expenseData, awaiting.total, colorFor],
   );
 
   const cashLines = useMemo(() => buildCashLines(rows, selectedMonth), [rows, selectedMonth]);
@@ -587,7 +596,7 @@ export default function BudgetPage() {
       const res = await fetch("/api/budget", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildBudgetSave(allBudgets, selectedMonth, selectedCategory, amount, thisMonth)),
+        body: JSON.stringify(buildBudgetSave(allBudgets, selectedMonth, selectedCategory, amount, thisMonth, categories)),
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) {
@@ -612,7 +621,7 @@ export default function BudgetPage() {
       setBudgetError(msg);
       return false;
     }
-  }, [selectedCategory, selectedMonth, editBudgetValue, allBudgets, budgetsConfirmed, userId, thisMonth, triggerRefresh]);
+  }, [selectedCategory, selectedMonth, editBudgetValue, allBudgets, budgetsConfirmed, userId, thisMonth, triggerRefresh, categories]);
 
   const handleSubmitTransfer = useCallback(async () => {
     const num = parseFloat(tfAmount.replace(/,/g, ""));
@@ -699,7 +708,17 @@ export default function BudgetPage() {
           <div className="order-1 lg:order-none">
             <div className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden flex flex-col xl:h-full">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
-                <h2 className="text-white font-semibold">Budget</h2>
+                <h2 className="text-white font-semibold flex items-center gap-1">
+                  Budget
+                  <Link
+                    href="/settings/categories"
+                    title="Manage categories"
+                    aria-label="Manage categories"
+                    className="p-1.5 -my-1.5 rounded-lg text-gray-400 hover:text-white transition-colors"
+                  >
+                    <Pencil className="w-3.5 h-3.5" aria-hidden />
+                  </Link>
+                </h2>
                 <span className="text-sm font-semibold text-white whitespace-nowrap">
                   {fmtDollars(expenseTotal)}{" "}
                   <span className="text-gray-400 font-normal">/</span>{" "}
@@ -723,13 +742,13 @@ export default function BudgetPage() {
                   <span className="text-right">Left</span>
                 </div>
 
-                <div className="xl:flex-1 xl:flex xl:flex-col">
-                  {[...expenseData]
-                    .sort((a, b) => a.category.localeCompare(b.category))
-                    .map((row, index) => (
+                {/* A long category list scrolls here on a computer (the page never outgrows the screen). */}
+                <div className="xl:flex-1 xl:min-h-0 xl:overflow-y-auto xl:flex xl:flex-col">
+                  {expenseData.map((row, index) => (
                       <BudgetRow
                         key={row.category}
                         row={row}
+                        color={colorFor(row.category)}
                         budget={budgetGoals[row.category] ?? 0}
                         striped={index % 2 === 0}
                         onOpen={openCategory}
@@ -1053,8 +1072,8 @@ export default function BudgetPage() {
               </div>
 
               <div className="p-4 flex-1 min-h-0 overflow-y-auto">
-                {/* Budget edit row (only for single months, not "Full Year") */}
-                {!isFullYear(selectedMonth) && (
+                {/* Budget edit row: single months only, and not a category archived by then */}
+                {!isFullYear(selectedMonth) && selectedCategory in budgetGoals && (
                   <div className="flex items-center gap-2 mb-4 pb-4 border-b border-charcoal-dark">
                     <label htmlFor="modal-budget-input" className="text-sm text-gray-300 shrink-0">
                       Monthly budget:

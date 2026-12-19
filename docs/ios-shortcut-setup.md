@@ -75,9 +75,9 @@ Add **Choose from Menu** and add one item per category you use — Groceries,
 Eating Out, Gas, and so on. Inside each menu branch, add a **Text** action
 containing that category's exact name.
 
-> The names must match `EXPENSE_CATEGORIES` in `lib/constants.ts` exactly.
-> A category the app doesn't know still saves, it just won't group correctly
-> on the budget page.
+> The names must match your categories in Stash (Settings → Budget Categories)
+> exactly. An expense with a name Stash doesn't have still saves, but waits in
+> To categorize. If you rename or delete a category, change it here too.
 
 Rename the menu result to `Category`.
 

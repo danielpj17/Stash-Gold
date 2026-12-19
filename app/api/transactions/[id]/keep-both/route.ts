@@ -3,6 +3,7 @@ import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { loadMerchantByKey } from "@/lib/email/context";
 import { merchantKey } from "@/lib/email/merchantKey";
 import { decideCategory } from "@/lib/email/rules";
+import { loadActiveCategoryNames } from "@/lib/categoriesDb";
 import { insertTransaction, parseTransactionInput, selectTransactionRow } from "@/lib/transactions";
 
 export const runtime = "nodejs";
@@ -50,7 +51,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     const key = merchantKey(emailRow.merchant_raw ?? "");
     const merchant = await loadMerchantByKey(sql, userId, key);
     // A Venmo person (Venmo's email or a Venmo account's bank-feed line) is never guessed.
-    const guess = decideCategory(merchant, key, { person: emailRow.parser_id === "venmo" || emailRow.venmo_feed === true });
+    const guess = decideCategory(merchant, key, {
+      person: emailRow.parser_id === "venmo" || emailRow.venmo_feed === true,
+      categories: await loadActiveCategoryNames(sql, userId),
+    });
     const isIncome = emailRow.kind === "income";
     const previousDescription =
       typeof body.previousDescription === "string" ? body.previousDescription.slice(0, 500) : null;

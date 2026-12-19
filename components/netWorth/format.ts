@@ -1,6 +1,6 @@
 import type { NetWorthBucket, NetWorthItem } from "@/lib/netWorth/items";
 
-/** One color per bucket, from Stash's chart palette (lib/constants PIE_COLORS). */
+/** One color per bucket, from Stash's chart palette (lib/categories CATEGORY_PALETTE). */
 export const BUCKET_COLORS: Record<NetWorthBucket, string> = {
   cash: "#50C878",
   investments: "#9D59D5",

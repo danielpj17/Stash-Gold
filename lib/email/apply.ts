@@ -34,6 +34,8 @@ export type ApplyInput = {
   parsed: unknown;
   /** Stored on the event alongside the plan. */
   decisionExtra?: Record<string, unknown>;
+  /** The household's active category names: a new merchant's starter guess must be one. */
+  categories?: readonly string[];
 };
 
 export function dollars(cents: number): string {
@@ -129,7 +131,7 @@ export async function applyPlan(sql: Sql, input: ApplyInput): Promise<{ transact
       queries.push(sql`
         INSERT INTO merchants (user_id, id, display_name, mode, default_category, last_seen_at)
         VALUES (${userId}::uuid, ${merchantId}::uuid, ${displayNameFromRaw(input.merchantRaw)},
-                'ask_all', ${starterGuess(key)}, now())
+                'ask_all', ${starterGuess(key, input.categories)}, now())
       `);
       queries.push(sql`
         INSERT INTO merchant_aliases (user_id, normalized_key, key_version, merchant_id, example_raw, last_seen_at)

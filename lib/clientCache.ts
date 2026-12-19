@@ -12,6 +12,8 @@ export const CACHE_KEYS = {
   investmentCalculator: "stash_investment_calculator_v1",
   /** Net Worth Over Time's last history, drawn while a visit's fresh one loads. */
   netWorthHistory: "stash_net_worth_history_v1",
+  /** The household's budget categories, so pickers and the budget show them on the first frame. */
+  categories: "stash_categories_v1",
 } as const;
 
 /**

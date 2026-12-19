@@ -10,7 +10,7 @@ import {
   type ExpensePayload,
   type MatchedEmail,
 } from "@/services/transactionsApi";
-import { EXPENSE_TYPE_OPTIONS } from "@/lib/constants";
+import { useCategories } from "@/contexts/CategoriesContext";
 import { fmtDollars } from "@/lib/emailSyncLabels";
 import { Loader2 } from "lucide-react";
 
@@ -28,6 +28,7 @@ import { Loader2 } from "lucide-react";
  */
 export default function ExpenseForm({ secondary }: { secondary?: React.ReactNode }) {
   const { triggerRefresh } = useRefresh();
+  const { typeOptions } = useCategories();
   const [expenseType, setExpenseType] = useState("");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
@@ -98,7 +99,7 @@ export default function ExpenseForm({ secondary }: { secondary?: React.ReactNode
           id="expenseType"
           value={expenseType}
           onChange={setExpenseType}
-          options={EXPENSE_TYPE_OPTIONS.map((opt) => ({ value: opt, label: opt }))}
+          options={typeOptions.map((opt) => ({ value: opt, label: opt }))}
           placeholder="Select type"
           className="w-full"
           size="md"

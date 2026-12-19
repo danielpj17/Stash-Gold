@@ -4,6 +4,7 @@ import {
   EXPENSE_SELECT_FIELDS,
   TRANSACTION_JOINS,
   TRANSFER_SELECT_FIELDS,
+  entryCategoryKnown,
   insertOrLinkTransaction,
   insertTransaction,
   parseTransactionInput,
@@ -99,6 +100,14 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    // Only this household's own active categories (lib/categoriesDb.ts).
+    if (!(await entryCategoryKnown(sql, userId, parsed))) {
+      return NextResponse.json(
+        { error: `${parsed.category} isn't one of your categories. Reload and pick again.` },
+        { status: 400 },
+      );
+    }
+
     // Returning the created row (with its id) is what lets the reconcile page
     // drop its old poll-and-diff loop for discovering the new row.
     //

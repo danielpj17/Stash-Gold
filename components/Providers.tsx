@@ -5,6 +5,7 @@ import { SessionProvider } from "next-auth/react";
 import { MonthProvider } from "@/contexts/MonthContext";
 import { RefreshProvider } from "@/contexts/RefreshContext";
 import { AccountsProvider } from "@/contexts/AccountsContext";
+import { CategoriesProvider } from "@/contexts/CategoriesContext";
 import { ExpensesDataProvider } from "@/contexts/ExpensesDataContext";
 import NotificationNavigator from "@/components/NotificationNavigator";
 import { StashDialogHost } from "@/components/StashDialog";
@@ -30,7 +31,9 @@ export default function Providers({
       <MonthProvider initialMonth={initialMonth}>
         <RefreshProvider>
           <AccountsProvider>
-            <ExpensesDataProvider>{children}</ExpensesDataProvider>
+            <CategoriesProvider>
+              <ExpensesDataProvider>{children}</ExpensesDataProvider>
+            </CategoriesProvider>
           </AccountsProvider>
         </RefreshProvider>
       </MonthProvider>

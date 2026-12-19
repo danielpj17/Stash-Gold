@@ -31,7 +31,8 @@ the bank feed's mapping, decisions, balances and investment holdings
 status's tallies (`lib/syncStatus.test.ts`), the dashboard's budget-load
 retry rule (`lib/budgetLoad.test.ts`), months, years and budgets across them
 (`lib/period.test.ts`, `lib/budgets.test.ts`), category splits
-(`lib/splits.test.ts`), that no page uses a native dropdown or date picker
+(`lib/splits.test.ts`), household budget categories
+(`lib/categories.test.ts`), that no page uses a native dropdown or date picker
 (`lib/styleGuide.test.ts`), what the demo refuses
 (`lib/demo.test.ts`) and Net Worth's buckets, history rebuild and chart
 (`lib/netWorth/*.test.ts`);
@@ -153,6 +154,8 @@ silent and expensive.
 - `/api/accounts/[id]/csv-preview` — mapping detection + live parse preview
 - `/api/budget` — monthly budgets as JSONB, one row per user. `PATCH` saves one
   month; the old whole-store `PUT` is refused (see "Budget Logic")
+- `/api/categories`, `/api/categories/[id]`, `/api/categories/undo` — the
+  household's budget categories. Session only, `userId`. See "Budget categories"
 - `/api/reconciliation/*` — bank CSV matching state
 - `/api/reconciliation/feed-accounts` — accounts a bank connection feeds;
   Reconcile matches their Plaid lines as statement rows with no upload (`/match`
@@ -278,9 +281,11 @@ Account** (`/settings/account`). See "Settings" below for how it is reached.
 
 ### Settings
 
-`/settings` is seven equal cards (two columns on the web, one on a phone), each
+`/settings` is eight equal cards (two columns on the web, one on a phone), each
 opening its own page: **Account** (`/settings/account`: name, sharing,
-sign-out), **Categorize** (`/categorize`), **Merchant Rules** (`/rules`),
+sign-out), **Categorize** (`/categorize`), **Budget Categories**
+(`/settings/categories`, also the pencil on the Budget table), **Merchant
+Rules** (`/rules`),
 **Notifications**
 (`/settings/notifications`), **Bank connections**
 (`/settings/bank-connections`, where Plaid's OAuth return lands), **Email
@@ -725,9 +730,11 @@ navs, so they can't disagree about where a page belongs:
 
 ### State Management
 
-Five React contexts (in `contexts/`):
+Six React contexts (in `contexts/`):
 - `ExpensesDataContext` — caches every year's transactions, and `firstMonth`; refetches on `refreshKey`
 - `AccountsContext` — accounts, `labelFor(id)`, `defaultAccount`, CSV profile presence
+- `CategoriesContext` — the household's budget categories: names, colors, order,
+  and the settings the tip, gas and cash-flow rules read
 - `MonthContext` — the selected period: a month (`"2027-01"`) or a Full Year
   (`"2027"`), plus `thisMonth`. A page left open on the current month moves on
   when it's returned to in a new one
@@ -962,6 +969,8 @@ statement row moves a balance (see "Balances").
 | `app/guide/reconcile/page.tsx` | In-app user guide |
 | `app/guide/bank-feed/page.tsx` | New-user guide: a free Plaid Trial of their own → connected, named accounts. Shareable link |
 | `services/transactionsApi.ts` | Client transaction fetch/submit + type normalization |
+| `lib/categories.ts`, `lib/categoriesDb.ts`, `lib/categoryUsage.ts` | Budget categories: PURE rules and seeds; storage, rename/delete cascades and Undo; PURE delete preview |
+| `components/CategoriesPanel.tsx`, `components/DeleteCategoryDialog.tsx` | Settings → Budget Categories |
 | `lib/splits.ts`, `lib/splitsDb.ts` | Category splits: PURE shares and validation; storage (migration 020) |
 | `services/reconciliationService.ts` | Match algorithm and hashing — **frozen**, see above |
 | `services/accountBalancesService.ts` | Balances: the bank's (via Plaid), else anchors + statements (or logged entries where there are none) |
@@ -1028,6 +1037,41 @@ only as history — it carries a staleness banner. Do not treat it as current.
   comes first
 - Category names normalize through `budgetCategoryMigration.ts`
 
+### Budget categories
+
+Each household has its own (migration 021, `budget_categories`), shared by
+everyone in it and edited under Settings → Budget Categories. **Income is not
+one**: it's a kind, and reserved.
+
+- **The NAME is still the stored key** everywhere (`transactions.category`,
+  split lines, merchant rules, `budget_store.data`, merchant memory, the copy
+  inside cached matches). `budget_categories` says which names exist and how
+  each behaves. So a rename or delete rewrites every copy in **one**
+  `sql.transaction`, each statement filtered on `user_id`. A new place that
+  stores a category name must be added to `rowStatements` (and, if a delete
+  can't be reversed from the rows, the Undo snapshot) in `lib/categoriesDb.ts`.
+- **Never compare against a literal name.** What a category does is a column:
+  `tips` and `gas_holds` (the email and bank-feed amount rules), `cash_flow`
+  (Net Worth's tile: spending, investing, none). Pages read
+  `useCategories()`, routes `loadCategories()` / `loadActiveCategoryNames()`.
+  The one exception is `STARTER_GUESSES`: a guess whose category the household
+  has renamed or removed is simply not made.
+- **Seeded on first read**: the old 16 for a household that already has
+  transactions, a budget or merchant rules (plus, archived, any other name its
+  rows use), a short generic set for a new one. Seeding also settles the old
+  alias Beauty → Personal Care in the stored data, so a household can then
+  make its own Beauty; the alias applies on read only until then.
+- **Delete** shows what's tied to it and needs somewhere for it to go: another
+  category or a new one, its budgets added in (default) or dropped. One
+  **Undo** per household, for an hour, from a snapshot (`budget_category_undo`);
+  it subtracts what it added, so a budget edited since keeps the edit.
+- **Archive** keeps history: gone from pickers and from budgets from its month
+  on, still in earlier months, and listed later only where it has spending. A
+  merchant rule naming it isn't followed; the purchase is asked about.
+- The **Shortcut**'s own list can't know: an expense with a name the household
+  doesn't have is saved to To categorize, never refused or filed under it.
+- Until 021 runs, everyone has the 16, read-only (`editable: false`).
+
 ### Category splits
 
 One purchase across several categories (a Target run: Groceries + Personal
@@ -1053,10 +1097,6 @@ scales them to fit (`categoryShares`), never a negative.
   pick (`POST /api/categorize/[id]`, guarded like the pick itself), or by
   `PATCH /api/transactions/[id] { splits }` once filed. A dashboard piece
   links there ("split of $X"). A merchant rule never learns a split.
-
-Expense **categories** are still hardcoded in `lib/constants.ts` — budget
-storage, the migration helper and `CATEGORY_COLORS` are all keyed to those 16
-strings. Email-sync merchant rules store the same names as text. User-defined categories would be a coherent follow-up.
 
 ### Transactions
 

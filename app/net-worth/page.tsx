@@ -17,6 +17,7 @@ import { useMonth } from "@/contexts/MonthContext";
 import { useRefresh } from "@/contexts/RefreshContext";
 import { useExpensesData } from "@/contexts/ExpensesDataContext";
 import { useAccounts } from "@/contexts/AccountsContext";
+import { useCategories } from "@/contexts/CategoriesContext";
 import { periodTileLabel, rowInPeriod } from "@/lib/period";
 import { summarizeCashFlow } from "@/services/netWorthService";
 import {
@@ -96,6 +97,7 @@ export default function NetWorthPage() {
   const { triggerRefresh } = useRefresh();
   const { allRows, allTransfers, loading: expensesLoading, error: expensesError } = useExpensesData();
   const { activeAccounts, labelFor } = useAccounts();
+  const { roles } = useCategories();
   const { data: session } = useSession();
   const userId = session?.user?.id ?? null;
 
@@ -146,7 +148,10 @@ export default function NetWorthPage() {
     () => allTransfers.filter((row) => rowInPeriod(row, selectedMonth)),
     [allTransfers, selectedMonth]
   );
-  const cashFlow = useMemo(() => summarizeCashFlow(filteredRows, filteredTransfers), [filteredRows, filteredTransfers]);
+  const cashFlow = useMemo(
+    () => summarizeCashFlow(filteredRows, filteredTransfers, roles),
+    [filteredRows, filteredTransfers, roles],
+  );
 
 
   const accountBalances = useMemo(

@@ -130,6 +130,12 @@ export type DecideContext = {
    * pipeline makes sure that row is among `candidates`.
    */
   feedSiblingId?: string | null;
+  /**
+   * The household's active category names (lib/categoriesDb.ts). A merchant
+   * rule or guess naming anything else is not used. Absent = the 16 Stash
+   * always had (tests).
+   */
+  categories?: readonly string[];
   config?: Partial<typeof EMAIL_SYNC_CONFIG>;
 };
 
@@ -317,12 +323,12 @@ function labelFor(
 ): "posted" | "tip" | "gas_final" {
   const cfg = cfgOf(ctx);
   const files = filesAs(row, ctx);
-  if (files === cfg.gasCategory && isGasHold(row.amountCents, cfg) && !isGasHold(newCents, cfg)) {
+  if (files !== null && cfg.gasCategories.includes(files) && isGasHold(row.amountCents, cfg) && !isGasHold(newCents, cfg)) {
     return "gas_final";
   }
   if (
     files !== null &&
-    (cfg.tipCategories as readonly string[]).includes(files) &&
+    cfg.tipCategories.includes(files) &&
     newCents > row.amountCents &&
     newCents <= Math.round(row.amountCents * (1 + cfg.tipMaxIncreasePct / 100))
   ) {
@@ -406,7 +412,7 @@ function heuristicFollowup(ctx: DecideContext): Plan | null {
 
   if (
     cfg.enableGasHoldHeuristic &&
-    files === cfg.gasCategory &&
+    files !== null && cfg.gasCategories.includes(files) &&
     isGasHold(row.amountCents, cfg) &&
     !isGasHold(newCents, cfg) // C20: a second $1.00 hold is a second fill-up
   ) {
@@ -427,7 +433,7 @@ function heuristicFollowup(ctx: DecideContext): Plan | null {
   if (
     cfg.enableTipHeuristic &&
     files !== null &&
-    (cfg.tipCategories as readonly string[]).includes(files) &&
+    cfg.tipCategories.includes(files) &&
     newCents > row.amountCents &&
     newCents <= Math.round(row.amountCents * (1 + cfg.tipMaxIncreasePct / 100)) &&
     gapHours >= cfg.tipMinGapHours
@@ -471,10 +477,10 @@ export function amountsCompatible(
 ): boolean {
   if (manualCents === alertCents) return true;
   if (!cfg.enableToleranceLinking || !alertIsPending) return false;
-  if (manualCategory === cfg.gasCategory && isGasHold(alertCents, cfg)) return true;
+  if (manualCategory !== null && cfg.gasCategories.includes(manualCategory) && isGasHold(alertCents, cfg)) return true;
   return (
     manualCategory !== null &&
-    (cfg.tipCategories as readonly string[]).includes(manualCategory) &&
+    cfg.tipCategories.includes(manualCategory) &&
     manualCents > alertCents &&
     manualCents <= tipCeilingCents(alertCents, cfg.tipMaxIncreasePct, cfg)
   );
@@ -1307,7 +1313,7 @@ function decideExpense(ctx: DecideContext): Plan {
 
   // A Venmo payment is to a PERSON: never guessed, always asked, unless you
   // said "Always file <name> this way" (rules.ts).
-  const category = decideCategory(ctx.merchant, ctx.merchantKey, { person: fromVenmo(ctx) });
+  const category = decideCategory(ctx.merchant, ctx.merchantKey, { person: fromVenmo(ctx), categories: ctx.categories });
   const extras = venmoPaymentExtras(ctx);
   return {
     action: "create",

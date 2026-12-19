@@ -8,6 +8,7 @@ import {
   type TransactionRow,
 } from "@/lib/transactions";
 import { parseSplits, type CategorySplit } from "@/lib/splits";
+import { loadActiveCategoryNames } from "@/lib/categoriesDb";
 import { attachSplits, clearSplits, replaceSplitsStatements, splitsTableExists } from "@/lib/splitsDb";
 
 export const runtime = "nodejs";
@@ -57,12 +58,21 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     // the category and amount this same request leaves the row with.
     const newCategory =
       typeof body.expenseType === "string" && body.expenseType.trim() ? body.expenseType.trim() : null;
+    // Only the household's own active categories (lib/categoriesDb.ts), or Income.
+    const categories = await loadActiveCategoryNames(sql, userId);
+    if (newCategory && newCategory.toLowerCase() !== "income" && !categories.includes(newCategory)) {
+      return NextResponse.json(
+        { error: `${newCategory} isn't one of your categories. Reload and pick again.` },
+        { status: 400 },
+      );
+    }
     let splits: CategorySplit[] | null = null;
     if (body.splits !== undefined && existing[0].kind !== "transfer") {
       const amountAfter = body.amount !== undefined ? Number(body.amount) : Number(existing[0].amount);
       const parsed = parseSplits(body.splits, {
         total: Number.isFinite(amountAfter) ? amountAfter : Number(existing[0].amount),
         mainCategory: newCategory ?? existing[0].category ?? "",
+        categories,
       });
       if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
       splits = parsed.splits;

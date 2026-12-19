@@ -25,8 +25,14 @@ export const EMAIL_SYNC_CONFIG = {
   gasHoldExactAmounts: [1.0],
   /** Round holds in this range (whole multiples of $25) also count. */
   gasHoldRoundRange: [50, 200] as [number, number],
-  tipCategories: ["Eating Out", "Dates"],
-  gasCategory: "Gas",
+  /**
+   * Categories whose final amount may be a tip, and whose pre-authorization
+   * is a pump hold. These are the defaults (the 16 Stash always had); the
+   * pipeline, manual entries and Reconcile pass each household's own, from
+   * its categories' settings (lib/categories.ts `emailCategoryConfig`).
+   */
+  tipCategories: ["Eating Out", "Dates"] as readonly string[],
+  gasCategories: ["Gas"] as readonly string[],
   /** Two copies of one alert (redelivery, both spouses forwarding). */
   duplicateAlertWindowMinutes: 15,
   /** A manual entry and an alert for the same purchase. */
@@ -85,8 +91,8 @@ export const EMAIL_SYNC_CONFIG = {
  * Starter category guesses for brand-new merchants, matched against the
  * merchantKey output (whole key, or key prefix followed by a space). A guess
  * counts provisionally — marked unconfirmed — until someone answers (D2), and
- * never creates a rule on its own. Edit freely; category names must be in
- * EXPENSE_CATEGORIES.
+ * never creates a rule on its own. Edit freely; a guess is used only where the
+ * household has a category of that name.
  */
 export const STARTER_GUESSES: Record<string, string> = {
   CHEVRON: "Gas",

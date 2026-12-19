@@ -6,27 +6,30 @@ import {
   type MonthlyBudgets,
 } from "@/lib/budgetCategoryMigration";
 import { budgetKey, parseBudgetSave } from "@/lib/budgets";
+import { loadCategoryState } from "@/lib/categoriesDb";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
  * The whole store as it is kept: "1".."12" are 2026, other years "2027-01"
- * (lib/budgets.ts). Old category names are renamed on the way out and never
- * written back: a read that rewrote the store could undo a save made meanwhile.
+ * (lib/budgets.ts). Until migration 021, old category names (Beauty) are
+ * renamed on the way out. A household with its own categories had them renamed
+ * in the store when those were created, and may since have made its own Beauty.
  */
 export async function GET() {
   const ctx = await requireUser();
   if (isErrorResponse(ctx)) return ctx;
   const { sql, userId } = ctx;
   try {
+    const { editable } = await loadCategoryState(sql, userId);
     const rows = await sql`SELECT data FROM budget_store WHERE user_id = ${userId}`;
     const raw = rows[0]?.data ?? {};
     const base =
       typeof raw === "object" && raw !== null && !Array.isArray(raw)
         ? (raw as MonthlyBudgets)
         : {};
-    return NextResponse.json(migrateBudgetCategoryKeys(base));
+    return NextResponse.json(editable ? base : migrateBudgetCategoryKeys(base));
   } catch (err) {
     console.error("Budget GET error:", errorMessage(err));
     return NextResponse.json(
@@ -52,6 +55,7 @@ export async function PATCH(request: NextRequest) {
   const edit = JSON.stringify({ [budgetKey(save.month)]: save.budget });
   const pin = JSON.stringify(save.pin ? { [budgetKey(save.pin.month)]: save.pin.budget } : {});
   try {
+    const { editable } = await loadCategoryState(sql, userId);
     const rows = await sql`
       INSERT INTO budget_store (user_id, data)
       VALUES (${userId}::uuid, ${pin}::jsonb || ${edit}::jsonb)
@@ -59,7 +63,7 @@ export async function PATCH(request: NextRequest) {
         SET data = ${pin}::jsonb || budget_store.data || ${edit}::jsonb
       RETURNING data
     `;
-    return NextResponse.json(migrateBudgetCategoryKeys(rows[0].data as MonthlyBudgets));
+    return NextResponse.json(editable ? rows[0].data : migrateBudgetCategoryKeys(rows[0].data as MonthlyBudgets));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error("Budget PATCH error:", errorMessage(err));

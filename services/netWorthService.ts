@@ -1,5 +1,6 @@
 import type { SheetRow, TransferRow } from "@/services/transactionsApi";
 import { expandSplits } from "@/lib/splits";
+import { LEGACY_CASH_FLOW_ROLES, type CashFlowRole } from "@/lib/categories";
 
 /** A month's money in and out, for Net Worth's Monthly Cash Flow tile. */
 export type CashFlowSummary = {
@@ -38,8 +39,17 @@ function isInvestingLabel(value: string): boolean {
  *
  * `saving` is income minus spending AND investing — so money moved into an
  * investment account lowers the savings rate. Kept as it always was.
+ *
+ * `roles` is each category's cash-flow setting (lib/categories.ts
+ * `cashFlowRoles`): "investing" counts as investing (Investments), "none" as
+ * neither (Tithing), anything else as spending.
  */
-export function summarizeCashFlow(rows: SheetRow[], transfers: TransferRow[]): CashFlowSummary {
+export function summarizeCashFlow(
+  rows: SheetRow[],
+  transfers: TransferRow[],
+  roles: Record<string, CashFlowRole> = LEGACY_CASH_FLOW_ROLES,
+): CashFlowSummary {
+  const roleOf = (type: string) => roles[type.trim().toLowerCase()] ?? "spending";
   // A purchase split across categories counts each piece in its own (lib/splits.ts):
   // an Investments piece is investing, not spending.
   const expenses = expandSplits(rows);
@@ -48,14 +58,11 @@ export function summarizeCashFlow(rows: SheetRow[], transfers: TransferRow[]): C
     .reduce((sum, row) => sum + asFiniteNumber(row.amount), 0);
 
   const spending = expenses
-    .filter((row) => {
-      const type = row.expenseType.trim().toLowerCase();
-      return type !== "income" && type !== "investments" && type !== "tithing";
-    })
+    .filter((row) => row.expenseType.trim().toLowerCase() !== "income" && roleOf(row.expenseType) === "spending")
     .reduce((sum, row) => sum + asFiniteNumber(row.amount), 0);
 
   const investingFromExpenses = expenses
-    .filter((row) => row.expenseType.trim().toLowerCase() === "investments")
+    .filter((row) => row.expenseType.trim().toLowerCase() !== "income" && roleOf(row.expenseType) === "investing")
     .reduce((sum, row) => sum + asFiniteNumber(row.amount), 0);
 
   // Include transfers into investing accounts (and subtract transfers out).

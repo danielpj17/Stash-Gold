@@ -20,6 +20,8 @@ import type { MerchantRule } from "@/lib/email/rules";
 import { PLAID_MAPPER_VERSION, plaidToAlert, type PlaidTransaction } from "@/lib/plaid/toAlert";
 import { notifyNeedsReview } from "@/lib/push";
 import { bodiesPurged } from "@/lib/retention";
+import { activeCategoryNames, emailCategoryConfig } from "@/lib/categories";
+import { loadCategories } from "@/lib/categoriesDb";
 
 /**
  * Steps 3–10 of the ingest pipeline (plan §3) for ONE stored event.
@@ -303,11 +305,15 @@ async function decideAndApply(
   const eventId = ev.id;
 
   // 7. Context.
-  const [settings, timeZone, defaultAccountId] = await Promise.all([
+  const [settings, timeZone, defaultAccountId, categories] = await Promise.all([
     getEmailSyncSettings(sql, userId),
     loadScopeTimezone(sql, userId),
     getDefaultAccountId(sql, userId),
+    loadCategories(sql, userId),
   ]);
+  // The household's own categories: which a rule may file into, and which
+  // allow a tip or a pump hold.
+  const categoryNames = activeCategoryNames(categories);
   const occurredAt = resolveAlertOccurredAt({
     occurredAt: x.alert.occurredAt,
     occurredDate: x.alert.occurredDate,
@@ -364,6 +370,8 @@ async function decideAndApply(
     defaultAccountId,
     candidates,
     feedSiblingId: x.feedSiblingId ?? null,
+    categories: categoryNames,
+    config: emailCategoryConfig(categories),
   });
 
   // Shadow: a posted line whose pending version "would have created" a row
@@ -416,6 +424,7 @@ async function decideAndApply(
     ...parserMeta,
     parsed: alert,
     decisionExtra: { summary },
+    categories: categoryNames,
   });
 
   // 10. Notify (Phase 5). Never fails the request.

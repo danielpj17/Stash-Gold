@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { budgetKey, buildBudgetSave, monthOfBudgetKey, parseBudgetSave, resolveBudget } from "@/lib/budgets";
 import type { MonthlyBudgets } from "@/lib/budgetCategoryMigration";
-import { EXPENSE_CATEGORIES } from "@/lib/constants";
+import { LEGACY_CATEGORY_NAMES } from "@/lib/categories";
 
 const groceries = (period: string, store: MonthlyBudgets, first?: string) =>
   resolveBudget(period, store, first).Groceries;
@@ -61,7 +61,7 @@ describe("what a month shows", () => {
   });
 
   it("is all zeros with nothing loaded", () => {
-    expect(resolveBudget("2027-01", null)).toEqual(Object.fromEntries(EXPENSE_CATEGORIES.map((c) => [c, 0])));
+    expect(resolveBudget("2027-01", null)).toEqual(Object.fromEntries(LEGACY_CATEGORY_NAMES.map((c) => [c, 0])));
   });
 });
 

@@ -8,14 +8,12 @@ import DashboardLayout from "@/components/DashboardLayout";
 import ToggleRow from "@/components/ToggleRow";
 import { useAccounts } from "@/contexts/AccountsContext";
 import { useRefresh } from "@/contexts/RefreshContext";
-import { EXPENSE_CATEGORIES, EXPENSE_TYPE_OPTIONS, CATEGORY_COLORS } from "@/lib/constants";
-import { EMAIL_SYNC_CONFIG } from "@/lib/email/config";
+import { useCategories } from "@/contexts/CategoriesContext";
 import { amountChangeLabel, fmtCents, fmtDollars } from "@/lib/emailSyncLabels";
 import { stashConfirm } from "@/components/StashDialog";
 import { MAX_SPLIT_LINES, type CategorySplit } from "@/lib/splits";
-import GlassDropdown, { type GlassDropdownOption } from "@/components/GlassDropdown";
+import GlassDropdown from "@/components/GlassDropdown";
 
-const SPLIT_CATEGORY_OPTIONS: GlassDropdownOption[] = EXPENSE_CATEGORIES.map((c) => ({ value: c, label: c }));
 
 type Item = {
   id: string;
@@ -52,7 +50,6 @@ type Detail = {
 };
 
 /** Where a card alert's amount usually isn't the final one: a tip, a gas fill-up. */
-const FINAL_AMOUNT_CATEGORIES: readonly string[] = [...EMAIL_SYNC_CONFIG.tipCategories, EMAIL_SYNC_CONFIG.gasCategory];
 
 /** "$12.50", "12.50", "12" -> cents; anything else (or zero) -> null. */
 function parseMoneyCents(raw: string): number | null {
@@ -79,6 +76,7 @@ export default function CategorizeItemPage() {
   const router = useRouter();
   const { activeAccounts, labelFor } = useAccounts();
   const { triggerRefresh } = useRefresh();
+  const { names: categoryNames, typeOptions, colorFor, emailConfig } = useCategories();
 
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState("");
@@ -131,12 +129,17 @@ export default function CategorizeItemPage() {
 
   const item = detail?.item ?? null;
   const merchant = item?.merchant ?? null;
+  /** The merchant's shortlist, less anything since archived. */
+  const shortlist = useMemo(
+    () => (merchant?.mode === "ask_shortlist" ? merchant.shortlist.filter((c) => categoryNames.includes(c)) : []),
+    [merchant, categoryNames],
+  );
   const primaryChoices = useMemo(() => {
     if (!item) return [];
-    if (merchant?.mode === "ask_shortlist" && merchant.shortlist.length > 0) return merchant.shortlist;
+    if (shortlist.length > 0) return shortlist;
     const guess = item.category ?? (detail?.person ? null : merchant?.defaultCategory ?? null);
-    return guess ? [guess] : [];
-  }, [item, merchant, detail?.person]);
+    return guess && typeOptions.includes(guess) ? [guess] : [];
+  }, [item, merchant, shortlist, typeOptions, detail?.person]);
   /**
    * The merchant already has a rule (as `decideCategory` reads it: a shortlist
    * with nothing on it still asks from everything), so the rule card stays
@@ -146,7 +149,7 @@ export default function CategorizeItemPage() {
     merchant !== null &&
     (merchant.mode === "auto" ||
       merchant.mode === "skip" ||
-      (merchant.mode === "ask_shortlist" && merchant.shortlist.length > 0));
+      shortlist.length > 0);
 
   const descriptionChanged = item !== null && description.trim() !== (item.description ?? "").trim();
   /** Sent with any save, only when edited — an untouched field never rewrites the row. */
@@ -168,7 +171,8 @@ export default function CategorizeItemPage() {
   );
   /** A restaurant or gas guess: open the field without a tap. */
   const expectFinal =
-    item !== null && FINAL_AMOUNT_CATEGORIES.includes(item.category ?? merchant?.defaultCategory ?? "");
+    item !== null &&
+    [...emailConfig.tipCategories, ...emailConfig.gasCategories].includes(item.category ?? merchant?.defaultCategory ?? "");
   const showFinal = canSetFinal && (finalOpen || expectFinal || finalAmount !== "");
 
   /** Only a purchase splits; an income or a transfer counts whole. */
@@ -496,14 +500,14 @@ export default function CategorizeItemPage() {
       onClick={() => void (alreadyFiled || changing ? change(category) : answer(category))}
       className="flex items-center gap-3 rounded-xl border border-charcoal-dark bg-[#2C2C2C] px-4 py-4 text-left text-white text-lg hover:border-[#50C878]/60 hover:bg-[#333] transition disabled:opacity-50"
     >
-      <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: CATEGORY_COLORS[category] ?? "#50C878" }} />
+      <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: category === "Income" ? "#50C878" : colorFor(category) }} />
       {category}
     </button>
   );
 
   const grid = (
     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-      {EXPENSE_TYPE_OPTIONS.map((category) => (
+      {typeOptions.map((category) => (
         <button
           key={category}
           type="button"
@@ -757,7 +761,7 @@ export default function CategorizeItemPage() {
                           className="min-w-0 flex-1"
                           placeholder="Category…"
                           value={line.category}
-                          options={SPLIT_CATEGORY_OPTIONS}
+                          options={categoryNames.map((c) => ({ value: c, label: c }))}
                           onChange={(category) => {
                             setSplitLines((ls) => ls.map((l) => (l.key === line.key ? { ...l, category } : l)));
                             setSplitSaved(false);
@@ -917,7 +921,7 @@ export default function CategorizeItemPage() {
                             if (v) {
                               setAlways(false);
                               // Start from what's stored, so you see what you'd keep.
-                              setShortlistPicks(merchant.shortlist.filter((c) => (EXPENSE_CATEGORIES as readonly string[]).includes(c)));
+                              setShortlistPicks(merchant.shortlist.filter((c) => categoryNames.includes(c)));
                             }
                           }}
                           label={<>Ask from a shortlist for {merchant.displayName}</>}
@@ -926,7 +930,7 @@ export default function CategorizeItemPage() {
                         {addToShortlist && (
                           <div className="px-3 pt-1 pb-3">
                             <div className="flex flex-wrap gap-2 sm:gap-1.5">
-                              {EXPENSE_CATEGORIES.map((c) => {
+                              {categoryNames.map((c) => {
                                 const on = shortlistPicks.includes(c);
                                 return (
                                   <button

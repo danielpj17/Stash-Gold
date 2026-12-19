@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { Bell, ChevronRight, Landmark, Mail, Smartphone, Store, Tags, UserRound } from "lucide-react";
+import { Bell, ChartPie, ChevronRight, Landmark, Mail, Smartphone, Store, Tags, UserRound } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 
 /**
  * Settings — one card per section, each opening its own page:
- * Account (name, sharing, sign-out), Categorize, Merchant rules,
+ * Account (name, sharing, sign-out), Categorize, Budget categories, Merchant rules,
  * Notifications, Bank connections, Email sync and the iOS Shortcut. Two
  * columns on a wide screen, one on a phone, read left to right then down, all
  * the same size.
@@ -40,6 +40,12 @@ const CARDS: Array<{ href: string; title: string; blurb: string; icon: LucideIco
     title: "Categorize",
     blurb: "Purchases from alerts and the bank feed waiting for a category.",
     icon: Tags,
+  },
+  {
+    href: "/settings/categories",
+    title: "Budget Categories",
+    blurb: "Add, rename, reorder, archive or delete your categories.",
+    icon: ChartPie,
   },
   {
     href: "/rules",

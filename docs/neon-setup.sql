@@ -392,6 +392,38 @@ CREATE TABLE budget_store (
   data    JSONB NOT NULL DEFAULT '{}'
 );
 
+-- Each household's budget categories (migration 021). Names stay the stored
+-- key in transactions, splits, merchants and budget_store; this table says
+-- which exist and how each behaves. Created on first read
+-- (lib/categoriesDb.ts): the old 16 for a household with data, a short
+-- generic set for a new one. A rename rewrites every stored name in one
+-- transaction; a delete moves everything to another category first.
+CREATE TABLE budget_categories (
+  user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  id          UUID NOT NULL,
+  name        TEXT NOT NULL CHECK (btrim(name) <> '' AND length(name) <= 40),
+  color       TEXT NOT NULL,
+  sort_order  INTEGER NOT NULL DEFAULT 0,
+  archived_at TIMESTAMPTZ,                    -- hidden from pickers; history keeps it
+  tips        BOOLEAN NOT NULL DEFAULT false, -- a tip may raise the swipe amount
+  gas_holds   BOOLEAN NOT NULL DEFAULT false, -- a pump hold becomes the fill-up
+  cash_flow   TEXT NOT NULL DEFAULT 'spending'
+                CHECK (cash_flow IN ('spending', 'investing', 'none')),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, id)
+);
+CREATE UNIQUE INDEX idx_budget_categories_name
+  ON budget_categories (user_id, lower(name));
+
+-- What the latest delete-and-move changed, so Undo can put it back.
+CREATE TABLE budget_category_undo (
+  user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  id         UUID NOT NULL,
+  snapshot   JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, id)
+);
+
 
 -- ---------------------------------------------------------------------
 -- Reconciliation — core state

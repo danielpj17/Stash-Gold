@@ -6,7 +6,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, Loader2, Search } from "lucide-re
 import DashboardLayout from "@/components/DashboardLayout";
 import ToggleRow from "@/components/ToggleRow";
 import { useRefresh } from "@/contexts/RefreshContext";
-import { EXPENSE_CATEGORIES } from "@/lib/constants";
+import { useCategories } from "@/contexts/CategoriesContext";
 import { fmtWhen } from "@/lib/emailSyncLabels";
 import { stashAlert, stashConfirm } from "@/components/StashDialog";
 import GlassDropdown, { type GlassDropdownOption } from "@/components/GlassDropdown";
@@ -67,9 +67,12 @@ const MODE_OPTIONS: GlassDropdownOption[] = (Object.keys(MODE_LABELS) as Merchan
   value: k,
   label: MODE_LABELS[k],
 }));
-const CATEGORY_OPTIONS: GlassDropdownOption[] = EXPENSE_CATEGORIES.map((c) => ({ value: c, label: c }));
-const GUESS_OPTIONS: GlassDropdownOption[] = [{ value: "", label: "No guess" }, ...CATEGORY_OPTIONS];
-const REFILE_OPTIONS: GlassDropdownOption[] = EXPENSE_CATEGORIES.map((c) => ({ value: c, label: `Re-file all as ${c}` }));
+
+/** The household's categories, plus a rule's own when it names an archived one. */
+function categoryOptions(names: string[], current: string | null): GlassDropdownOption[] {
+  const options = names.map((c) => ({ value: c, label: c }));
+  return current && !names.includes(current) ? [...options, { value: current, label: `${current} (archived)` }] : options;
+}
 
 /**
  * Merchant rules (plan §5.5, §5.10). Editing a rule never touches past rows;
@@ -78,6 +81,7 @@ const REFILE_OPTIONS: GlassDropdownOption[] = EXPENSE_CATEGORIES.map((c) => ({ v
  */
 export default function RulesPage() {
   const { triggerRefresh } = useRefresh();
+  const { names: categoryNames } = useCategories();
   const [merchants, setMerchants] = useState<Merchant[] | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -392,9 +396,10 @@ export default function RulesPage() {
                             onChange={(value) => {
                               const mode = value as Merchant["mode"];
                               if (mode === "auto") {
-                                void save(m, { mode, category: m.category ?? m.defaultCategory ?? EXPENSE_CATEGORIES[0] });
+                                void save(m, { mode, category: [m.category, m.defaultCategory].find((c) => c && categoryNames.includes(c)) ?? categoryNames[0] });
                               } else if (mode === "ask_shortlist") {
-                                const shortlist = m.shortlist.length ? m.shortlist : m.defaultCategory ? [m.defaultCategory] : [EXPENSE_CATEGORIES[0]];
+                                const kept = [...m.shortlist, ...(m.shortlist.length ? [] : [m.defaultCategory ?? ""])].filter((c) => categoryNames.includes(c));
+                                const shortlist = kept.length ? kept : categoryNames.slice(0, 1);
                                 void save(m, { mode, shortlist });
                               } else {
                                 void save(m, { mode });
@@ -408,7 +413,7 @@ export default function RulesPage() {
                             <GlassDropdown
                               aria-label="Category"
                               value={m.category ?? ""}
-                              options={CATEGORY_OPTIONS}
+                              options={categoryOptions(categoryNames, m.category)}
                               className={select}
                               onChange={(category) => void save(m, { category })}
                             />
@@ -420,7 +425,7 @@ export default function RulesPage() {
                           <GlassDropdown
                             aria-label="Guess"
                             value={m.defaultCategory ?? ""}
-                            options={GUESS_OPTIONS}
+                            options={[{ value: "", label: "No guess" }, ...categoryOptions(categoryNames, m.defaultCategory)]}
                             className={select}
                             onChange={(value) => void save(m, { defaultCategory: value || null })}
                           />
@@ -441,7 +446,7 @@ export default function RulesPage() {
                         <div>
                           <span className="block text-xs text-gray-400 mb-1">Shortlist (&quot;Other&quot; is always offered)</span>
                           <div className="flex flex-wrap gap-2 sm:gap-1.5">
-                            {EXPENSE_CATEGORIES.map((c) => {
+                            {categoryNames.map((c) => {
                               const on = m.shortlist.includes(c);
                               return (
                                 <button
@@ -494,7 +499,7 @@ export default function RulesPage() {
                           value=""
                           placeholder="Apply to past transactions…"
                           className={`${select} mt-3 sm:w-60`}
-                          options={REFILE_OPTIONS}
+                          options={categoryNames.map((c) => ({ value: c, label: `Re-file all as ${c}` }))}
                           onChange={(value) => value && void applyToPast(m, value)}
                         />
                         {peersOf(m).length > 0 && (

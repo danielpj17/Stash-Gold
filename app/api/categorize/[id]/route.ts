@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { QUEUE_SELECT, mapQueueRow, reviewerName } from "@/lib/categorize";
-import { EXPENSE_TYPE_OPTIONS } from "@/lib/constants";
+import { INCOME } from "@/lib/categories";
+import { loadActiveCategoryNames } from "@/lib/categoriesDb";
 import { loadAlertAccounts, mapMerchant } from "@/lib/email/context";
 import { isVenmoAccount } from "@/lib/email/decide";
 import { ruleAfterAnswer } from "@/lib/email/rules";
@@ -129,7 +130,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
   const category = typeof body.category === "string" ? body.category.trim() : "";
-  if (!(EXPENSE_TYPE_OPTIONS as readonly string[]).includes(category)) {
+  // The household's own active categories, or Income (lib/categoriesDb.ts).
+  const categories = await loadActiveCategoryNames(sql, userId);
+  if (category !== INCOME && !categories.includes(category)) {
     return NextResponse.json({ error: "Pick one of the categories" }, { status: 400 });
   }
   const isIncome = category === "Income";
@@ -155,7 +158,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
         if (!current[0]) return NextResponse.json({ error: "Transaction not found" }, { status: 404 });
         total = Number(current[0].amount);
       }
-      const parsed = parseSplits(body.splits, { total, mainCategory: category });
+      const parsed = parseSplits(body.splits, { total, mainCategory: category, categories });
       if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
       splits = parsed.splits;
     } else if (isIncome) {
@@ -269,7 +272,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
               : undefined,
           },
           // A Venmo person's answer is never remembered as a default guess.
-          { person: updated[0].from_venmo === true },
+          { person: updated[0].from_venmo === true, categories },
         );
         if (rule) {
           await sql`

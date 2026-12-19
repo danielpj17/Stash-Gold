@@ -22,7 +22,8 @@ import {
   type TransactionPatch,
   type TransferRow,
 } from "@/services/transactionsApi";
-import { EXPENSE_TYPE_OPTIONS } from "@/lib/constants";
+import { useCategories } from "@/contexts/CategoriesContext";
+import { EMAIL_SYNC_CONFIG } from "@/lib/email/config";
 import type { BankTransaction, MatchResult } from "@/services/reconciliationService";
 import { generateMerchantFingerprint } from "@/lib/merchantFingerprint";
 import {
@@ -919,6 +920,7 @@ export default function ReconcilePage() {
     loading: accountsLoading,
     setAccounts,
   } = useAccounts();
+  const { names: categoryNames, typeOptions, emailConfig: emailCategories } = useCategories();
   const { data: session } = useSession();
   const userId = session?.user?.id ?? null;
 
@@ -1031,7 +1033,7 @@ export default function ReconcilePage() {
   const [quickAdd, setQuickAdd] = useState<QuickAddState>({
     open: false,
     rowId: null,
-    expenseType: "Misc.",
+    expenseType: "",
     amount: "",
     description: "",
     submitting: false,
@@ -2660,13 +2662,14 @@ export default function ReconcilePage() {
     setQuickAdd({
       open: true,
       rowId: idForTx(tx),
-      expenseType: tx.amount < 0 ? "Misc." : "Income",
+      // Misc. when the household has one, else its first category.
+      expenseType: tx.amount >= 0 ? "Income" : categoryNames.includes("Misc.") ? "Misc." : categoryNames[0] ?? "",
       amount: String(Math.abs(tx.amount).toFixed(2)),
       description: tx.description,
       submitting: false,
       error: "",
     });
-  }, []);
+  }, [categoryNames]);
 
   const closeQuickAdd = useCallback(() => {
     setQuickAdd((prev) => ({ ...prev, open: false, rowId: null, error: "", submitting: false }));
@@ -4360,6 +4363,7 @@ export default function ReconcilePage() {
       { amount: tx.amount, date: tx.date, accountName: tx.accountName, description: tx.description },
       sheetExpenses,
       claimedExpenseRowIds,
+      { ...EMAIL_SYNC_CONFIG, ...emailCategories },
     );
     if (!suggestion) return <p className="text-xs text-gray-500">No candidate match</p>;
     return (
@@ -7389,7 +7393,7 @@ export default function ReconcilePage() {
                   aria-label="Expense type"
                   value={quickAdd.expenseType}
                   onChange={(expenseType) => setQuickAdd((prev) => ({ ...prev, expenseType }))}
-                  options={EXPENSE_TYPE_OPTIONS.map((opt) => ({ value: opt, label: opt }))}
+                  options={typeOptions.map((opt) => ({ value: opt, label: opt }))}
                 />
               </div>
               <div>
@@ -8120,7 +8124,10 @@ export default function ReconcilePage() {
                       id="edit-entry-category"
                       value={editEntryModal.expenseType}
                       onChange={(value) => setEditEntryModal((prev) => ({ ...prev, expenseType: value }))}
-                      options={EXPENSE_TYPE_OPTIONS.map((opt) => ({ value: opt, label: opt }))}
+                      options={(typeOptions.includes(editEntryModal.expenseType) || !editEntryModal.expenseType
+                        ? typeOptions
+                        : [editEntryModal.expenseType, ...typeOptions]
+                      ).map((opt) => ({ value: opt, label: opt }))}
                       placeholder="Select category"
                       className="w-full"
                       aria-label="Category"

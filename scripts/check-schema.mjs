@@ -64,6 +64,9 @@ const USER_SCOPED = [
   "transaction_amount_changes",
   // Category splits (020).
   "transaction_splits",
+  // Each household's categories (021).
+  "budget_categories",
+  "budget_category_undo",
   // Bank feed through Plaid (011).
   "plaid_items",
   "plaid_accounts",
@@ -131,6 +134,8 @@ const EXPECTED_CONSTRAINTS = [
   ["plaid_investment_values", ["user_id", "account_id", "value_date"]],
   ["live_quote_cache", ["user_id"]],
   ["transaction_splits", ["user_id", "transaction_id", "position"]],
+  ["budget_categories", ["user_id", "id"]],
+  ["budget_category_undo", ["user_id", "id"]],
   // financial_accounts' name uniqueness is a PARTIAL index (live rows only),
   // which doesn't appear in information_schema — checked separately below.
 ];
@@ -149,6 +154,8 @@ const EXPECTED_INDEXES = [
   ["transaction_amount_changes", "idx_amount_changes_event", "006-email-sync-merchants-review.sql"],
   // How the Plaid webhook (which names only Plaid's item_id) finds the scope.
   ["plaid_items", "idx_plaid_items_item", "011-plaid-bank-feed.sql"],
+  // One of each category name per household (ON CONFLICT when seeding).
+  ["budget_categories", "idx_budget_categories_name", "021-budget-categories.sql"],
 ];
 
 /**
@@ -237,6 +244,8 @@ async function main() {
     live_quote_cache: "016-live-quotes.sql",
     net_worth_snapshots: "019-net-worth-snapshots.sql",
     transaction_splits: "020-transaction-splits.sql",
+    budget_categories: "021-budget-categories.sql",
+    budget_category_undo: "021-budget-categories.sql",
   };
   for (const t of [...AUTH_TABLES, ...USER_SCOPED, ...ACTOR_SCOPED, ...OTHER_TABLES]) {
     if (tables.has(t)) continue;

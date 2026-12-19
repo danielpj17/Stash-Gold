@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isErrorResponse, requireUser } from "@/lib/apiAuth";
 import { isExpenseCategory } from "@/lib/email/rules";
+import { loadActiveCategoryNames } from "@/lib/categoriesDb";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,15 +40,18 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       body.mode === "auto" || body.mode === "ask_shortlist" || body.mode === "ask_all" || body.mode === "skip"
         ? body.mode
         : m.mode;
+    // Only the household's own active categories (lib/categoriesDb.ts).
+    const categories = await loadActiveCategoryNames(sql, userId);
+    const known = (value: unknown): value is string => isExpenseCategory(value, categories);
     const pick = (value: unknown, fallback: string | null) =>
-      value === undefined ? fallback : value === null || value === "" ? null : isExpenseCategory(value) ? value : undefined;
+      value === undefined ? fallback : value === null || value === "" ? null : known(value) ? value : undefined;
     const category = pick(body.category, m.category);
     const defaultCategory = pick(body.defaultCategory, m.default_category);
     if (category === undefined || defaultCategory === undefined) {
       return NextResponse.json({ error: "Unknown category" }, { status: 400 });
     }
     const shortlist = Array.isArray(body.shortlist)
-      ? [...new Set(body.shortlist.filter(isExpenseCategory))]
+      ? [...new Set(body.shortlist.filter(known))]
       : m.shortlist ?? [];
 
     if (mode === "auto" && !category) {
@@ -110,9 +114,11 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   const { sql, userId } = ctx;
   const id = String((await context.params).id ?? "");
   const category = request.nextUrl.searchParams.get("category") ?? "";
-  if (!isExpenseCategory(category)) return NextResponse.json({ error: "Unknown category" }, { status: 400 });
 
   try {
+    if (!isExpenseCategory(category, await loadActiveCategoryNames(sql, userId))) {
+      return NextResponse.json({ error: "Unknown category" }, { status: 400 });
+    }
     const rows = (await sql`
       SELECT category, categorized_by, count(*)::int AS n
         FROM transactions
@@ -143,9 +149,11 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
-  if (!isExpenseCategory(body.category)) return NextResponse.json({ error: "Unknown category" }, { status: 400 });
 
   try {
+    if (!isExpenseCategory(body.category, await loadActiveCategoryNames(sql, userId))) {
+      return NextResponse.json({ error: "Unknown category" }, { status: 400 });
+    }
     const rows = (await sql`
       UPDATE transactions
          SET category = ${body.category},
