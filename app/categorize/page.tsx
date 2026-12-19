@@ -1,37 +1,26 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, SlidersHorizontal } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import CategorizeQueue from "@/components/CategorizeQueue";
-import { CATEGORIZE_RETURN_FALLBACK, readCategorizeReturn } from "@/components/CategorizeReturnTracker";
+import { ReviewTabs } from "@/components/SectionTabs";
 
 /**
- * To categorize (plan §5.10). Reached from the banner on New Expense and
- * Budget, and from push notifications — there is deliberately no nav icon
- * (D5). The list is CategorizeQueue so it can later move into Reconcile.
- *
- * Back returns to the page you came from (Settings, New Expense, the
- * dashboard…), not a fixed one — see CategorizeReturnTracker.
+ * To categorize (plan §5.10): the Review section's first page, beside
+ * Reconcile (`ReviewTabs`). Review is a tab in the sidebar and the installed
+ * app's bottom bar, with the waiting count as its badge; push notifications
+ * and the Budget banner also open it.
  */
 export default function CategorizePage() {
-  // Read after mount: sessionStorage doesn't exist during the server render.
-  const [backHref, setBackHref] = useState(CATEGORIZE_RETURN_FALLBACK);
-  useEffect(() => setBackHref(readCategorizeReturn()), []);
-
   return (
     <DashboardLayout>
       <div className="space-y-4 max-w-2xl mx-auto">
         <div className="flex items-center gap-3">
-          <Link
-            href={backHref}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 text-sm hover:text-white hover:bg-[#2d2d2d] transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" aria-hidden />
-            Back
-          </Link>
-          <h1 className="text-xl font-semibold text-white flex-1">Categorize</h1>
+          <h1 className="sr-only">To categorize</h1>
+          <div className="flex-1 min-w-0">
+            <ReviewTabs />
+          </div>
           <Link
             href="/rules"
             title="Merchant rules"

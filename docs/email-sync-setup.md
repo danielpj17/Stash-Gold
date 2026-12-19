@@ -102,7 +102,7 @@ which shows what each alert *would* have done next to what you logged that day.
 When a week of it matches, switch **Mode → Live**. From then on:
 
 - Purchases appear on their own, filed by your rules. New merchants are asked
-  once: **To categorize** (banner on New Expense and Budget).
+  once: **To categorize** (the **Review** tab, with a count, and a banner on Budget).
 - A guessed category counts in its budget bar straight away, drawn as a hatched
   **unconfirmed** share, until someone picks.
 - Logging a purchase by hand after its alert answers the alert instead of

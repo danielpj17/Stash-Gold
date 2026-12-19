@@ -199,7 +199,7 @@ export default function BankFeedGuidePage() {
           <p>
             Press the <B>pencil</B> next to any account in Bank connections to rename it, or rename it later under{" "}
             <A href="/reconcile">Reconcile</A> → ⋮ → <B>Accounts</B>. Renaming is always safe: the new name shows up
-            everywhere at once, including New Expense, Reconcile, the dashboard and the iOS Shortcut.
+            everywhere at once, including Reconcile, the dashboard, transfers and the iOS Shortcut.
           </p>
           <p>
             The first account you add becomes your <B>default</B>: where an expense goes when you log it without

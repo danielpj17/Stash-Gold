@@ -53,11 +53,9 @@ export default function ReconcileGuidePage() {
               transaction. Unknown? Leave 0 and fix it later with an anchor.
             </li>
             <li>
-              Log expenses on{" "}
-              <Link href="/new-expense" className="text-[#50C878] hover:brightness-110">
-                New Expense
-              </Link>{" "}
-              (or the iOS Shortcut at the bottom of that page), picking the account you paid from.
+              Log expenses with <strong className="text-white">＋ → Expense</strong> (top of the sidebar, or
+              the left of the bottom bar in the installed app), or with the iOS Shortcut (Settings → iOS
+              Shortcut), picking the account you paid from.
             </li>
           </ol>
         </Section>

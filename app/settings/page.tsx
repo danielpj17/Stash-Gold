@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, Bell, ChevronRight, Landmark, Mail, Smartphone, Store, Tags, UserRound } from "lucide-react";
+import { Bell, ChevronRight, Landmark, Mail, Smartphone, Store, Tags, UserRound } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 
@@ -17,10 +17,9 @@ import DashboardLayout from "@/components/DashboardLayout";
  * (docs/plaid-setup.md); /CLAUDE.md records both. Merchant rules keep their
  * own page (/rules); the card links straight to it.
  *
- * Reached from the gear on New Expense, which is deliberate: `Sidebar` is
- * `standalone:hidden` and `BottomNav` has five fixed icons with no overflow,
- * so in the installed PWA a page-level control is the only thing that can
- * reach here. On the web the sidebar has a Settings item too.
+ * One of the four sections: a tab in the installed app's bottom bar and an
+ * item in the sidebar. The bottom bar is the installed app's only way here
+ * (`Sidebar` is `standalone:hidden`), so Settings must keep its tab.
  *
  * Sign-out is on the Account page and in the sidebar on purpose: the sidebar
  * is the habit on desktop, and it doesn't exist in the PWA. Both go through
@@ -78,22 +77,8 @@ export default function SettingsPage() {
   return (
     <DashboardLayout>
       <div className="space-y-6 max-w-3xl mx-auto">
-        {/*
-          A link to New Expense rather than history.back(): Settings is also
-          reachable from the sidebar, and from there "back" would be wherever
-          you happened to be. This always lands where the gear was.
-        */}
-        <div className="flex items-center gap-3">
-          <Link
-            href="/new-expense"
-            title="Back to New Expense"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 text-sm hover:text-white hover:bg-[#2d2d2d] transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" aria-hidden />
-            Back
-          </Link>
-          <h1 className="text-xl font-semibold text-white">Settings</h1>
-        </div>
+        {/* A section of its own (sidebar and bottom bar), so no Back. */}
+        <h1 className="text-xl font-semibold text-white">Settings</h1>
 
         {/* auto-rows-fr: every card as tall as the tallest, in both layouts. */}
         <div className="grid grid-cols-1 md:grid-cols-2 auto-rows-fr gap-4">

@@ -12,7 +12,7 @@ import {
 import { submitTransfer } from "@/services/transactionsApi";
 
 /**
- * Log a transfer between accounts — New Expense's Transfer row. The same
+ * Log a transfer between accounts — ＋ → Transfer (`AddEntrySheet`). The same
  * fields and the same `submitTransfer` as the Budget page's Transfers card:
  * your accounts (in your order, never re-sorted) plus the external labels.
  */

@@ -5,6 +5,7 @@ import { useDropzone } from "react-dropzone";
 import Papa from "papaparse";
 import { ArrowLeft, Ban, BookmarkCheck, Brain, Check, ChevronDown, DollarSign, Filter, History, Link2Off, ListFilter, Loader2, Pencil, PlusCircle, RefreshCw, Search, Trash2, Upload, Wallet, X } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
+import { ReviewTabs } from "@/components/SectionTabs";
 import GlassDropdown, { type GlassDropdownOption } from "@/components/GlassDropdown";
 import DateField from "@/components/DateField";
 import NumberField from "@/components/NumberField";
@@ -5530,6 +5531,7 @@ export default function ReconcilePage() {
   if (neonStateLoading || accountsLoading) {
     return (
       <DashboardLayout>
+        <ReviewTabs />
         <div className="flex items-center justify-center py-32">
           <Loader2 className="h-8 w-8 animate-spin text-accent" />
           <span className="ml-3 text-gray-400 text-lg">Loading reconciliation data…</span>
@@ -5544,6 +5546,7 @@ export default function ReconcilePage() {
   if (activeAccounts.length === 0) {
     return (
       <DashboardLayout>
+        <ReviewTabs />
         <div className="max-w-md mx-auto mt-16 rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
           <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark">
             <h1 className="text-white font-semibold">Add an account first</h1>
@@ -5586,6 +5589,8 @@ export default function ReconcilePage() {
   return (
     <DashboardLayout>
       <div className="space-y-4">
+        {/* Review is To categorize and Reconcile; this switches between them. */}
+        <ReviewTabs />
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-2xl font-semibold text-white">Reconcile</h1>

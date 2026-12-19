@@ -106,8 +106,8 @@ export default function EmailSyncGuidePage() {
           </p>
           <ul className="list-disc pl-5 space-y-1.5">
             <li>
-              New merchants are asked once in <A href="/categorize">To categorize</A> (a banner on New Expense and
-              Budget). Set a rule there or on the <A href="/rules">Rules</A> page.
+              New merchants are asked once in <A href="/categorize">To categorize</A> (the <B>Review</B> tab, with a
+              count, and a banner on Budget). Set a rule there or on the <A href="/rules">Rules</A> page.
             </li>
             <li>
               A guessed category counts in its budget bar straight away, drawn as a hatched{" "}

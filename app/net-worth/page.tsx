@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { RefreshCw } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
+import { NetWorthTabs } from "@/components/SectionTabs";
 import MonthDropdown, { useMonthSteps } from "@/components/MonthDropdown";
 import DateField from "@/components/DateField";
 import InvestmentsSection, { type InvestmentsData } from "@/components/InvestmentsSection";
@@ -463,6 +464,7 @@ export default function NetWorthPage() {
   return (
     <DashboardLayout>
       <div className="space-y-4">
+        <NetWorthTabs />
         {/* One line on every phone: the controls shrink, never wrap below the title. */}
         <div className="flex items-center justify-between gap-2 sm:gap-3">
           <h1 className="text-2xl font-semibold text-white shrink-0">Net Worth</h1>

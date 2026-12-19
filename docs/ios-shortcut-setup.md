@@ -262,7 +262,7 @@ every user, with the manual instructions demoted to "Or build it by hand".
 
 ## What a new person does
 
-1. Sign in, go to **New Expense** and open the **iOS Shortcut** box
+1. Sign in, go to **Settings → iOS Shortcut**
 2. **New token** → copy it
 3. **Add to iPhone** → **Add Shortcut** → paste the token when asked
 

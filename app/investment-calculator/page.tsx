@@ -27,6 +27,7 @@ import GlassDropdown, {
   type GlassDropdownOption,
 } from "@/components/GlassDropdown";
 import DashboardLayout from "@/components/DashboardLayout";
+import { NetWorthTabs } from "@/components/SectionTabs";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -1014,6 +1015,7 @@ export default function InvestmentCalculatorPage() {
   return (
     <DashboardLayout>
       <div className="space-y-6 max-w-6xl mx-auto">
+        <NetWorthTabs />
         <div>
           <h1 className="text-2xl font-semibold text-white">Life-Stage Investment Calculator</h1>
           <p className="text-sm text-gray-400 mt-1">

@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
  * overdue items follow their account's setting even if the poller is down.
  *
  * ?summary=1 returns only the badge count and the poller-staleness flag, for
- * the banner on New Expense and Budget.
+ * the Review badge and the banner on Budget.
  */
 export async function GET(request: NextRequest) {
   const ctx = await requireUser();

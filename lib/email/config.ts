@@ -58,7 +58,7 @@ export const EMAIL_SYNC_CONFIG = {
   pendingFeedMatchDays: 1,
   /** Settings turns amber after this long with no heartbeat. */
   heartbeatStaleMinutes: 30,
-  /** New Expense shows a banner after this long with no heartbeat. */
+  /** Budget shows a banner after this long with no heartbeat. */
   heartbeatBannerHours: 6,
   /** Abuse guard on the ingest route, per scope. */
   maxEventsPerMinute: 120,

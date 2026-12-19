@@ -1,17 +1,24 @@
 "use client";
 
+import { useCallback, useState } from "react";
 import { Menu } from "lucide-react";
 import Sidebar from "./Sidebar";
 import BottomNav from "./BottomNav";
+import AddEntrySheet, { Toast, type AddStage } from "./AddEntrySheet";
 import PlaidRefreshOnOpen from "./PlaidRefreshOnOpen";
 import PullToRefresh from "./PullToRefresh";
-import CategorizeReturnTracker from "./CategorizeReturnTracker";
 import { SidebarProvider, useSidebar } from "@/contexts/SidebarContext";
 function DashboardContent({ children }: { children: React.ReactNode }) {
   const { collapsed, toggleMobile } = useSidebar();
+  // ＋ in the sidebar and the bottom bar opens this, over whatever page is showing.
+  const [addStage, setAddStage] = useState<AddStage | null>(null);
+  const [toast, setToast] = useState("");
+  const openAdd = useCallback(() => setAddStage("choose"), []);
+  const closeAdd = useCallback(() => setAddStage(null), []);
+  const clearToast = useCallback(() => setToast(""), []);
   return (
     <div className="min-h-screen flex">
-      <Sidebar />
+      <Sidebar onAdd={openAdd} />
       <main
         className={`flex-1 flex flex-col min-w-0 pl-0 ${collapsed ? "lg:pl-[72px]" : "lg:pl-64"} standalone:!pl-0`}
         style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
@@ -33,13 +40,20 @@ function DashboardContent({ children }: { children: React.ReactNode }) {
         <div aria-hidden className="hidden standalone:block h-2 shrink-0" />
         <div className="flex-1 p-4 md:p-6 overflow-auto standalone:pb-24">{children}</div>
       </main>
-      <BottomNav />
+      <BottomNav onAdd={openAdd} />
+      {addStage && (
+        <AddEntrySheet
+          stage={addStage}
+          onStage={setAddStage}
+          onClose={closeAdd}
+          onTransferSaved={() => setToast("Transfer saved.")}
+        />
+      )}
+      {toast && <Toast text={toast} onDone={clearToast} />}
       {/* Opening Stash asks Plaid to check the banks now. */}
       <PlaidRefreshOnOpen />
       {/* The installed app's pull-down-to-reload; renders nothing on the web. */}
       <PullToRefresh />
-      {/* Remembers this page so Categorize's Back can return to it. */}
-      <CategorizeReturnTracker />
     </div>
   );
 }

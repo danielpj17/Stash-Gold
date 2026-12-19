@@ -17,9 +17,9 @@ type Summary = {
 };
 
 /**
- * The To categorize count, on New Expense and Budget (D5). There is no sixth
- * nav icon, so this banner plus push deep links are how the queue is reached
- * in the installed PWA.
+ * The To categorize count, on Budget (D5). The Review tab (sidebar and
+ * bottom bar) carries the same count as a badge; this banner says what is
+ * waiting where the budget is read.
  *
  * Also carries the poller-staleness warning after 6 h with no check-in,
  * because nobody visits Settings — and it stays silent for a Stash that never

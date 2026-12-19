@@ -33,8 +33,9 @@ transaction. If you don't know, leave it at 0 and fix it later with an anchor
 
 ### 2. Log expenses as you go
 
-Use the **New Expense** page, or set up the iOS Shortcut (the **iOS Shortcut**
-box at the bottom of that same page) to log from your phone in a couple of taps. Pick the account you paid
+Use **＋ → Expense** (top of the sidebar, or the left of the bottom bar in the
+installed app), or set up the iOS Shortcut (**Settings → iOS Shortcut**) to log
+from your phone in a couple of taps. Pick the account you paid
 from — that's what lets the expense move the right balance.
 
 Log transfers between your own accounts on the **Budget** page. A transfer isn't

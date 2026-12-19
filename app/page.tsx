@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useState, useMemo, useCallback } from "react";
 import Link from "next/link";
-import { X, Save, PlusCircle, Loader2, Plus } from "lucide-react";
+import { X, Save, Loader2, Plus } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import CategorizeBanner from "@/components/CategorizeBanner";
 import UnconfirmedChip from "@/components/UnconfirmedChip";
@@ -660,14 +660,6 @@ export default function BudgetPage() {
         <div className="flex items-center justify-between gap-2 sm:gap-3">
           <h1 className="text-2xl font-semibold text-white shrink-0">Budget</h1>
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-            {/* The installed app's bottom bar already has New Expense. */}
-            <Link
-              href="/new-expense"
-              className="standalone:hidden p-2 rounded-lg text-gray-400 hover:text-[#50C878] hover:bg-charcoal transition-colors"
-              aria-label="New expense"
-            >
-              <PlusCircle className="w-6 h-6" />
-            </Link>
             <MonthDropdown />
           </div>
         </div>

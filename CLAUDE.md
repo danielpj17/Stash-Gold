@@ -288,21 +288,15 @@ activity page) and the **iOS Shortcut** (`/settings/shortcut`). Each page
 is `SettingsSubpage` around the existing panel, and nothing else lives here.
 Email sync and Notifications were added deliberately with email transaction
 sync (`docs/email-sync-plan.md` C22), Bank connections with the Plaid feed;
-the iOS Shortcut card moved here from New Expense, where its spot now holds a
-**Transfer** row (opens `TransferModal`) and a **Categorize** row (to
-`/categorize`); merchant rules got their own page (`/rules`). (Accounts live under Reconcile;
+the iOS Shortcut card moved here from New Expense; merchant rules got their
+own page (`/rules`). (Accounts live under Reconcile;
 an older, broader `/settings` was deleted before the multi-user migration —
 this is not a revival of it.)
 
-How it is reached is load-bearing, not cosmetic:
-
-- **A gear at the top right of New Expense.** `Sidebar` is `standalone:hidden`
-  and `BottomNav` has five fixed icons with no overflow, so in the installed PWA
-  a page-level control is the *only* thing that can reach this page. New Expense
-  is the landing surface on a phone. Don't remove that gear without giving the
-  PWA another route in.
-- **On the web, a Settings item in the sidebar's account block**, beside
-  Sign out (and the email line links here too) — not in the nav list.
+Settings is one of the four sections (see "Navigation"), so it is a tab in
+the installed app's bottom bar. That tab is load-bearing: `Sidebar` is
+`standalone:hidden`, so in the installed PWA the bottom bar is the *only* way
+here. Don't take Settings out of it without giving the PWA another route in.
 
 Sign-out appears both on Settings → Account and in the sidebar deliberately: the sidebar is the
 desktop habit and doesn't exist in the PWA. Both render `SignOutButton`, so the
@@ -698,6 +692,29 @@ the real deployment**:
 - **UI changes are verified headlessly against the demo on :3100**, never by
   driving the user's own browser and never against the real database.
 
+### Navigation
+
+Four sections plus ＋, one list (`components/navSections.ts`) shared by both
+navs, so they can't disagree about where a page belongs:
+
+- **Computer (`Sidebar`)**: ＋ Add at the top, then Budget, Review, Net Worth,
+  Settings. Sign out and the email line stay in the account block.
+- **Installed app (`BottomNav`)**, left to right: ＋, Review, Budget, Net
+  Worth, Settings. Icons only; Review carries a badge.
+- **＋** opens `AddEntrySheet` over the current page (`DashboardLayout` owns
+  it): Expense (`ExpenseForm`) or Transfer (`TransferModal`). `/new-expense`
+  is the same `ExpenseForm` as a page, kept for old links and guides.
+- **Review** = To categorize + Reconcile, **Net Worth** = Net Worth + the
+  Planner (`/investment-calculator`). Each page shows a two-way switch at the
+  top (`ReviewTabs`, `NetWorthTabs` in `components/SectionTabs.tsx`); the
+  section stays lit on both. **Settings** also lights on `/rules` and
+  `/sync-status`, which its cards open.
+- The **Review badge** is the To categorize count (`/api/categorize?summary=1`,
+  `components/useReviewCount.ts`). Every read of that route also runs the
+  unattended settle, and both navs remount on every page, so the count is
+  shared and fetched at most once a minute, or again after a save.
+- The app opens on Budget (`manifest.ts` `start_url: "/"`).
+
 ### State Management
 
 Five React contexts (in `contexts/`):
@@ -930,8 +947,9 @@ statement row moves a balance (see "Balances").
 | `lib/signInCode.ts`, `lib/signInEmail.ts` | Sign-in code generation and the email template |
 | `app/page.tsx` | Main dashboard: charts, budget bars, account balances |
 | `app/reconcile/page.tsx` | Bank CSV upload and matching UI (~6600 lines) — see its own CLAUDE.md |
-| `app/new-expense/page.tsx` | Expense form + Transfer and Categorize rows + the gear into `/settings` |
-| `app/settings/page.tsx`, `app/settings/*/page.tsx` | The Settings cards and their pages (`components/SettingsSubpage.tsx`); `ShortcutSetupCard alwaysOpen` on `/settings/shortcut`. The PWA's only route here is that gear |
+| `components/navSections.ts`, `Sidebar.tsx`, `BottomNav.tsx`, `AddEntrySheet.tsx`, `SectionTabs.tsx` | Navigation: four sections plus ＋ (see "Navigation") |
+| `components/ExpenseForm.tsx`, `app/new-expense/page.tsx` | The hand-logged expense form, in ＋ and as a page |
+| `app/settings/page.tsx`, `app/settings/*/page.tsx` | The Settings cards and their pages (`components/SettingsSubpage.tsx`); `ShortcutSetupCard alwaysOpen` on `/settings/shortcut`. The PWA's only route here is the bottom bar's Settings tab |
 | `app/guide/reconcile/page.tsx` | In-app user guide |
 | `app/guide/bank-feed/page.tsx` | New-user guide: a free Plaid Trial of their own → connected, named accounts. Shareable link |
 | `services/transactionsApi.ts` | Client transaction fetch/submit + type normalization |
@@ -967,7 +985,7 @@ statement row moves a balance (see "Balances").
 | `docs/security.md` | Where secrets live, how to rotate each one, open dependency advisories |
 | `components/PullToRefresh.tsx` | Installed PWA only: pull down at the top to reload (new data and a new deploy). Ignores pulls inside fixed or scrolled elements |
 | `lib/push.ts`, `worker/index.ts` | Web push fan-out and the service-worker push handlers |
-| `app/categorize/`, `components/CategorizeQueue.tsx` | To categorize — the queue is self-contained so it can move into Reconcile (D5) |
+| `app/categorize/`, `components/CategorizeQueue.tsx` | To categorize — the Review section's first page, beside Reconcile |
 | `app/rules/page.tsx` | Merchant rules |
 | `docs/plaid-setup.md` | Bank feed through Plaid — Dashboard steps, env vars, shadow week |
 | `lib/plaid/sync.ts`, `lib/plaid/toAlert.ts` | Bank feed: `/transactions/sync` → stored events; PURE line mapping |
