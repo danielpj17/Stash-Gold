@@ -6,6 +6,7 @@ import {
   useRef,
   useMemo,
   useCallback,
+  Fragment,
   type ReactNode,
 } from "react";
 import { useSession } from "next-auth/react";
@@ -539,9 +540,10 @@ function LifeStageTable({
             {stages.map((stage, idx) => {
               const hasError = !!stageErrors[stage.id];
               return (
-                <>
+                // The key goes on the Fragment: it is the list item (a stage's
+                // row plus its error row), so React can tell stages apart.
+                <Fragment key={stage.id}>
                   <tr
-                    key={stage.id}
                     className={`border-b border-charcoal-dark/60 transition-colors hover:bg-[#2C2C2C] ${hasError ? "bg-red-500/5" : idx % 2 === 0 ? "bg-[#252525]" : "bg-[#2C2C2C]"}`}
                   >
                     {/* Stage label */}
@@ -647,7 +649,7 @@ function LifeStageTable({
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               );
             })}
           </tbody>
