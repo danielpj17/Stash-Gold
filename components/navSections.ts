@@ -1,4 +1,4 @@
-import { PiggyBank, Inbox, TrendingUp, Settings, type LucideIcon } from "lucide-react";
+import { PiggyBank, ClipboardCheck, TrendingUp, Settings, type LucideIcon } from "lucide-react";
 
 /**
  * The app's four sections, shared by the sidebar and the installed app's
@@ -22,7 +22,7 @@ export type NavSection = {
 
 export const NAV_SECTIONS: NavSection[] = [
   { key: "budget", href: "/", label: "Budget", icon: PiggyBank, match: [] },
-  { key: "review", href: "/categorize", label: "Review", icon: Inbox, match: ["/categorize", "/reconcile"] },
+  { key: "review", href: "/categorize", label: "Review", icon: ClipboardCheck, match: ["/categorize", "/reconcile"] },
   {
     key: "netWorth",
     href: "/net-worth",

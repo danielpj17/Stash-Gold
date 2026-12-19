@@ -7,10 +7,15 @@ import { badgeText, useReviewCount } from "@/components/useReviewCount";
 type Tab = { href: string; label: string; badge?: number | null };
 
 /**
- * The switch at the top of a section that holds two pages: Review (To
- * categorize | Reconcile) and Net Worth (Net Worth | Planner). Plain links,
+ * The switch at the top of a section that holds two pages: Review
+ * (Categorize | Reconcile) and Net Worth (Net Worth | Planner). Plain links,
  * so each page keeps its own URL, and the tab bar's section stays lit on
  * both.
+ *
+ * Always the first thing on the page, at the left of the full content
+ * width, never inside a page's narrower centred column: the pages of one
+ * section are different widths, and the switch must not jump sideways
+ * when you change between them.
  */
 function SectionTabs({ tabs, label }: { tabs: Tab[]; label: string }) {
   const pathname = usePathname();
@@ -50,7 +55,7 @@ export function ReviewTabs() {
     <SectionTabs
       label="Review"
       tabs={[
-        { href: "/categorize", label: "To categorize", badge: count },
+        { href: "/categorize", label: "Categorize", badge: count },
         { href: "/reconcile", label: "Reconcile" },
       ]}
     />

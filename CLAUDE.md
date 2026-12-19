@@ -697,17 +697,21 @@ the real deployment**:
 Four sections plus ＋, one list (`components/navSections.ts`) shared by both
 navs, so they can't disagree about where a page belongs:
 
-- **Computer (`Sidebar`)**: ＋ Add at the top, then Budget, Review, Net Worth,
-  Settings. Sign out and the email line stay in the account block.
+- **Computer (`Sidebar`)**: one list, Add, Budget, Review, Net Worth,
+  Settings. Add is styled like the sections; the open section is light gray,
+  not green. Sign out and the email line stay in the account block.
 - **Installed app (`BottomNav`)**, left to right: ＋, Review, Budget, Net
   Worth, Settings. Icons only; Review carries a badge.
 - **＋** opens `AddEntrySheet` over the current page (`DashboardLayout` owns
   it): Expense (`ExpenseForm`) or Transfer (`TransferModal`). `/new-expense`
   is the same `ExpenseForm` as a page, kept for old links and guides.
-- **Review** = To categorize + Reconcile, **Net Worth** = Net Worth + the
-  Planner (`/investment-calculator`). Each page shows a two-way switch at the
-  top (`ReviewTabs`, `NetWorthTabs` in `components/SectionTabs.tsx`); the
-  section stays lit on both. **Settings** also lights on `/rules` and
+- **Review** = Categorize (`/categorize`) + Reconcile, **Net Worth** = Net
+  Worth + the Planner (`/investment-calculator`). Each page shows a two-way
+  switch at the top (`ReviewTabs`, `NetWorthTabs` in
+  `components/SectionTabs.tsx`); the section stays lit on both. The switch
+  sits at the left of the full content width, never inside a page's narrow
+  centred column, so it doesn't jump sideways between pages of different
+  widths. **Settings** also lights on `/rules` and
   `/sync-status`, which its cards open.
 - The **Review badge** is the To categorize count (`/api/categorize?summary=1`,
   `components/useReviewCount.ts`). Every read of that route also runs the

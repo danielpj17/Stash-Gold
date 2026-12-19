@@ -11,8 +11,9 @@ import SignOutButton from "./SignOutButton";
 import StashLogo from "./StashLogo";
 
 /**
- * The computer's navigation: ＋ Add at the top (Expense or Transfer), then
- * Budget, Review, Net Worth and Settings (NAV_SECTIONS' order). The
+ * The computer's navigation: Add (Expense or Transfer), then Budget,
+ * Review, Net Worth and Settings (NAV_SECTIONS' order), one list. The open
+ * section is a light gray, not the accent green. The
  * installed app hides this and uses BottomNav, which orders the same
  * sections for a thumb.
  */
@@ -77,6 +78,14 @@ export default function Sidebar({ onAdd }: { onAdd: () => void }) {
 
       {/* Nav */}
       <nav className="flex-1 p-3 space-y-1 overflow-y-auto scrollbar-thin">
+        <p
+          className={`px-3 py-2 text-xs font-semibold text-gray-500 uppercase tracking-wider ${
+            collapsed ? "sr-only" : ""
+          }`}
+        >
+          Navigation
+        </p>
+        {/* Add sits in the list like the sections; it opens a sheet, not a page. */}
         <button
           type="button"
           onClick={() => {
@@ -85,20 +94,13 @@ export default function Sidebar({ onAdd }: { onAdd: () => void }) {
           }}
           title="Add an expense or transfer"
           aria-label="Add an expense or transfer"
-          className={`mb-2 flex w-full items-center gap-3 rounded-lg bg-[#50C878] px-3 py-2.5 font-medium text-white hover:brightness-110 transition ${
+          className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-gray-300 hover:bg-charcoal hover:text-white transition-colors ${
             collapsed ? "justify-center px-2" : ""
           }`}
         >
-          <Plus className="w-5 h-5 shrink-0" strokeWidth={2.5} />
+          <Plus className="w-5 h-5 shrink-0" />
           {!collapsed && <span>Add</span>}
         </button>
-        <p
-          className={`px-3 py-2 text-xs font-semibold text-gray-500 uppercase tracking-wider ${
-            collapsed ? "sr-only" : ""
-          }`}
-        >
-          Navigation
-        </p>
         {NAV_SECTIONS.map((section) => {
           const { href, label, icon: Icon, key } = section;
           const isActive = isSectionActive(section, pathname);
@@ -112,7 +114,7 @@ export default function Sidebar({ onAdd }: { onAdd: () => void }) {
                 flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors
                 ${
                   isActive
-                    ? "bg-[#50C878] text-white"
+                    ? "bg-[#4d4d4d] text-white"
                     : "text-gray-300 hover:bg-charcoal hover:text-white"
                 }
                 ${collapsed ? "justify-center px-2" : ""}
@@ -127,9 +129,7 @@ export default function Sidebar({ onAdd }: { onAdd: () => void }) {
               {!collapsed && <span className="flex-1">{label}</span>}
               {!collapsed && badge > 0 && (
                 <span
-                  className={`min-w-[1.5rem] rounded-full px-1.5 text-center text-xs font-semibold leading-5 tabular-nums ${
-                    isActive ? "bg-white/25 text-white" : "bg-[#50C878]/20 text-[#50C878]"
-                  }`}
+                  className="min-w-[1.5rem] rounded-full bg-[#50C878]/20 px-1.5 text-center text-xs font-semibold leading-5 tabular-nums text-[#50C878]"
                   title={`${badge} to categorize`}
                 >
                   {badgeText(badge)}

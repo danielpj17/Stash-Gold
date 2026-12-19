@@ -1016,8 +1016,10 @@ export default function InvestmentCalculatorPage() {
   // ── Render ────────────────────────────────────────────────────────────────
   return (
     <DashboardLayout>
-      <div className="space-y-6 max-w-6xl mx-auto">
-        <NetWorthTabs />
+      {/* The switch spans the full width, as on Net Worth, so it doesn't
+          move when you change pages. */}
+      <NetWorthTabs />
+      <div className="space-y-6 max-w-6xl mx-auto mt-4">
         <div>
           <h1 className="text-2xl font-semibold text-white">Life-Stage Investment Calculator</h1>
           <p className="text-sm text-gray-400 mt-1">
