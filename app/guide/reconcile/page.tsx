@@ -67,7 +67,7 @@ export default function ReconcileGuidePage() {
               <Link href="/reconcile" className="text-[#50C878] hover:brightness-110">
                 Reconcile
               </Link>{" "}
-              → pick the account → <B>Upload CSV</B> (or drag the file onto that bar).
+              → <B>Accounts</B> → pick the account → its card&apos;s <B>⋮ → Upload CSV</B> (or drag the file onto that card).
             </li>
             <li>Clear whatever lands in the review list.</li>
           </ol>
@@ -259,15 +259,15 @@ export default function ReconcileGuidePage() {
         <Section id="maintenance" title="Maintenance">
           <ul className="list-disc pl-5 space-y-1.5">
             <li>
-              <B>Re-match</B> — for when you uploaded a statement, then logged the missing
+              <B>Account card ⋮ → Re-match</B> — for when you uploaded a statement, then logged the missing
               expenses afterwards.
             </li>
             <li>
-              <B>⋮ → Remove duplicate rows</B> (beside Re-match) — drops redundant copies left by two
+              <B>Account card ⋮ → Remove duplicate rows</B> — drops redundant copies left by two
               overlapping statements. Genuine duplicate purchases are kept.
             </li>
             <li>
-              <B>✕ on a file</B> — removes everything that file brought in. For the wrong file
+              <B>Account card ⋮ → Statements</B>, then the bin beside a file — removes everything that file brought in. For the wrong file
               or the wrong account.
             </li>
             <li>

@@ -3,7 +3,7 @@
 import { useMemo, useState, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import Papa from "papaparse";
-import { ArrowLeft, Ban, BookOpen, BookmarkCheck, Brain, Check, ChevronDown, DollarSign, Filter, History, Link2Off, ListFilter, Loader2, Pencil, PlusCircle, RefreshCw, Search, Trash2, Upload, Wallet, X } from "lucide-react";
+import { ArrowLeft, Ban, BookOpen, BookmarkCheck, Brain, Check, ChevronDown, DollarSign, Filter, History, Link2Off, ListFilter, Loader2, Pencil, PlusCircle, RefreshCw, Search, FileText, Trash2, Upload, Wallet, X } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { ReviewTabs, SectionHeader } from "@/components/SectionTabs";
 import GlassDropdown, { type GlassDropdownOption } from "@/components/GlassDropdown";
@@ -958,6 +958,9 @@ export default function ReconcilePage() {
   // in the title row, which is also how a phone moves between accounts (there
   // is no account dropdown on a phone).
   const [accountsSheetOpen, setAccountsSheetOpen] = useState(false);
+  // The account card's ⋮ → Statements: the uploaded files (each removable),
+  // the bank-feed note and the card-alert summary, off the page itself.
+  const [statementsOpen, setStatementsOpen] = useState(false);
   const router = useRouter();
   const [isUploading, setIsUploading] = useState(false);
   const [removingDuplicates, setRemovingDuplicates] = useState(false);
@@ -5605,6 +5608,23 @@ export default function ReconcilePage() {
     );
   }
 
+  /** What card alerts did on one account (plan §5.8): only the parts that aren't zero. */
+  const cardAlertSummary = (account: string): string | null => {
+    const alertRows = sheetExpenses.filter((r) => r.account === account && r.source === "email");
+    if (alertRows.length === 0) return null;
+    const matched = alertRows.filter((r) => claimedExpenseRowIds.has((r.rowId ?? "").trim())).length;
+    const corrected = alertRows.filter((r) => r.originalAmount !== null && r.originalAmount !== undefined).length;
+    const guesses = sheetExpenses.filter((r) => r.account === account && r.categorizedBy === "guess").length;
+    const notYet = alertRows.length - matched;
+    const parts = [
+      matched > 0 ? `${matched} matched` : "",
+      corrected > 0 ? `${corrected} amount${corrected === 1 ? "" : "s"} corrected` : "",
+      notYet > 0 ? `${notYet} not on a statement yet` : "",
+      guesses > 0 ? `${guesses} unchecked guess${guesses === 1 ? "" : "es"}` : "",
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(" · ") : null;
+  };
+
   /** The title row's ⋮ menu, after How this works and Sync banks. */
   const reconcileMenuActions: RowAction[] = [
                 {
@@ -5817,10 +5837,12 @@ export default function ReconcilePage() {
           }
         />
 
-        {/* The account's own header. Balance, its confirmation date and the Set
-            balance control live here rather than on every Statement Accounts
-            card: there is one account to describe, so it can be stated once and
-            stated fully. */}
+        {/* The account's own card: name, balance and where the balance comes
+            from, with everything about its statements in ⋮ (Upload CSV,
+            Statements, Re-match, Remove duplicate rows). It used to be this
+            card plus a statements bar of file chips, the feed note, Re-match
+            and the card-alert line — two big cards above every list. The whole
+            card still takes a dropped CSV. */}
         {viewMode === "accountDetail" && (() => {
           const balance = accountBalances[activeTab];
           const anchor = anchorByAccount.get(activeTab);
@@ -5829,69 +5851,128 @@ export default function ReconcilePage() {
           // A bank connection feeds this account: its balance is the bank's.
           const bank = bankBalanceFor(statementInputs, activeTab);
           const fromBank = bank !== null;
+          const fed = feedAccounts.some((a) => a.accountId === selectedAccount);
+          const fileCount = selectedAccountUploadedFiles.length;
           const asOf = (iso: string) =>
             new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+          const busyNote = isUploading
+            ? "Processing the CSV…"
+            : rematching
+              ? "Re-matching…"
+              : feedMatching
+                ? "Matching new bank lines…"
+                : null;
           return (
-            <div className="rounded-xl bg-[#252525] border border-charcoal-dark px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              {/* Wraps: on a phone the "From … via Plaid · as of …" caption drops
-                  under the name and balance instead of pushing past the screen
-                  edge (which made the whole page pan sideways). */}
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
-                <h2 className="text-xl font-semibold text-white truncate min-w-0">{labelFor(activeTab)}</h2>
-                <span className="text-xl font-semibold tabular-nums shrink-0 text-gray-100">
-                  {!Number.isFinite(balance)
-                    ? "—"
-                    : balance < 0
-                      ? `(${fmtMoney(Math.abs(balance))})`
-                      : fmtMoney(balance)}
-                </span>
-                <span className="text-xs text-gray-500 min-w-0">
-                  {fromBank ? (
-                    `From ${bank.institution ?? "the bank"} via Plaid · as of ${asOf(bank.asOf)}`
+            <div
+              {...getRootProps()}
+              className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 transition-colors ${
+                isDragActive ? "border-dashed border-accent bg-accent/10" : "border-charcoal-dark bg-[#252525]"
+              }`}
+            >
+              <input {...getInputProps()} />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
+                  <h2 className="text-xl font-semibold text-white truncate min-w-0">{labelFor(activeTab)}</h2>
+                  <span className="text-xl font-semibold tabular-nums shrink-0 text-gray-100">
+                    {!Number.isFinite(balance)
+                      ? "—"
+                      : balance < 0
+                        ? `(${fmtMoney(Math.abs(balance))})`
+                        : fmtMoney(balance)}
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500 min-w-0">
+                  {isDragActive ? (
+                    <span className="text-accent">Drop the CSV to add it to {labelFor(selectedAccount)}</span>
+                  ) : fromBank ? (
+                    `${bank.institution ?? "The bank"} via Plaid · ${asOf(bank.asOf)}`
                   ) : (
                     <>
                       {anchor ? `Confirmed ${fmtDate(anchor.asOfDate)}` : "From opening balance"}
                       {statement && ` · statements through ${fmtDate(statement.lastDate)}`}
                     </>
                   )}
-                </span>
+                </p>
+                {busyNote && (
+                  <p className="mt-0.5 text-xs text-gray-400 inline-flex items-center gap-1.5">
+                    <Loader2 className="w-3 h-3 animate-spin" aria-hidden />
+                    {busyNote}
+                  </p>
+                )}
               </div>
-              {/* The bank's figure is the balance, so there is nothing to set. */}
-              {!fromBank && (
-                <button
-                  type="button"
-                  onClick={() => openAnchorModal(activeTab)}
-                  className="shrink-0 px-2.5 py-1 rounded-md border border-charcoal-dark text-xs text-gray-300 hover:text-white hover:bg-charcoal transition-colors"
-                  title="Correct this balance to what the bank actually says"
-                >
-                  Set balance
-                </button>
-              )}
+              <div className="shrink-0 flex items-center gap-1">
+                {/* The bank's figure is the balance, so there is nothing to set. */}
+                {!fromBank && (
+                  <button
+                    type="button"
+                    onClick={() => openAnchorModal(activeTab)}
+                    className="shrink-0 px-2.5 py-1 rounded-md border border-charcoal-dark text-xs text-gray-300 hover:text-white hover:bg-charcoal transition-colors"
+                    title="Correct this balance to what the bank actually says"
+                  >
+                    Set balance
+                  </button>
+                )}
+                {/* Nothing to work from yet: the one moment Upload CSV earns a
+                    button on the card. */}
+                {!fed && fileCount === 0 && (
+                  <button
+                    type="button"
+                    onClick={openFilePicker}
+                    disabled={isUploading}
+                    title={`Upload a bank statement CSV (or drop one on this card)${
+                      accountHasConfiguredParser(selectedAccount) ? "" : "; you'll map its columns once"
+                    }`}
+                    className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-charcoal-dark text-xs text-gray-300 hover:text-white hover:bg-charcoal transition-colors disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5" aria-hidden />
+                    Upload CSV
+                  </button>
+                )}
+                <RowActionMenu
+                  aria-label="Statement options"
+                  busy={removingDuplicates || rematching || isUploading}
+                  actions={[
+                    {
+                      key: "upload",
+                      label: "Upload CSV",
+                      icon: <Upload className="w-4 h-4" />,
+                      title: "Upload a bank statement CSV for this account (or drop one on this card)",
+                      disabled: isUploading,
+                      onSelect: openFilePicker,
+                    },
+                    {
+                      key: "statements",
+                      label: fileCount > 0 ? `Statements (${fileCount})` : "Statements",
+                      icon: <FileText className="w-4 h-4" />,
+                      title: "The uploaded statement files, where this account's lines come from, and card alerts",
+                      onSelect: () => setStatementsOpen(true),
+                    },
+                    {
+                      key: "rematch",
+                      label: "Re-match",
+                      icon: <RefreshCw className="w-4 h-4" />,
+                      title:
+                        "Re-match all uploaded statements against what's recorded. Links bank lines to entries recorded since uploading; exact matches move to Matched, the rest become suggested matches you can bulk-approve.",
+                      disabled: rematching,
+                      onSelect: () => void handleRematchFromSheet(),
+                    },
+                    {
+                      key: "dedupe",
+                      label: "Remove duplicate rows",
+                      icon: <Trash2 className="w-4 h-4" />,
+                      title:
+                        "Remove redundant copies of transactions that are already matched or processed (left behind by re-importing overlapping statements). Your matches are not affected.",
+                      onSelect: () => void handleRemoveDuplicateRows(selectedAccount),
+                    },
+                  ]}
+                />
+              </div>
               {bank !== null && bank.stale && (
                 <p className="basis-full text-xs text-amber-200/90">
                   {bank.institution ?? "The bank"} hasn&apos;t updated through Plaid since {asOf(bank.asOf)}. If the
                   connection needs you to sign in again, do that under Settings → Bank connections.
                 </p>
               )}
-              {(() => {
-                // Post-upload summary for alert-created entries (plan §5.8).
-                const alertRows = sheetExpenses.filter((r) => r.account === activeTab && r.source === "email");
-                if (alertRows.length === 0) return null;
-                const isClaimed = (r: (typeof alertRows)[number]) => claimedExpenseRowIds.has((r.rowId ?? "").trim());
-                const matched = alertRows.filter(isClaimed).length;
-                const corrected = alertRows.filter((r) => r.originalAmount !== null && r.originalAmount !== undefined).length;
-                const guesses = sheetExpenses.filter((r) => r.account === activeTab && r.categorizedBy === "guess").length;
-                // Only the parts that aren't zero.
-                const notYet = alertRows.length - matched;
-                const parts = [
-                  matched > 0 ? `${matched} matched` : "",
-                  corrected > 0 ? `${corrected} amount${corrected === 1 ? "" : "s"} corrected` : "",
-                  notYet > 0 ? `${notYet} not on a statement yet` : "",
-                  guesses > 0 ? `${guesses} unchecked guess${guesses === 1 ? "" : "es"}` : "",
-                ].filter(Boolean);
-                if (parts.length === 0) return null;
-                return <p className="basis-full text-xs text-gray-500">From card alerts: {parts.join(" · ")}</p>;
-              })()}
               {/* A wrong outflow_is_positive inverts every statement row in
                   this balance. The claims are the evidence: lines matched to
                   logged expenses should read as money out. */}
@@ -5912,103 +5993,6 @@ export default function ReconcilePage() {
                   </button>
                 </div>
               )}
-            </div>
-          );
-        })()}
-
-        {/* Statements: one thin bar instead of a drop zone and a Files card.
-            The whole bar still takes a dropped CSV; Upload CSV opens the
-            picker. Re-match stays visible, Remove duplicate rows is in ⋮. */}
-        {viewMode === "accountDetail" && (() => {
-          const feed = feedAccounts.find((a) => a.accountId === selectedAccount);
-          const feedNote = feed
-            ? `${feed.institution ?? "A bank connection"} feeds this account${
-                feed.since ? ` since ${fmtDate(`${feed.since}T00:00:00`)}` : ""
-              } — upload a CSV only for dates before that.`
-            : null;
-          return (
-            <div
-              {...getRootProps()}
-              className={`rounded-xl border px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 transition-colors ${
-                isDragActive ? "border-dashed border-accent bg-accent/10" : "border-charcoal-dark bg-[#252525]"
-              }`}
-            >
-              <input {...getInputProps()} />
-              <button
-                type="button"
-                onClick={openFilePicker}
-                disabled={isUploading}
-                title="Upload a bank statement CSV for this account (or drop one on this bar)"
-                className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-charcoal-dark bg-[#2c2c2c] text-xs text-gray-200 hover:text-white hover:border-gray-500 transition-colors disabled:opacity-50"
-              >
-                {isUploading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
-                ) : (
-                  <Upload className="w-3.5 h-3.5" aria-hidden />
-                )}
-                {isUploading ? "Processing…" : "Upload CSV"}
-              </button>
-              <div className="min-w-0 flex-1 flex flex-wrap items-center gap-1.5 text-xs">
-                {isDragActive ? (
-                  <span className="text-accent">Drop the CSV to add it to {labelFor(selectedAccount)}</span>
-                ) : (
-                  <>
-                    {selectedAccountUploadedFiles.map((fileName) => (
-                      <span
-                        key={fileName}
-                        title={fileName}
-                        className="inline-flex max-w-[16rem] items-center gap-1 rounded-full border border-charcoal-dark bg-[#2c2c2c] pl-2.5 pr-1 py-0.5 text-gray-300"
-                      >
-                        <span className="truncate">{fileName}</span>
-                        <button
-                          type="button"
-                          onClick={() => void handleClearFile(selectedAccount, fileName)}
-                          title="Remove this file's transactions and reconciliation data"
-                          aria-label={`Remove ${fileName}`}
-                          className="shrink-0 rounded-full p-0.5 text-gray-500 hover:text-red-400 transition-colors"
-                        >
-                          <X className="w-3 h-3" aria-hidden />
-                        </button>
-                      </span>
-                    ))}
-                    {feedNote ? (
-                      <span className="text-gray-500">{feedNote}</span>
-                    ) : selectedAccountUploadedFiles.length === 0 ? (
-                      <span className="text-gray-500">
-                        No statements yet — drop a CSV here
-                        {accountHasConfiguredParser(selectedAccount) ? "." : "; you'll map its columns once."}
-                      </span>
-                    ) : null}
-                    {feedMatching && <span className="text-gray-400">Matching new bank lines…</span>}
-                  </>
-                )}
-              </div>
-              <div className="shrink-0 ml-auto flex items-center gap-1">
-                <button
-                  type="button"
-                  title="Re-match all uploaded statements against what's recorded. Links bank lines to entries recorded since uploading; exact matches move to Matched, the rest become suggested matches you can bulk-approve."
-                  onClick={() => void handleRematchFromSheet()}
-                  disabled={rematching}
-                  className="flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs text-accent hover:bg-accent/20 transition-colors disabled:opacity-50"
-                >
-                  {rematching && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  Re-match
-                </button>
-                <RowActionMenu
-                  aria-label="Statement options"
-                  busy={removingDuplicates}
-                  actions={[
-                    {
-                      key: "dedupe",
-                      label: "Remove duplicate rows",
-                      icon: <Trash2 className="w-4 h-4" />,
-                      title:
-                        "Remove redundant copies of transactions that are already matched or processed (left behind by re-importing overlapping statements). Your matches are not affected.",
-                      onSelect: () => void handleRemoveDuplicateRows(selectedAccount),
-                    },
-                  ]}
-                />
-              </div>
             </div>
           );
         })()}
@@ -6650,6 +6634,20 @@ export default function ReconcilePage() {
           </div>
         ) : (
           <>
+            {/* Nothing to review: one line, and Matched follows right under it
+                (it used to be a full card with a "View matched ↓" box). */}
+            {activeReviewRows.length === 0 ? (
+              <div className="rounded-xl bg-[#252525] border border-charcoal-dark px-4 py-2.5 text-sm flex flex-wrap items-center gap-x-2 gap-y-1">
+                <Check className="w-4 h-4 text-accent shrink-0" aria-hidden />
+                <span className="text-gray-200">Nothing to review</span>
+                {activeUserLinkedMatchedRows.length + activeStatementClosedOnlyRows.length > 0 && (
+                  <span className="text-gray-500">
+                    · {activeUserLinkedMatchedRows.length + activeStatementClosedOnlyRows.length} reconciled
+                  </span>
+                )}
+                {bulkError && <span className="basis-full text-amber-300 text-xs">{bulkError}</span>}
+              </div>
+            ) : (
             <section className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
                 <h2 className="text-white font-semibold">To review</h2>
@@ -6753,30 +6751,6 @@ export default function ReconcilePage() {
                   </div>
                 )}
                 {bulkError && <p className="text-amber-300 text-xs mb-2">{bulkError}</p>}
-                {activeReviewRows.length === 0 ? (
-                  <div>
-                    <p className="text-gray-400">No rows requiring manual review for this account.</p>
-                    {(activeUserLinkedMatchedRows.length > 0 || activeStatementClosedOnlyRows.length > 0) && (
-                      <div className="mt-3 rounded-lg border border-charcoal-dark bg-[#2a2a2a] px-4 py-3 flex items-center justify-between gap-3">
-                        <p className="text-sm text-gray-300">
-                          <span className="text-green-400 font-medium">
-                            {activeUserLinkedMatchedRows.length + activeStatementClosedOnlyRows.length}
-                          </span>{" "}
-                          transaction{activeUserLinkedMatchedRows.length + activeStatementClosedOnlyRows.length === 1 ? "" : "s"} already reconciled.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            matchedSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-                          }
-                          className="px-3 py-1.5 rounded-lg bg-accent/20 border border-accent/40 text-accent text-xs font-medium hover:bg-accent/30 transition-colors shrink-0"
-                        >
-                          View matched ↓
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ) : (
                   <div className="space-y-2">
                     {/* md:pl-10 clears each tile's bulk-approve checkbox column. */}
                     <ColumnLabels
@@ -6966,9 +6940,9 @@ export default function ReconcilePage() {
                       );
                     })}
                   </div>
-                )}
               </div>
             </section>
+            )}
 
             <section ref={matchedSectionRef} className="rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden">
               <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
@@ -8248,6 +8222,92 @@ export default function ReconcilePage() {
           </div>
         </div>
       )}
+
+      {/* The account card's ⋮ → Statements. */}
+      {statementsOpen && viewMode === "accountDetail" && (() => {
+        const feed = feedAccounts.find((a) => a.accountId === selectedAccount);
+        const alerts = cardAlertSummary(selectedAccount);
+        const close = () => setStatementsOpen(false);
+        return (
+          <div
+            {...backdropDismissProps(close)}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="statements-title"
+            className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center sm:p-4"
+          >
+            <div
+              className="w-full sm:max-w-md max-h-[85vh] flex flex-col rounded-t-2xl sm:rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden"
+              style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+            >
+              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
+                <h3 id="statements-title" className="text-white font-semibold truncate">
+                  Statements · {labelFor(selectedAccount)}
+                </h3>
+                <button
+                  type="button"
+                  onClick={close}
+                  aria-label="Close"
+                  className="p-1 rounded-md text-gray-400 hover:text-white hover:bg-[#444]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="overflow-y-auto p-4 space-y-4 text-sm">
+                {feed && (
+                  <p className="text-gray-400">
+                    {feed.institution ?? "A bank connection"} feeds this account
+                    {feed.since ? ` since ${fmtDate(`${feed.since}T00:00:00`)}` : ""}. Upload a CSV only for
+                    dates before that.
+                  </p>
+                )}
+                <div className="space-y-1.5">
+                  {selectedAccountUploadedFiles.length === 0 ? (
+                    <p className="text-gray-500">No statement files uploaded.</p>
+                  ) : (
+                    selectedAccountUploadedFiles.map((fileName) => (
+                      <div
+                        key={fileName}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2"
+                      >
+                        <span className="truncate text-gray-200" title={fileName}>
+                          {fileName}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleClearFile(selectedAccount, fileName)}
+                          title="Remove this file's transactions and reconciliation data"
+                          aria-label={`Remove ${fileName}`}
+                          className="shrink-0 rounded-md p-1 text-gray-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    openFilePicker();
+                  }}
+                  disabled={isUploading}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-charcoal-dark bg-[#2c2c2c] text-gray-200 hover:text-white hover:border-gray-500 transition-colors disabled:opacity-50"
+                >
+                  <Upload className="w-4 h-4" aria-hidden />
+                  Upload CSV
+                </button>
+                {alerts && (
+                  <p className="text-xs text-gray-500 border-t border-charcoal-dark pt-3">
+                    From card alerts: {alerts}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Statement Accounts from the Accounts button (from the bottom on a
           phone, centred on a computer). A row opens

@@ -48,7 +48,7 @@ an expense; money moved, it didn't leave.
 Once a month, per account:
 
 1. Download the statement CSV from your bank.
-2. **Reconcile** → pick the account → **Upload CSV** (or drag the file onto that bar).
+2. **Reconcile** → **Accounts** → pick the account → its card's **⋮ → Upload CSV** (or drag the file onto that card).
 3. Clear whatever lands in the review list.
 
 That's it. Ten minutes for a normal month.
@@ -260,15 +260,15 @@ logged transactions).
 
 ## Maintenance
 
-**Re-match** — you uploaded a statement, then logged the missing
+**Account card ⋮ → Re-match** — you uploaded a statement, then logged the missing
 expenses afterwards. Re-match re-runs matching against your current entries;
 exact matches link automatically, the rest become suggestions.
 
-**⋮ → Remove duplicate rows** (beside Re-match) — you uploaded two overlapping statements and the same
+**Account card ⋮ → Remove duplicate rows** — you uploaded two overlapping statements and the same
 transaction appears twice, once matched and once not. This drops the redundant
 copies. Genuine duplicate purchases (two identical coffees) are kept.
 
-**Clear a file** — the ✕ on an uploaded file's name. Removes everything that
+**Clear a file** — account card **⋮ → Statements**, then the bin beside the file. Removes everything that
 file brought in: its matches, claims, dismissals. Use it if you uploaded the
 wrong file or the wrong account.
 

@@ -471,7 +471,7 @@ It lives outside `findMatches` on purpose: it is only ever **offered**, never au
 Also from email sync, all display-only:
 - The home list's **From alerts** chip filters to email rows with no statement line yet (possible duplicates or cancelled holds).
 - An **unconfirmed** chip follows the detail line of any row whose category no person chose (D2), linking to `/categorize/[id]`.
-- The account header shows a "From card alerts: N matched · N amounts corrected · N not on a statement yet · N unchecked guesses" line.
+- The account card's ⋮ → Statements shows a "From card alerts: N matched · N amounts corrected · N not on a statement yet · N unchecked guesses" line.
 - **Quick Add posts `source: "csv"`**, which makes `/api/transactions` skip the email dedupe and always insert a new row: Quick Add claims the row it gets back, and absorbing into an email row would hand back a different row (and amount) than the claim expects.
 
 ### Description Similarity (Jaccard)
@@ -790,8 +790,7 @@ bank line would have matched had that entry not existed.
 
 ```
 <page header>                                                 // shared by both view modes
-{viewMode === "accountDetail" && <account header>}            // name + balance + Set balance
-{viewMode === "accountDetail" && <statements bar>}            // Upload CSV, file chips, Re-match, ⋮
+{viewMode === "accountDetail" && <account card>}              // name, balance, source; Set balance; ⋮ (Upload CSV, Statements, Re-match, dedupe)
 {viewMode === "home" ? <home view> : <account detail sections>}
 ```
 
@@ -838,18 +837,27 @@ dropdown's `ALL_ACCOUNTS_OPTION` branch call it. Dropping the query param is not
 optional: the mount effect that reads `?account=` would otherwise send a reload
 straight back into account detail.
 
-The **statements bar** (top of account detail) replaced the drop zone and the
-Files card: one row with **Upload CSV**, the uploaded files as chips (✕ clears
-one), a feed note for a Plaid-fed account, then:
+The **account card** (top of account detail) is one card: name, balance and
+where the balance comes from (the bank via Plaid, or anchor / opening +
+statements), a one-line note while a CSV processes or a re-match runs, **Set
+balance** (accounts with no bank feed), and a ⋮ (`Statement options`):
+- **Upload CSV** (`openFilePicker`). An account with no feed and no files also
+  shows it as a button on the card — the one time it's the next step.
+- **Statements (N)** opens a dialog (`statementsOpen`): the uploaded files,
+  each with a bin (`handleClearFile`), the bank-feed note for a fed account,
+  Upload CSV, and the card-alert summary (`cardAlertSummary`).
 - **Re-match** (`handleRematchFromSheet`) — runs `rematchAllStoredAccounts()` to re-link bank lines against the *current* sheet. Use after adding sheet expenses post-upload, or after a hash-change re-key. Exact matches move to Matched; the rest become suggested matches to bulk-approve.
-- **⋮ → Remove duplicate rows** (`handleRemoveDuplicateRows`) — calls `POST /dedupe` for the selected account.
+- **Remove duplicate rows** (`handleRemoveDuplicateRows`) — calls `POST /dedupe` for the selected account.
 
-The whole bar is the dropzone (`getRootProps`), with `noClick`: a click on a
-file chip or Re-match must not open the picker, so **Upload CSV** calls
+It replaced the account header plus a statements bar (Upload CSV, a chip per
+file, the feed note, a green Re-match, the card-alert line), which on a phone
+filled most of a screen. The stale-bank and "running backwards" warnings stay
+on the card. The whole card is the dropzone (`getRootProps`), with `noClick`:
+a click on ⋮ or Set balance must not open the picker, so Upload CSV calls
 `openFilePicker` (react-dropzone's `open`).
 
 Account detail sections (rendered in the ternary else branch):
-1. **To review** — rows needing manual review; filter chips (each with its count; an empty chip is hidden unless selected) + bulk approve UI
+1. **To review** — rows needing manual review; filter chips (each with its count; an empty chip is hidden unless selected) + bulk approve UI. With none, it is one line instead of a card — "✓ Nothing to review · N reconciled" — and Matched follows right under it
 2. **Matched** — `exact_match` rows with linked recorded entries; ⋮ → Disconnect per row
 3. **Closed without a match** — `processed` rows with no active claim; ⋮ → Reopen per row
 
@@ -1119,7 +1127,7 @@ through silently — a silent no-op here is precisely the bug this fixed.
 - Surgically removes cleared hashes from `processedHashes`, `matchesByAccount`, and `bankHashesWithNeonClaim` state (no full rematch needed)
 - Replaces `statementCsvRowsByAccountRef.current[accountName]` with the returned rows — a stale ref would feed the cleared rows back into the next re-match
 - Removes the file from `uploadedFilesByAccount`
-- UI: ✕ on each file chip in the statements bar
+- UI: the bin beside each file in the account card's ⋮ → Statements
 
 ### `handleEditEntrySubmit()` / `handleDeleteEntrySubmit()`
 
@@ -1262,17 +1270,17 @@ straight to `legStage: 2`.
 
 ### Clear a Specific File
 
-1. Click the ✕ on a file chip in the statements bar
+1. Account card ⋮ → Statements → the bin beside the file
 2. Browser confirm dialog
 3. DELETE `/api/reconciliation/uploaded-files` deletes that file's stored CSV rows plus all claim links, transfer claims, processed markers, dismissals, and cache entries for its bank transactions. Transactions another uploaded file also covers are kept
-4. The file's chip disappears; its transactions leave the account entirely
+4. The file leaves the list; its transactions leave the account entirely
 5. Re-upload a corrected file to reconcile it from scratch
 
 ### Re-match an Account Against the Current Sheet
 
 Use when you added/edited sheet expenses *after* uploading a statement, so the cached matches are stale and bank lines sit in "Unmatched" despite having a matching expense.
 
-1. Open the account; click **Re-match** (statements bar)
+1. Open the account; its card's ⋮ → **Re-match**
 2. `rematchAllStoredAccounts()` re-runs `/match` for every stored account against the current sheet and `replace`-saves the cache
 3. Exact same-day matches auto-link; the rest become suggested matches → clear them with Bulk Approve (Suggested filter)
 
