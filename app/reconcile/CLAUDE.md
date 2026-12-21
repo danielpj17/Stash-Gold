@@ -864,8 +864,22 @@ What was recorded is split three ways, top to bottom (`homeNeedsMatchRows`,
 3. **Matched**, newest first, then Closed without a match and Kept without a
    match.
 
-Statement Accounts is the right column; on a phone it comes first
-(`order-first`), where it used to sit under every list.
+Statement Accounts is the right column on a computer. On a phone it is not
+on the page at all: a **Balances** button in the title row (home view, `lg:hidden`)
+opens the same list as a sheet from the bottom (`renderStatementAccounts`, one
+render for both), and a row opens its account and closes the sheet. It used
+to sit first on a phone, above every list, and before that under all of them.
+
+**Suggestions and the Claim picker only offer free bank lines.**
+`allUnprocessedStatementMatchesForClaim` — what Needs a match's suggested
+line (`findBestStatementMatchForUserEntry`) and the Claim picker both read —
+leaves out a line already linked to an entry: a saved claim (expense or
+transfer leg, `bankHashesWithNeonClaim`) or an `exact_match` with a matched
+entry. The second matters for the bank feed: a `feedLinked` line has no claim
+and no processed marker, so it used to be offered to any other entry of the
+same amount (one $15 charge suggested for a second $15 purchase). This is
+outside `findMatches` and changes no match. `/claims` itself does not refuse
+a second link on a claimed line; the page simply never offers one.
 
 ### Paged history lists
 
