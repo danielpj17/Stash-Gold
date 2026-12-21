@@ -434,15 +434,15 @@ them to whatever CSV rows the request carried, in one `findMatches` run.
   wins** because claims made against it stay put; a feed line with a claim
   of its own is never left out. After the statement's last day the feed
   alone is the statement.
-- **Sync buttons** (Statement Accounts): an icon beside each fed account's
-  name, and one beside the header title that syncs all. No per-bank result
-  note (removed as noise; Settings shows a bank needing sign-in). The
-  installed PWA also gets a **Sync** button beside "How this works"
-  (`standalone:` only). All of them run Settings' Sync now
-  (`/api/plaid/items/[id]/sync`) on the account's bank connections
-  (`itemIds` from `/feed-accounts`) — a connection syncs every account it
-  feeds, so their icons spin together — then re-match those accounts and
-  refetch balances. What Plaid's bank check finds comes minutes later.
+- **Sync banks** is in the title row's ⋮ (when a bank is connected). It
+  replaced sync icons on every Statement Accounts row and its header, and a
+  `standalone:`-only Sync button — removed to keep the page quiet. It runs
+  Settings' Sync now (`/api/plaid/items/[id]/sync`) on every bank connection
+  (`allFeedItemIds`, from `/feed-accounts`), then re-matches those accounts
+  and refetches balances. No per-bank result note (Settings shows a bank
+  needing sign-in). What Plaid's bank check finds comes minutes later.
+  (Pulling down to reload is not the same: it only asks Plaid to check the
+  banks, at most every 10 minutes — `PlaidRefreshOnOpen`.)
 - **Pending lines are not statement rows.** A transfer whose Plaid lines are
   still pending shows as unmatched until they post; the posted line names its
   pending one, so it lands on the same row (`decideFeedSibling`). Until then
@@ -812,12 +812,20 @@ duplicating what clicking the row now does.
 reads it, so dropping or setting it is what makes a reload land in the right
 view.
 
-The **page header** is `Reconcile` + a `How this works` link on the left, and on
-the right: a `← All` button (account detail only), the account `GlassDropdown`,
-and a `RowActionMenu` ⋮ holding Accounts, Memory, Activity, Ending balance and
-Clear all data. Those five were flat buttons; at six-plus controls the row
-wrapped onto three lines and buried the dropdown, which is the one thing used
-every session.
+The **page header** is one line on every screen: `Reconcile`, then on the
+right `←` (account detail only, back to All), **Accounts**, and a
+`RowActionMenu` ⋮. There is no account dropdown and no How this works or Sync
+button (the user asked for a quiet header, phone first, then the computer).
+
+- **Accounts** opens the Statement Accounts list as a dialog (a sheet from the
+  bottom on a phone): it is how anyone moves between accounts, and inside an
+  account it starts with **All accounts**. On a computer's All view the list
+  is already the right column, so the button is hidden there (`lg:hidden`).
+- **⋮** is How this works, Sync banks (when a bank is connected), then
+  `reconcileMenuActions`: Manage accounts, Memory, Activity, Ending balance,
+  Clear all data. "Manage accounts" so it doesn't read like the Accounts
+  button. These were once flat buttons, which wrapped the row onto three
+  lines.
 
 The ⋮ labels are **deliberately shorter than the modals they open** ("Ending
 balance", "Clear all data") — `RowActionMenu`'s `PANEL_WIDTH` is a fixed 232px
@@ -865,9 +873,10 @@ What was recorded is split three ways, top to bottom (`homeNeedsMatchRows`,
    match.
 
 Statement Accounts is the right column on a computer. On a phone it is not
-on the page at all: a **Balances** button in the title row (home view, `lg:hidden`)
-opens the same list as a sheet from the bottom (`renderStatementAccounts`, one
-render for both), and a row opens its account and closes the sheet. It used
+on the page at all: the **Accounts** button in the title row (both views,
+`lg:hidden`) opens the same list as a sheet from the bottom
+(`renderStatementAccounts`, one render for both), and a row opens its account
+and closes the sheet. It used
 to sit first on a phone, above every list, and before that under all of them.
 
 **Suggestions and the Claim picker only offer free bank lines.**

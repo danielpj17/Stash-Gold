@@ -3,13 +3,13 @@
 import { useMemo, useState, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import Papa from "papaparse";
-import { ArrowLeft, Ban, BookmarkCheck, Brain, Check, ChevronDown, DollarSign, Filter, History, Link2Off, ListFilter, Loader2, Pencil, PlusCircle, RefreshCw, Search, Trash2, Upload, Wallet, X } from "lucide-react";
+import { ArrowLeft, Ban, BookOpen, BookmarkCheck, Brain, Check, ChevronDown, DollarSign, Filter, History, Link2Off, ListFilter, Loader2, Pencil, PlusCircle, RefreshCw, Search, Trash2, Upload, Wallet, X } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { ReviewTabs, SectionHeader } from "@/components/SectionTabs";
 import GlassDropdown, { type GlassDropdownOption } from "@/components/GlassDropdown";
 import DateField from "@/components/DateField";
 import NumberField from "@/components/NumberField";
-import RowActionMenu from "@/components/RowActionMenu";
+import RowActionMenu, { type RowAction } from "@/components/RowActionMenu";
 import {
   deleteTransaction,
   getExpenses,
@@ -36,6 +36,7 @@ import {
   type StatementBalanceInputs,
 } from "@/services/accountBalancesService";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useAccounts } from "@/contexts/AccountsContext";
 import { CACHE_KEYS, readScopedCache, writeScopedCache } from "@/lib/clientCache";
@@ -953,9 +954,11 @@ export default function ReconcilePage() {
   const csvFormatFileInputRef = useRef<HTMLInputElement | null>(null);
   const csvFormatFileAccountRef = useRef<string | null>(null);
   const [manageAccountsOpen, setManageAccountsOpen] = useState(false);
-  // Phone only: Statement Accounts opens as a sheet from the Balances button
-  // rather than sitting above every list.
-  const [balancesSheetOpen, setBalancesSheetOpen] = useState(false);
+  // Phone only: Statement Accounts opens as a sheet from the Accounts button
+  // in the title row, which is also how a phone moves between accounts (there
+  // is no account dropdown on a phone).
+  const [accountsSheetOpen, setAccountsSheetOpen] = useState(false);
+  const router = useRouter();
   const [isUploading, setIsUploading] = useState(false);
   const [removingDuplicates, setRemovingDuplicates] = useState(false);
   const [rematching, setRematching] = useState(false);
@@ -5602,224 +5605,11 @@ export default function ReconcilePage() {
     );
   }
 
-  /**
-   * Statement Accounts: one row per account with its balance and what's left
-   * to reconcile. The home view's right column on a computer; on a phone the
-   * same list opens as a sheet from the Balances button in the title row.
-   * `onOpened` closes that sheet when a row opens an account; `onClose`
-   * puts the sheet's ✕ in the header.
-   */
-  const renderStatementAccounts = (onOpened?: () => void, onClose?: () => void) => (
-            <>
-              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
-                <span className="flex items-center gap-2 min-w-0">
-                  <h2 className="text-white font-semibold">Statement Accounts</h2>
-                  {allFeedItemIds.length > 0 && (() => {
-                    const busy = allFeedItemIds.every((id) => syncingItemIds.has(id));
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => void syncBankConnections(allFeedItemIds)}
-                        disabled={busy}
-                        title="Sync every connected bank"
-                        aria-label="Sync every connected bank"
-                        className="p-1 rounded text-gray-400 hover:text-white hover:bg-[#444] disabled:text-gray-500 transition-colors"
-                      >
-                        <RefreshCw className={`w-4 h-4 ${syncingItemIds.size > 0 ? "animate-spin" : ""}`} />
-                      </button>
-                    );
-                  })()}
-                </span>
-                <span className="text-xs text-gray-300 shrink-0">
-                  {tabAccounts.reduce(
-                    (sum, account) => sum + (statementReviewRowsByAccount[account]?.length ?? 0),
-                    0,
-                  )}{" "}
-                  to reconcile
-                  {onClose && (
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      aria-label="Close"
-                      className="ml-2 p-1 -my-1 rounded-md text-gray-400 hover:text-white hover:bg-[#444] align-middle"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </span>
-              </div>
-              {/* One row per account, whole row clickable.
-                  These used to be three-row cards carrying a "See all
-                  transactions" link, the balance's confirmation date and a Set
-                  balance button. With one card per account that is a lot of
-                  chrome to scroll past to answer the only question this list
-                  exists for: which account still needs work. The balance detail
-                  and its controls moved to the account's own header, where
-                  there is room for them and only one account to describe. */}
-              <div className="p-2 text-sm space-y-1.5">
-                {tabAccounts.map((account) => {
-                  const reviewRows = statementReviewRowsByAccount[account] ?? [];
-                  // Undefined for an archived account that still has stored
-                  // matches: it is in `tabAccounts` but not in `activeAccounts`,
-                  // so there is no opening balance to run from.
-                  const balance = accountBalances[account];
-                  const pending = reviewRows.length;
-                  // A fed account syncs through its bank connection. Its
-                  // icon sits beside the name, so the card is a div acting
-                  // as a button (a <button> can't hold a button) and the
-                  // icon stops its click from opening the account.
-                  const feed = feedAccounts.find((a) => a.accountId === account);
-                  const itemIds = feed?.itemIds ?? [];
-                  const syncing = itemIds.some((id) => syncingItemIds.has(id));
-                  return (
-                    <div
-                      key={account}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => {
-                        onOpened?.();
-                        openAccountDetail(account);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.target !== e.currentTarget) return;
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          onOpened?.();
-                          openAccountDetail(account);
-                        }
-                      }}
-                      className="w-full cursor-pointer text-left rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2 flex items-center justify-between gap-3 hover:bg-[#333] hover:border-gray-600 transition-colors"
-                    >
-                      <span className="min-w-0">
-                        <span className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-gray-100 font-medium truncate">{labelFor(account)}</span>
-                          {itemIds.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void syncBankConnections(itemIds);
-                              }}
-                              disabled={syncing}
-                              title={`Sync ${feed?.institution ?? "this bank"} (every account on that connection)`}
-                              aria-label={`Sync ${feed?.institution ?? "this bank"}`}
-                              className="shrink-0 p-0.5 rounded text-gray-500 hover:text-white hover:bg-[#444] disabled:text-gray-500 transition-colors"
-                            >
-                              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
-                            </button>
-                          )}
-                        </span>
-                        <span
-                          className={`block text-[11px] ${
-                            pending > 0 ? "text-amber-300/80" : "text-gray-500"
-                          }`}
-                        >
-                          {pending > 0 ? `${pending} to reconcile` : "All reconciled"}
-                        </span>
-                      </span>
-                      {/* Sized to stand as tall as the two lines beside it — the
-                          balance is what the eye is looking for in this list, so
-                          it reads as the row's subject rather than a footnote to
-                          the name. Parenthesised negatives, not red: a card's
-                          balance is what's owed, not a warning (as on Budget). */}
-                      <span className="shrink-0 text-2xl font-semibold tabular-nums tracking-tight leading-tight text-gray-100">
-                        {!Number.isFinite(balance)
-                          ? "—"
-                          : balance < 0
-                            ? `(${fmtMoney(Math.abs(balance))})`
-                            : fmtMoney(balance)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-  );
-
-  return (
-    <DashboardLayout>
-      <div className="space-y-4">
-        {/* Review is Categorize and Reconcile; the switch between them is
-            centred in this title row (SectionHeader). */}
-        <SectionHeader
-          tabs={<ReviewTabs />}
-          wrap
-          left={
-          <div className="flex items-center gap-3 flex-wrap">
-            <h1 className="text-2xl font-semibold text-white">Reconcile</h1>
-            <Link
-              href="/guide/reconcile"
-              className="px-3 py-1.5 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 text-sm hover:text-white hover:bg-[#2d2d2d] transition-colors"
-            >
-              How this works
-            </Link>
-            {/* Phone only: Statement Accounts, as a sheet (the right column
-                on a computer). */}
-            {viewMode === "home" && (
-              <button
-                type="button"
-                onClick={() => setBalancesSheetOpen(true)}
-                className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 text-sm hover:text-white hover:bg-[#2d2d2d] transition-colors"
-              >
-                <Wallet className="w-3.5 h-3.5" aria-hidden />
-                Balances
-              </button>
-            )}
-            {/* The installed app's one-tap sync of every bank (the web has
-                the icons on Statement Accounts instead). */}
-            {allFeedItemIds.length > 0 && (
-              <button
-                type="button"
-                onClick={() => void syncBankConnections(allFeedItemIds)}
-                disabled={allFeedItemIds.every((id) => syncingItemIds.has(id))}
-                aria-label="Sync every connected bank"
-                className="hidden standalone:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 text-sm hover:text-white hover:bg-[#2d2d2d] disabled:opacity-60 transition-colors"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingItemIds.size > 0 ? "animate-spin" : ""}`} />
-                {syncingItemIds.size > 0 ? "Syncing…" : "Sync"}
-              </button>
-            )}
-          </div>
-          }
-          right={
-          <div className="flex items-center gap-2 flex-wrap justify-end">
-            {viewMode === "accountDetail" && (
-              <button
-                type="button"
-                onClick={goToAllAccounts}
-                title="Back to all accounts"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 text-sm hover:text-white hover:bg-[#2d2d2d] transition-colors"
-              >
-                <ArrowLeft className="w-4 h-4" aria-hidden />
-                All
-              </button>
-            )}
-            <label className="text-sm text-gray-300">Account</label>
-            <GlassDropdown
-              value={viewMode === "home" ? ALL_ACCOUNTS_OPTION : selectedAccount}
-              onChange={(nextValue) => {
-                if (nextValue === ALL_ACCOUNTS_OPTION) {
-                  goToAllAccounts();
-                  return;
-                }
-                const account = nextValue as AccountOption;
-                setSelectedAccount(account);
-                setActiveTab(account);
-                setViewMode("accountDetail");
-                history.replaceState(null, "", `${window.location.pathname}?account=${encodeURIComponent(account)}`);
-              }}
-              options={accountDropdownOptions}
-              className="min-w-[10rem]"
-              aria-label="Account"
-            />
-            {/* Labels are shortened to fit RowActionMenu's fixed 232px panel
-                (items `truncate`); the full wording lives in each `title`. */}
-            <RowActionMenu
-              aria-label="Reconcile options"
-              actions={[
+  /** The title row's ⋮ menu, after How this works and Sync banks. */
+  const reconcileMenuActions: RowAction[] = [
                 {
                   key: "accounts",
-                  label: "Accounts",
+                  label: "Manage accounts",
                   icon: <Wallet className="w-4 h-4" />,
                   title: "Add, rename, or remove accounts",
                   onSelect: () => setManageAccountsOpen(true),
@@ -5861,6 +5651,166 @@ export default function ReconcilePage() {
                   title: "Clear all reconciliation data",
                   onSelect: openResetReconcileModal,
                 },
+  ];
+
+  /**
+   * Statement Accounts: one row per account with its balance and what's left
+   * to reconcile. The home view's right column on a computer; on a phone the
+   * same list opens as a sheet from the Accounts button in the title row.
+   * `onOpened` closes that sheet when a row opens an account; `onClose`
+   * puts the sheet's ✕ in the header; `first` comes before the rows (the
+   * sheet's All accounts, inside an account).
+   */
+  const renderStatementAccounts = (onOpened?: () => void, onClose?: () => void, first?: React.ReactNode) => (
+            <>
+              <div className="px-4 py-3 bg-[#353535] border-b border-charcoal-dark flex items-center justify-between gap-3">
+                <span className="flex items-center gap-2 min-w-0">
+                  <h2 className="text-white font-semibold">Statement Accounts</h2>
+                </span>
+                <span className="text-xs text-gray-300 shrink-0">
+                  {tabAccounts.reduce(
+                    (sum, account) => sum + (statementReviewRowsByAccount[account]?.length ?? 0),
+                    0,
+                  )}{" "}
+                  to reconcile
+                  {onClose && (
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      aria-label="Close"
+                      className="ml-2 p-1 -my-1 rounded-md text-gray-400 hover:text-white hover:bg-[#444] align-middle"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </span>
+              </div>
+              {/* One row per account, whole row clickable.
+                  These used to be three-row cards carrying a "See all
+                  transactions" link, the balance's confirmation date and a Set
+                  balance button. With one card per account that is a lot of
+                  chrome to scroll past to answer the only question this list
+                  exists for: which account still needs work. The balance detail
+                  and its controls moved to the account's own header, where
+                  there is room for them and only one account to describe. */}
+              <div className="p-2 text-sm space-y-1.5">
+                {first}
+                {tabAccounts.map((account) => {
+                  const reviewRows = statementReviewRowsByAccount[account] ?? [];
+                  // Undefined for an archived account that still has stored
+                  // matches: it is in `tabAccounts` but not in `activeAccounts`,
+                  // so there is no opening balance to run from.
+                  const balance = accountBalances[account];
+                  const pending = reviewRows.length;
+                  return (
+                    <div
+                      key={account}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        onOpened?.();
+                        openAccountDetail(account);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onOpened?.();
+                          openAccountDetail(account);
+                        }
+                      }}
+                      className="w-full cursor-pointer text-left rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2 flex items-center justify-between gap-3 hover:bg-[#333] hover:border-gray-600 transition-colors"
+                    >
+                      <span className="min-w-0">
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-gray-100 font-medium truncate">{labelFor(account)}</span>
+                        </span>
+                        <span
+                          className={`block text-[11px] ${
+                            pending > 0 ? "text-amber-300/80" : "text-gray-500"
+                          }`}
+                        >
+                          {pending > 0 ? `${pending} to reconcile` : "All reconciled"}
+                        </span>
+                      </span>
+                      {/* Sized to stand as tall as the two lines beside it — the
+                          balance is what the eye is looking for in this list, so
+                          it reads as the row's subject rather than a footnote to
+                          the name. Parenthesised negatives, not red: a card's
+                          balance is what's owed, not a warning (as on Budget). */}
+                      <span className="shrink-0 text-2xl font-semibold tabular-nums tracking-tight leading-tight text-gray-100">
+                        {!Number.isFinite(balance)
+                          ? "—"
+                          : balance < 0
+                            ? `(${fmtMoney(Math.abs(balance))})`
+                            : fmtMoney(balance)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+  );
+
+  return (
+    <DashboardLayout>
+      <div className="space-y-4">
+        {/* Review is Categorize and Reconcile; the switch between them is
+            centred in this title row (SectionHeader). */}
+        <SectionHeader
+          tabs={<ReviewTabs />}
+          wrap
+          left={<h1 className="text-2xl font-semibold text-white">Reconcile</h1>}
+          right={
+          /* One line everywhere: Reconcile, ← (in an account), Accounts, ⋮.
+             Accounts is the Statement Accounts sheet, the way to move between
+             accounts (there is no dropdown); on a computer's All view the list
+             is already the right column, so the button only shows in an
+             account. ⋮ holds How this works and Sync banks before the rest. */
+          <div className="flex items-center gap-2">
+            {viewMode === "accountDetail" && (
+              <button
+                type="button"
+                onClick={goToAllAccounts}
+                title="Back to all accounts"
+                aria-label="Back to all accounts"
+                className="inline-flex items-center p-2 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 hover:text-white hover:bg-[#2d2d2d] transition-colors"
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAccountsSheetOpen(true)}
+              className={`${viewMode === "home" ? "lg:hidden " : ""}inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#252525] border border-charcoal-dark text-gray-200 text-sm hover:text-white hover:bg-[#2d2d2d] transition-colors`}
+            >
+              <Wallet className="w-3.5 h-3.5" aria-hidden />
+              Accounts
+            </button>
+            {/* Labels are shortened to fit RowActionMenu's fixed 232px panel
+                (items `truncate`); the full wording lives in each `title`. */}
+            <RowActionMenu
+              aria-label="Reconcile options"
+              actions={[
+                {
+                  key: "guide",
+                  label: "How this works",
+                  icon: <BookOpen className="w-4 h-4" />,
+                  onSelect: () => router.push("/guide/reconcile"),
+                },
+                ...(allFeedItemIds.length > 0
+                  ? [
+                      {
+                        key: "sync",
+                        label: syncingItemIds.size > 0 ? "Syncing…" : "Sync banks",
+                        icon: <RefreshCw className={`w-4 h-4 ${syncingItemIds.size > 0 ? "animate-spin" : ""}`} />,
+                        title: "Get every connected bank's new lines now",
+                        disabled: allFeedItemIds.every((id) => syncingItemIds.has(id)),
+                        onSelect: () => void syncBankConnections(allFeedItemIds),
+                      },
+                    ]
+                  : []),
+                ...reconcileMenuActions,
               ]}
             />
           </div>
@@ -8299,24 +8249,38 @@ export default function ReconcilePage() {
         </div>
       )}
 
-      {/* Phone only: Statement Accounts from the Balances button. A row opens
-          its account and closes the sheet. */}
-      {balancesSheetOpen && viewMode === "home" && (
+      {/* Statement Accounts from the Accounts button (from the bottom on a
+          phone, centred on a computer). A row opens
+          its account and closes the sheet; in an account, All accounts
+          goes back. */}
+      {accountsSheetOpen && (
         <div
-          {...backdropDismissProps(() => setBalancesSheetOpen(false))}
+          {...backdropDismissProps(() => setAccountsSheetOpen(false))}
           role="dialog"
           aria-modal="true"
           aria-label="Statement Accounts"
-          className="lg:hidden fixed inset-0 z-50 bg-black/60 flex items-end justify-center"
+          className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center sm:p-4"
         >
           <div
-            className="w-full max-h-[85vh] flex flex-col rounded-t-2xl bg-[#252525] border border-charcoal-dark overflow-hidden"
+            className="w-full sm:max-w-md max-h-[85vh] flex flex-col rounded-t-2xl sm:rounded-xl bg-[#252525] border border-charcoal-dark overflow-hidden"
             style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
           >
             <div className="overflow-y-auto">
               {renderStatementAccounts(
-                () => setBalancesSheetOpen(false),
-                () => setBalancesSheetOpen(false),
+                () => setAccountsSheetOpen(false),
+                () => setAccountsSheetOpen(false),
+                viewMode === "accountDetail" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountsSheetOpen(false);
+                      goToAllAccounts();
+                    }}
+                    className="w-full text-left rounded-lg border border-charcoal-dark bg-[#2c2c2c] px-3 py-2.5 text-gray-100 font-medium hover:bg-[#333] hover:border-gray-600 transition-colors"
+                  >
+                    All accounts
+                  </button>
+                ),
               )}
             </div>
           </div>
