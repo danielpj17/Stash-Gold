@@ -8,8 +8,8 @@ import { badgeText, useReviewCount } from "@/components/useReviewCount";
 
 /**
  * The installed app's bottom bar: ＋, Review, Budget, Net Worth, Settings,
- * left to right. ＋ (a white plus in a circle, the same icon as the
- * sidebar's Add) sits under the left thumb and opens the Add sheet
+ * left to right. ＋ (a plus in a circle, the same icon as the
+ * sidebar's Add, gray like the other icons) sits under the left thumb and opens the Add sheet
  * (Expense or Transfer); the rest are the sections, in the phone's order
  * (the sidebar keeps the computer's). Settings is a tab because the sidebar
  * doesn't exist in the installed app: this bar is the only way there.
@@ -29,7 +29,7 @@ export default function BottomNav({ onAdd }: { onAdd: () => void }) {
         type="button"
         onClick={onAdd}
         aria-label="Add an expense or transfer"
-        className="flex items-center justify-center p-4 text-white hover:text-gray-200 transition-colors"
+        className="flex items-center justify-center p-4 text-gray-400 hover:text-gray-200 transition-colors"
       >
         <PlusCircle className="w-7 h-7" />
       </button>
